@@ -15,13 +15,13 @@
 
 /* a property of the parser's that the input broke: says which (the
  * first line tools/fuzz.py --triage groups by), then crashes */
-#define FUZZ_CHECK(cond, ...)                                                 \
-  do {                                                                        \
-    if (!(cond)) {                                                            \
-      fprintf(stderr, "check failed: " __VA_ARGS__);                          \
-      fprintf(stderr, "\n");                                                  \
-      abort();                                                                \
-    }                                                                         \
+#define FUZZ_CHECK(cond, ...)                                                  \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      fprintf(stderr, "check failed: " __VA_ARGS__);                           \
+      fprintf(stderr, "\n");                                                   \
+      abort();                                                                 \
+    }                                                                          \
   } while (0)
 
 /* data cut at NUL bytes into up to n malloc'd strings (the last takes the
