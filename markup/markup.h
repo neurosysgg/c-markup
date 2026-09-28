@@ -1,0 +1,76 @@
+#ifndef CTUI_WM_MARKUP_H
+#define CTUI_WM_MARKUP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* Markup for the terminal: a document parsed from markdown or HTML into
+ * one model (blocks -- paragraphs, headings, lists, quotes, code, tables
+ * -- holding styled text), then laid out at a width into lines of styled
+ * runs, which view.h draws (laid out again when the width changes).
+ *
+ * Markdown: CommonMark's blocks and inlines plus GitHub's tables, task
+ * lists, strikethrough, autolinks and alerts; its HTML goes through the
+ * HTML side. HTML: lenient, the tags that shape text (p, div, h1-h6,
+ * lists, blockquote, pre, table, br, img, a, b/i/u/s/code); script,
+ * style and head dropped. Images show as their alt text. Pure (no
+ * drawing, no terminal): the tests and the fuzzers take it as is. */
+
+typedef struct CTUI_WM_MARKUP CTUI_WM_MARKUP;
+
+/* text (len bytes, need not be NUL-terminated) parsed; NULL only without
+ * memory */
+CTUI_WM_MARKUP *ctui_wm_markup_md(const char *text, size_t len);
+CTUI_WM_MARKUP *ctui_wm_markup_html(const char *text, size_t len);
+void ctui_wm_markup_free(CTUI_WM_MARKUP *m);
+
+/* what a run is, for its colours (the view maps each to a cell) */
+enum {
+  CTUI_WM_MARKUP_TEXT = 0,
+  CTUI_WM_MARKUP_HEADING,  /* h1-h2 */
+  CTUI_WM_MARKUP_HEADING3, /* h3-h6 */
+  CTUI_WM_MARKUP_CODE,     /* code spans and blocks (a background) */
+  CTUI_WM_MARKUP_LINK,
+  CTUI_WM_MARKUP_MARK, /* list bullets, quote bars, table borders */
+  CTUI_WM_MARKUP_DIM,  /* rules, images, a code block's language */
+  CTUI_WM_MARKUP_NOTE, /* GitHub's alerts: [!NOTE] ... [!CAUTION] */
+  CTUI_WM_MARKUP_TIP,
+  CTUI_WM_MARKUP_IMPORTANT,
+  CTUI_WM_MARKUP_WARNING,
+  CTUI_WM_MARKUP_CAUTION,
+  CTUI_WM_MARKUP_ROLES
+};
+
+typedef struct {
+  uint32_t off, len; /* bytes of the lines' text */
+  uint8_t role;      /* CTUI_WM_MARKUP_* */
+  uint8_t attr;      /* CTUI_ATTR_* */
+  int16_t link;      /* index into links, -1 = none */
+} CTUI_WM_MARKUP_RUN;
+
+typedef struct {
+  uint32_t run, nrun; /* its runs, left to right */
+  uint8_t fill;       /* role the rest of the row is painted in (a code
+                       * block's background); TEXT = none */
+} CTUI_WM_MARKUP_LINE;
+
+typedef struct {
+  char *text; /* every run's bytes */
+  CTUI_WM_MARKUP_RUN *runs;
+  size_t nruns;
+  CTUI_WM_MARKUP_LINE *lines;
+  int nlines;
+  const char *const *links; /* each link's URL as written (relative ones
+                             * too); the document's, valid while it is */
+  int *link_line;           /* the line each link starts on, -1 = not shown */
+  int nlinks;
+  int width; /* the width it was laid out at */
+} CTUI_WM_MARKUP_LINES;
+
+/* m laid out at width columns (at least 1) into out (its old contents
+ * freed first): 0, or -1 without memory (out empty) */
+int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
+                          CTUI_WM_MARKUP_LINES *out);
+void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l);
+
+#endif

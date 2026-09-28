@@ -1,0 +1,372 @@
+/* strdup, strndup, strncasecmp are POSIX, not C11 */
+#define _POSIX_C_SOURCE 200809L
+
+#include "markup/markup_internal.h"
+
+#include "ctui.h"
+
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+CTUI_WM_MARKUP *ctui_wm_markup_new(void) {
+  CTUI_WM_MARKUP *m = calloc(1, sizeof *m);
+  if (m == NULL || (m->root = ctui_wm_markup_node(NULL, MU_DOC)) == NULL) {
+    free(m);
+    return NULL;
+  }
+  ctui_wm_buf_add(&m->text, "", 0);
+  return m;
+}
+
+MU_NODE *ctui_wm_markup_node(MU_NODE *parent, int type) {
+  MU_NODE *n = calloc(1, sizeof *n);
+  if (n == NULL) {
+    return NULL;
+  }
+  n->type = type;
+  n->parent = parent;
+  n->open = 1;
+  n->task = -1;
+  if (parent) {
+    if (parent->nkids == parent->cap) {
+      int cap = parent->cap ? parent->cap * 2 : 4;
+      MU_NODE **k = realloc(parent->kids, (size_t)cap * sizeof *k);
+      if (k == NULL) {
+        free(n);
+        return NULL;
+      }
+      parent->kids = k;
+      parent->cap = cap;
+    }
+    parent->kids[parent->nkids++] = n;
+  }
+  return n;
+}
+
+void ctui_wm_markup_node_free(MU_NODE *n) {
+  for (int i = 0; i < n->nkids; i++) {
+    ctui_wm_markup_node_free(n->kids[i]);
+  }
+  free(n->kids);
+  free(n->text.s);
+  free(n);
+}
+
+int ctui_wm_markup_depth(const MU_NODE *n) {
+  int d = 0;
+  for (; n; n = n->parent) {
+    d++;
+  }
+  return d;
+}
+
+void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
+  if (m == NULL) {
+    return;
+  }
+  ctui_wm_markup_node_free(m->root);
+  free(m->text.s);
+  free(m->spans);
+  for (int i = 0; i < m->nlinks; i++) {
+    free(m->links[i]);
+  }
+  free(m->links);
+  for (int i = 0; i < m->nrefs; i++) {
+    free(m->refs[i].label);
+    free(m->refs[i].url);
+  }
+  free(m->refs);
+  free(m);
+}
+
+static MU_SPAN *span_new(CTUI_WM_MARKUP *m) {
+  if (m->nspans == m->spans_cap) {
+    int cap = m->spans_cap ? m->spans_cap * 2 : 64;
+    MU_SPAN *s = realloc(m->spans, (size_t)cap * sizeof *s);
+    if (s == NULL) {
+      return NULL;
+    }
+    m->spans = s;
+    m->spans_cap = cap;
+  }
+  return &m->spans[m->nspans++];
+}
+
+int ctui_wm_markup_leaf(CTUI_WM_MARKUP *m) {
+  m->leaf = m->nspans;
+  return m->nspans;
+}
+
+void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n,
+                         int role, int attr, int link) {
+  if (n == 0) {
+    return;
+  }
+  MU_SPAN *last = m->nspans > m->leaf ? &m->spans[m->nspans - 1] : NULL;
+  int join = last && !last->brk && last->role == role &&
+             last->attr == attr && last->link == link &&
+             last->off + last->len == m->text.len;
+  ctui_wm_buf_add(&m->text, s, n);
+  if (join) {
+    last->len += (uint32_t)n;
+    return;
+  }
+  MU_SPAN *sp = span_new(m);
+  if (sp) {
+    *sp = (MU_SPAN){.off = (uint32_t)(m->text.len - n),
+                    .len = (uint32_t)n,
+                    .role = (uint8_t)role,
+                    .attr = (uint8_t)attr,
+                    .link = (int16_t)link};
+  }
+}
+
+void ctui_wm_markup_break(CTUI_WM_MARKUP *m) {
+  MU_SPAN *sp = span_new(m);
+  if (sp) {
+    *sp = (MU_SPAN){.off = (uint32_t)m->text.len, .link = -1, .brk = 1};
+  }
+}
+
+int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n) {
+  if (m->nlinks >= INT16_MAX) {
+    return -1;
+  }
+  if (m->nlinks == m->links_cap) {
+    int cap = m->links_cap ? m->links_cap * 2 : 16;
+    char **l = realloc(m->links, (size_t)cap * sizeof *l);
+    if (l == NULL) {
+      return -1;
+    }
+    m->links = l;
+    m->links_cap = cap;
+  }
+  /* a URL's entities decoded (an HTML href, a markdown one alike) */
+  CTUI_WM_BUF b = {0};
+  ctui_wm_buf_add(&b, "", 0);
+  for (size_t i = 0; i < n;) {
+    char ent[8];
+    size_t k = s[i] == '&' ? ctui_wm_markup_entity(s + i, n - i, ent) : 0;
+    if (k) {
+      ctui_wm_buf_add(&b, ent, strlen(ent));
+      i += k;
+    } else {
+      ctui_wm_buf_add(&b, s + i, 1);
+      i++;
+    }
+  }
+  if (b.s == NULL) {
+    return -1;
+  }
+  m->links[m->nlinks] = b.s;
+  return m->nlinks++;
+}
+
+/* the named entities text actually uses; the rest are numeric or left as
+ * written */
+static const struct {
+  const char *name;
+  uint32_t cp;
+} entities[] = {
+    {"amp", '&'},       {"lt", '<'},         {"gt", '>'},
+    {"quot", '"'},      {"apos", '\''},      {"nbsp", 0xa0},
+    {"copy", 0xa9},     {"reg", 0xae},       {"trade", 0x2122},
+    {"hellip", 0x2026}, {"mdash", 0x2014},   {"ndash", 0x2013},
+    {"laquo", 0xab},    {"raquo", 0xbb},     {"lsquo", 0x2018},
+    {"rsquo", 0x2019},  {"ldquo", 0x201c},   {"rdquo", 0x201d},
+    {"bull", 0x2022},   {"middot", 0xb7},    {"times", 0xd7},
+    {"divide", 0xf7},   {"deg", 0xb0},       {"plusmn", 0xb1},
+    {"para", 0xb6},     {"sect", 0xa7},      {"euro", 0x20ac},
+    {"pound", 0xa3},    {"yen", 0xa5},       {"cent", 0xa2},
+    {"larr", 0x2190},   {"rarr", 0x2192},    {"uarr", 0x2191},
+    {"darr", 0x2193},   {"harr", 0x2194},    {"shy", 0xad},
+    {"zwj", 0x200d},    {"zwnj", 0x200c},    {"ensp", 0x2002},
+    {"emsp", 0x2003},   {"thinsp", 0x2009},  {"auml", 0xe4},
+    {"ouml", 0xf6},     {"uuml", 0xfc},      {"Auml", 0xc4},
+    {"Ouml", 0xd6},     {"Uuml", 0xdc},      {"szlig", 0xdf},
+    {"eacute", 0xe9},   {"egrave", 0xe8},    {"aacute", 0xe1},
+    {"iexcl", 0xa1},    {"iquest", 0xbf},    {"check", 0x2713},
+};
+
+size_t ctui_wm_markup_entity(const char *s, size_t n, char out[8]) {
+  if (n < 3 || s[0] != '&') {
+    return 0;
+  }
+  size_t i = 1;
+  uint32_t cp = 0;
+  if (s[1] == '#') {
+    int hex = n > 2 && (s[2] == 'x' || s[2] == 'X');
+    i = hex ? 3 : 2;
+    size_t start = i;
+    while (i < n && i - start < 7 &&
+           (hex ? isxdigit((unsigned char)s[i]) : isdigit((unsigned char)s[i]))) {
+      int d = isdigit((unsigned char)s[i]) ? s[i] - '0'
+                                           : (tolower((unsigned char)s[i]) - 'a' + 10);
+      cp = cp * (hex ? 16 : 10) + (uint32_t)d;
+      i++;
+    }
+    if (i == start || i >= n || s[i] != ';') {
+      return 0;
+    }
+    if (cp == 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+      cp = 0xfffd;
+    }
+  } else {
+    while (i < n && i < 10 && isalnum((unsigned char)s[i])) {
+      i++;
+    }
+    if (i >= n || s[i] != ';') {
+      return 0;
+    }
+    size_t len = i - 1;
+    for (size_t k = 0; k < sizeof entities / sizeof *entities && !cp; k++) {
+      if (strlen(entities[k].name) == len &&
+          memcmp(entities[k].name, s + 1, len) == 0) {
+        cp = entities[k].cp;
+      }
+    }
+    if (!cp) {
+      return 0;
+    }
+  }
+  out[ctui_utf8_encode(cp, out)] = '\0';
+  return i + 1;
+}
+
+static int name_char(char c) {
+  return isalnum((unsigned char)c) || c == '-' || c == ':' || c == '_';
+}
+
+size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
+  memset(t, 0, sizeof *t);
+  if (n < 3 || s[0] != '<') {
+    return 0;
+  }
+  if (n >= 4 && memcmp(s, "<!--", 4) == 0) {
+    for (size_t i = 4; i + 2 < n; i++) {
+      if (memcmp(s + i, "-->", 3) == 0) {
+        return i + 3;
+      }
+    }
+    return n; /* an unclosed comment hides the rest, as in a browser */
+  }
+  size_t i = 1;
+  if (s[1] == '!' || s[1] == '?') {
+    while (i < n && s[i] != '>') {
+      i++;
+    }
+    return i < n ? i + 1 : 0;
+  }
+  if (s[1] == '/') {
+    t->close = 1;
+    i = 2;
+  }
+  if (i >= n || !isalpha((unsigned char)s[i])) {
+    return 0;
+  }
+  size_t k = 0;
+  for (; i < n && name_char(s[i]); i++) {
+    if (k + 1 < sizeof t->name) {
+      t->name[k++] = (char)tolower((unsigned char)s[i]);
+    } else {
+      t->name[0] = '\0'; /* longer than any tag we know */
+      k = sizeof t->name;
+    }
+  }
+  if (k < sizeof t->name) {
+    t->name[k] = '\0';
+  }
+  if (i < n && !(s[i] == ' ' || s[i] == '\t' || s[i] == '\n' ||
+                 s[i] == '/' || s[i] == '>')) {
+    return 0;
+  }
+  /* attributes: name, name=value, name="value", name='value' */
+  while (i < n) {
+    while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n')) {
+      i++;
+    }
+    if (i < n && s[i] == '>') {
+      return i + 1;
+    }
+    if (i + 1 < n && s[i] == '/' && s[i + 1] == '>') {
+      t->self = 1;
+      return i + 2;
+    }
+    size_t an = i;
+    while (i < n && s[i] != '=' && s[i] != '>' && s[i] != ' ' &&
+           s[i] != '\t' && s[i] != '\n' && !(s[i] == '/' && i + 1 < n &&
+                                             s[i + 1] == '>')) {
+      i++;
+    }
+    if (i == an) {
+      i++; /* a stray '/' or '=' */
+      continue;
+    }
+    size_t alen = i - an;
+    const char *v = NULL;
+    size_t vlen = 0;
+    if (i < n && s[i] == '=') {
+      i++;
+      if (i < n && (s[i] == '"' || s[i] == '\'')) {
+        char q = s[i++];
+        v = s + i;
+        while (i < n && s[i] != q) {
+          i++;
+        }
+        if (i >= n) {
+          return 0;
+        }
+        vlen = (size_t)(s + i - v);
+        i++;
+      } else {
+        v = s + i;
+        while (i < n && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' &&
+               s[i] != '>') {
+          i++;
+        }
+        vlen = (size_t)(s + i - v);
+      }
+    }
+    if (v == NULL) {
+      continue;
+    }
+#define MU_ATTR(nm, field)                                                    \
+  if (alen == sizeof nm - 1 && strncasecmp(s + an, nm, alen) == 0) {         \
+    t->field = v;                                                              \
+    t->field##_len = vlen;                                                     \
+  }
+    MU_ATTR("href", href)
+    MU_ATTR("src", src)
+    MU_ATTR("alt", alt)
+    MU_ATTR("align", align)
+#undef MU_ATTR
+  }
+  return 0;
+}
+
+int ctui_wm_markup_tag_style(const char *name, int *role) {
+  static const struct {
+    const char *name;
+    int attr;
+  } tags[] = {
+      {"b", CTUI_ATTR_BOLD},       {"strong", CTUI_ATTR_BOLD},
+      {"i", CTUI_ATTR_ITALIC},     {"em", CTUI_ATTR_ITALIC},
+      {"cite", CTUI_ATTR_ITALIC},  {"var", CTUI_ATTR_ITALIC},
+      {"u", CTUI_ATTR_UNDERLINE},  {"ins", CTUI_ATTR_UNDERLINE},
+      {"s", CTUI_ATTR_STRIKE},     {"del", CTUI_ATTR_STRIKE},
+      {"strike", CTUI_ATTR_STRIKE}, {"small", CTUI_ATTR_DIM},
+      {"sub", CTUI_ATTR_DIM},      {"sup", CTUI_ATTR_DIM},
+  };
+  for (size_t i = 0; i < sizeof tags / sizeof *tags; i++) {
+    if (strcmp(name, tags[i].name) == 0) {
+      return tags[i].attr;
+    }
+  }
+  if (strcmp(name, "code") == 0 || strcmp(name, "kbd") == 0 ||
+      strcmp(name, "tt") == 0 || strcmp(name, "samp") == 0) {
+    *role = CTUI_WM_MARKUP_CODE;
+  }
+  return 0;
+}

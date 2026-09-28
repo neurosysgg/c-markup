@@ -1,0 +1,65 @@
+/* the markup library (src/markup/): a document as markdown or HTML, laid
+ * out at a width. First byte: its low bit picks HTML over markdown, the
+ * rest is the width (1-128); the rest of the input is the document, NULs
+ * and all. */
+#include "fuzz.h"
+
+#include "markup/markup.h"
+
+#include "ctui.h"
+
+static void check(const CTUI_WM_MARKUP_LINES *l) {
+  size_t text = 0;
+  for (size_t r = 0; r < l->nruns; r++) {
+    size_t end = (size_t)l->runs[r].off + l->runs[r].len;
+    text = end > text ? end : text;
+    FUZZ_CHECK(l->runs[r].link >= -1 && l->runs[r].link < l->nlinks,
+               "a run's link %d of %d", l->runs[r].link, l->nlinks);
+    FUZZ_CHECK(l->runs[r].role < CTUI_WM_MARKUP_ROLES, "role %d",
+               l->runs[r].role);
+  }
+  FUZZ_CHECK(l->nruns == 0 || text <= strlen(l->text),
+             "a run past the text's end");
+  size_t next = 0;
+  for (int i = 0; i < l->nlines; i++) {
+    FUZZ_CHECK(l->lines[i].run == next, "line %d's runs don't follow on",
+               i);
+    next += l->lines[i].nrun;
+  }
+  FUZZ_CHECK(next == l->nruns, "runs outside the lines");
+  for (int i = 0; i < l->nlinks; i++) {
+    FUZZ_CHECK(l->links[i] && l->link_line[i] < l->nlines,
+               "link %d's line", i);
+  }
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  static int init;
+  if (!init) {
+    ctui_log_init(0);
+    init = 1;
+  }
+  if (size == 0) {
+    return 0;
+  }
+  int html = data[0] & 1;
+  int width = (data[0] >> 1) + 1;
+  /* its own allocation, so reading past it is caught */
+  char *buf = malloc(size);
+  memcpy(buf, data + 1, size - 1);
+  CTUI_WM_MARKUP *m = html ? ctui_wm_markup_html(buf, size - 1)
+                           : ctui_wm_markup_md(buf, size - 1);
+  if (m) {
+    CTUI_WM_MARKUP_LINES l = {0};
+    if (ctui_wm_markup_layout(m, width, &l) == 0) {
+      check(&l);
+    }
+    if (ctui_wm_markup_layout(m, 1, &l) == 0) {
+      check(&l);
+    }
+    ctui_wm_markup_lines_free(&l);
+    ctui_wm_markup_free(m);
+  }
+  free(buf);
+  return 0;
+}
