@@ -211,7 +211,7 @@ static char *ref_label(const char *s, size_t n) {
 }
 
 const char *ctui_wm_markup_ref(const CTUI_WM_MARKUP *md, const char *s,
-                                size_t n) {
+                               size_t n) {
   char *label = ref_label(s, n);
   const char *url = NULL;
   for (int i = 0; label && i < md->nrefs && !url; i++) {
@@ -682,8 +682,8 @@ static void md_line(MD_P *p, char *l) {
 
 /* one table row's cells (split at unescaped pipes, an outer pair
  * dropped) as cells of row, each a paragraph */
-static void table_row(CTUI_WM_MARKUP *m, MU_NODE *row, const char *s,
-                      size_t n, int ncols) {
+static void table_row(CTUI_WM_MARKUP *m, MU_NODE *row, const char *s, size_t n,
+                      int ncols) {
   size_t i = 0;
   while (i < n && s[i] == ' ') {
     i++;
@@ -737,8 +737,8 @@ static void finish(CTUI_WM_MARKUP *m, MU_NODE *n) {
     n->sp = ctui_wm_markup_leaf(m);
     if (n->text.s) {
       size_t len = n->text.len;
-      while (len > 0 && (n->text.s[len - 1] == '\n' ||
-                         n->text.s[len - 1] == ' ')) {
+      while (len > 0 &&
+             (n->text.s[len - 1] == '\n' || n->text.s[len - 1] == ' ')) {
         len--;
       }
       ctui_wm_markup_md_inline(m, n->text.s, len, role,

@@ -197,8 +197,7 @@ static void word_flush(WRAP *w) {
     int sp = w->space != NULL;
     if (w->col + sp + w->word_w <= w->width) {
       if (sp) {
-        run_add(w->o, " ", 1, w->space->role, w->space->attr,
-                w->space->link);
+        run_add(w->o, " ", 1, w->space->role, w->space->attr, w->space->link);
         w->col++;
       }
     } else if (sp || w->word_w <= w->width) {
@@ -286,8 +285,7 @@ static void wrap(const L *L, OUT *o, const MU_NODE *n, int width) {
 
 /* --- blocks --- */
 
-static void blocks(const L *L, OUT *o, const MU_NODE *n, int width,
-                   int tight);
+static void blocks(const L *L, OUT *o, const MU_NODE *n, int width, int tight);
 static void block(const L *L, OUT *o, const MU_NODE *n, int width);
 
 /* sub's lines, each after first (the first) or rest; an empty one after
@@ -296,9 +294,7 @@ static void prefixed(OUT *o, const OUT *sub, const char *first,
                      const char *rest, const char *blank, int role) {
   for (int i = 0; i < sub->nlines; i++) {
     line_new(o, 0);
-    const char *p = i == 0                ? first
-                    : sub->lines[i].nrun ? rest
-                                         : blank;
+    const char *p = i == 0 ? first : sub->lines[i].nrun ? rest : blank;
     run_add(o, p, strlen(p), role, 0, -1);
     copy_line(o, sub, i);
   }
@@ -619,8 +615,7 @@ static void kids(const L *L, OUT *o, const MU_NODE *n, int width, int tight,
   }
 }
 
-static void blocks(const L *L, OUT *o, const MU_NODE *n, int width,
-                   int tight) {
+static void blocks(const L *L, OUT *o, const MU_NODE *n, int width, int tight) {
   int first = 1;
   kids(L, o, n, width < 1 ? 1 : width, tight, &first);
 }

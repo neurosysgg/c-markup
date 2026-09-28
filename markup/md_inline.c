@@ -140,8 +140,7 @@ static size_t bracket_end(const char *s, size_t n) {
 
 /* "(dest 'title')" at s: its length, the destination in *u / *ul; 0 if
  * it isn't one */
-static size_t inline_dest(const char *s, size_t n, const char **u,
-                          size_t *ul) {
+static size_t inline_dest(const char *s, size_t n, const char **u, size_t *ul) {
   size_t i = 1;
   while (i < n && (s[i] == ' ' || s[i] == '\n')) {
     i++;
@@ -275,12 +274,12 @@ static size_t link_at(CTX *c, PIECES *ps, const char *s, size_t n, int role,
 /* an autolink "<scheme:...>" or "<a@b.c>" at s: its length, or 0 */
 static size_t autolink(CTX *c, PIECES *ps, const char *s, size_t n, int attr) {
   size_t i = 1;
-  while (i < n && (isalnum((unsigned char)s[i]) || s[i] == '+' ||
-                   s[i] == '.' || s[i] == '-')) {
+  while (i < n && (isalnum((unsigned char)s[i]) || s[i] == '+' || s[i] == '.' ||
+                   s[i] == '-')) {
     i++;
   }
-  int scheme = i >= 3 && i <= 33 && i < n && s[i] == ':' &&
-               isalpha((unsigned char)s[1]);
+  int scheme =
+      i >= 3 && i <= 33 && i < n && s[i] == ':' && isalpha((unsigned char)s[1]);
   int at = 0;
   size_t e = 1;
   while (e < n && s[e] != '>' && s[e] != '<' && !is_space(s[e])) {
@@ -302,8 +301,7 @@ static size_t autolink(CTX *c, PIECES *ps, const char *s, size_t n, int attr) {
 }
 
 /* GitHub's bare "https://..." / "www...." at a word's start: its length */
-static size_t bare_url(CTX *c, PIECES *ps, const char *s, size_t n,
-                       int attr) {
+static size_t bare_url(CTX *c, PIECES *ps, const char *s, size_t n, int attr) {
   size_t skip = 0;
   if (n > 8 && strncmp(s, "https://", 8) == 0) {
     skip = 8;
@@ -321,8 +319,8 @@ static size_t bare_url(CTX *c, PIECES *ps, const char *s, size_t n,
     parens -= s[e] == ')';
     e++;
   }
-  while (e > skip && (strchr("?!.,:*_~'\"", s[e - 1]) ||
-                      (s[e - 1] == ')' && parens < 0))) {
+  while (e > skip &&
+         (strchr("?!.,:*_~'\"", s[e - 1]) || (s[e - 1] == ')' && parens < 0))) {
     parens += s[e - 1] == ')';
     e--;
   }
@@ -341,8 +339,8 @@ static size_t bare_url(CTX *c, PIECES *ps, const char *s, size_t n,
 }
 
 /* an inline HTML tag at s: its length, or 0 */
-static size_t html_tag(CTX *c, PIECES *ps, const char *s, size_t n,
-                       int role, int attr, int link) {
+static size_t html_tag(CTX *c, PIECES *ps, const char *s, size_t n, int role,
+                       int attr, int link) {
   MU_TAG t;
   size_t len = ctui_wm_markup_tag(s, n, &t);
   if (len == 0) {
@@ -373,8 +371,8 @@ static size_t html_tag(CTX *c, PIECES *ps, const char *s, size_t n,
       }
     }
     if (kind >= 0) {
-      c->html_count[kind] += t.close ? (c->html_count[kind] > 0 ? -1 : 0)
-                                     : !t.self;
+      c->html_count[kind] +=
+          t.close ? (c->html_count[kind] > 0 ? -1 : 0) : !t.self;
     }
   }
   return len;
@@ -560,8 +558,7 @@ static void process(PIECES *ps) {
         }
         continue;
       }
-      if ((op->can_close || cl->can_open) &&
-          (op->dorig + cl->dorig) % 3 == 0 &&
+      if ((op->can_close || cl->can_open) && (op->dorig + cl->dorig) % 3 == 0 &&
           !(op->dorig % 3 == 0 && cl->dorig % 3 == 0)) {
         continue;
       }
@@ -576,7 +573,7 @@ static void process(PIECES *ps) {
       continue;
     }
     PIECE *op = &ps->p[found];
-    int use = cl->dch == '~'  ? cl->dcount
+    int use = cl->dch == '~'                       ? cl->dcount
               : op->dcount >= 2 && cl->dcount >= 2 ? 2
                                                    : 1;
     int a = cl->dch == '~' ? CTUI_ATTR_STRIKE

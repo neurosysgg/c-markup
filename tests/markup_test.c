@@ -80,19 +80,17 @@ static void test_blocks(void) {
                        run_of(0, "Title")->attr == CTUI_ATTR_BOLD &&
                        run_of(0, "Title")->role == CTUI_WM_MARKUP_HEADING,
                    "an ATX heading, bold: %s", line(0));
-  CTUI_TEST_ASSERT(strncmp(line(1), "━━━", 9) == 0, "h1's rule: %s",
-                   line(1));
+  CTUI_TEST_ASSERT(strncmp(line(1), "━━━", 9) == 0, "h1's rule: %s", line(1));
   CTUI_TEST_ASSERT(strcmp(line(3), "Some text here that") == 0 &&
                        strcmp(line(4), "wraps.") == 0,
                    "a paragraph reflowed at 20: '%s'", line(3));
   CTUI_TEST_ASSERT(run_of(3, "text")->attr == CTUI_ATTR_ITALIC,
                    "*text* in italics");
   CTUI_TEST_ASSERT(strncmp(line(6), "────", 12) == 0, "a rule");
-  CTUI_TEST_ASSERT(strcmp(line(8), "Two") == 0 &&
-                       strcmp(line(11), "Three") == 0 &&
-                       run_of(11, "Three")->role == CTUI_WM_MARKUP_HEADING3,
-                   "closing #s dropped; h3 without a rule: %s / %s",
-                   line(8), line(10));
+  CTUI_TEST_ASSERT(
+      strcmp(line(8), "Two") == 0 && strcmp(line(11), "Three") == 0 &&
+          run_of(11, "Three")->role == CTUI_WM_MARKUP_HEADING3,
+      "closing #s dropped; h3 without a rule: %s / %s", line(8), line(10));
 
   n = md("Setext\n======\n\nsub\n---\n", 20);
   CTUI_TEST_ASSERT(strcmp(line(0), "Setext") == 0 &&
@@ -107,15 +105,15 @@ static void test_blocks(void) {
                        g_l.lines[1].fill == CTUI_WM_MARKUP_CODE &&
                        run_of(1, "int")->role == CTUI_WM_MARKUP_CODE,
                    "a fenced block: its language, lines as they are, "
-                   "the row filled: '%s' '%s'", line(0), line(1));
+                   "the row filled: '%s' '%s'",
+                   line(0), line(1));
   CTUI_TEST_ASSERT(strcmp(line(4), " indented") == 0 && n == 6,
                    "an indented block (%d lines): '%s'", n, line(4));
 
   md("```\n0123456789abcdef\n```\n", 10);
-  CTUI_TEST_ASSERT(strcmp(line(0), " 012345678") == 0 &&
-                       strcmp(line(1), " 9abcdef") == 0,
-                   "a code line longer than the width goes on: '%s' '%s'",
-                   line(0), line(1));
+  CTUI_TEST_ASSERT(
+      strcmp(line(0), " 012345678") == 0 && strcmp(line(1), " 9abcdef") == 0,
+      "a code line longer than the width goes on: '%s' '%s'", line(0), line(1));
 }
 
 static void test_lists(void) {
@@ -140,13 +138,13 @@ static void test_lists(void) {
   CTUI_TEST_ASSERT(n == 5 && strcmp(line(1), "") == 0 &&
                        strcmp(line(4), "  second para") == 0,
                    "a loose list: blank lines between items and blocks "
-                   "(%d): '%s'", n, line(4));
+                   "(%d): '%s'",
+                   n, line(4));
 
   md("- a long item that wraps\n", 12);
   CTUI_TEST_ASSERT(strcmp(line(0), "• a long") == 0 &&
                        strcmp(line(1), "  item that") == 0,
-                   "an item wraps under its text: '%s' '%s'", line(0),
-                   line(1));
+                   "an item wraps under its text: '%s' '%s'", line(0), line(1));
 
   md("1. a\n2) b\n", 20);
   CTUI_TEST_ASSERT(strcmp(line(1), "") == 0 && strcmp(line(2), "2. b") == 0,
@@ -161,8 +159,7 @@ static void test_quotes(void) {
                    line(0), line(2));
   n = md("> [!WARNING]\n> Mind the gap.\n", 30);
   CTUI_TEST_ASSERT(strcmp(line(0), "▎ Warning") == 0 &&
-                       run_of(0, "Warning")->role ==
-                           CTUI_WM_MARKUP_WARNING &&
+                       run_of(0, "Warning")->role == CTUI_WM_MARKUP_WARNING &&
                        run_of(0, "▎")->role == CTUI_WM_MARKUP_WARNING &&
                        strcmp(line(2), "▎ Mind the gap.") == 0,
                    "a GitHub alert: its label and colour (%d): '%s'", n,
@@ -173,7 +170,8 @@ static void test_inline(void) {
   md("**b** _i_ ***bi*** ~~s~~ `a  b` a*b*c snake_case_name 2*3*4", 200);
   CTUI_TEST_ASSERT(strcmp(line(0), "b i bi s a  b abc snake_case_name "
                                    "234") == 0 &&
-                       1 && strcmp(line(0), "b i bi s a  b abc snake_case_name "
+                       1 &&
+                       strcmp(line(0), "b i bi s a  b abc snake_case_name "
                                        "234") == 0,
                    "delimiters used up: '%s'", line(0));
   CTUI_TEST_ASSERT(run_of(0, "b")->attr == CTUI_ATTR_BOLD &&
@@ -200,9 +198,9 @@ static void test_inline(void) {
      "<https://a.b/c> and https://www.e.com/x. and www.f.org\n\n"
      "[r]: https://r.example\n[ref]: <https://ref.example> 'title'\n",
      200);
-  CTUI_TEST_ASSERT(strcmp(line(0), "See the docs, ref, Ref, https://a.b/c "
-                                   "and https://www.e.com/x. and www.f.org") ==
-                       0,
+  CTUI_TEST_ASSERT(strcmp(line(0),
+                          "See the docs, ref, Ref, https://a.b/c "
+                          "and https://www.e.com/x. and www.f.org") == 0,
                    "link texts; definitions don't show: '%s'", line(0));
   CTUI_TEST_ASSERT(g_l.nlinks == 6 &&
                        strcmp(g_l.links[0], "https://x.org/d") == 0 &&
@@ -227,14 +225,14 @@ static void test_inline(void) {
                        strcmp(line(1), "b bold html link end") == 0,
                    "images as their alt text, inline HTML: '%s' / '%s'",
                    line(0), line(1));
-  CTUI_TEST_ASSERT(run_of(0, "CI")->link == 0 &&
-                       run_of(0, "logo")->role == CTUI_WM_MARKUP_DIM &&
-                       run_of(1, "bold")->attr == CTUI_ATTR_BOLD &&
-                       run_of(1, "link")->attr == CTUI_ATTR_ITALIC &&
-                       run_of(1, "link")->link >= 0 &&
-                       strcmp(g_l.links[run_of(1, "html")->link], "https://h") ==
-                           0,
-                   "a badge links, an image dims, <b>, <a> with <em>");
+  CTUI_TEST_ASSERT(
+      run_of(0, "CI")->link == 0 &&
+          run_of(0, "logo")->role == CTUI_WM_MARKUP_DIM &&
+          run_of(1, "bold")->attr == CTUI_ATTR_BOLD &&
+          run_of(1, "link")->attr == CTUI_ATTR_ITALIC &&
+          run_of(1, "link")->link >= 0 &&
+          strcmp(g_l.links[run_of(1, "html")->link], "https://h") == 0,
+      "a badge links, an image dims, <b>, <a> with <em>");
 }
 
 static void test_tables(void) {
@@ -251,14 +249,15 @@ static void test_tables(void) {
                        strcmp(line(4), "│ bb   │   22 │  |  │") == 0 &&
                        strcmp(line(5), "└──────┴──────┴─────┘") == 0,
                    "aligned left, right, centred; an escaped pipe: "
-                   "'%s' '%s'", line(3), line(4));
+                   "'%s' '%s'",
+                   line(3), line(4));
 
-  md("| a | b |\n|---|---|\n| short | a much longer cell that wraps |\n",
-     24);
+  md("| a | b |\n|---|---|\n| short | a much longer cell that wraps |\n", 24);
   CTUI_TEST_ASSERT(strcmp(line(3), "│ short │ a much       │") == 0 &&
                        strcmp(line(4), "│       │ longer cell  │") == 0,
                    "a too-wide table: the narrow column keeps its width, "
-                   "the other wraps: '%s' '%s'", line(3), line(4));
+                   "the other wraps: '%s' '%s'",
+                   line(3), line(4));
 
   n = md("a | b\n--|--\n", 20);
   CTUI_TEST_ASSERT(n == 3 && strcmp(line(1), "│ a │ b │") == 0,
@@ -294,23 +293,22 @@ static void test_html(void) {
   CTUI_TEST_ASSERT(strcmp(line(0), "Head") == 0 &&
                        strcmp(line(3), "Some bold text & a link.") == 0,
                    "head, style, script dropped; white space collapsed: "
-                   "'%s' '%s'", line(0), line(3));
+                   "'%s' '%s'",
+                   line(0), line(3));
   CTUI_TEST_ASSERT(run_of(3, "bold")->attr == CTUI_ATTR_BOLD &&
                        run_of(3, "a link")->role == CTUI_WM_MARKUP_LINK &&
                        strcmp(g_l.links[run_of(3, "a link")->link], "/x") == 0,
                    "<b>, <a href>");
-  CTUI_TEST_ASSERT(strcmp(line(5), "• one") == 0 &&
-                       strcmp(line(6), "• two") == 0 &&
-                       strcmp(line(7), "  ◦ inner") == 0 &&
-                       strcmp(line(9), "1. first") == 0,
-                   "an unclosed <li> ends at the next, a nested list: "
-                   "'%s' '%s' '%s' '%s'", line(5), line(6), line(7),
-                   line(9));
-  CTUI_TEST_ASSERT(strcmp(line(11), "▎ q") == 0 &&
-                       strcmp(line(13), "   keep") == 0 &&
-                       strcmp(line(14), "     this") == 0,
-                   "a quote; <pre> keeps its spaces: '%s' '%s'", line(11),
-                   line(13));
+  CTUI_TEST_ASSERT(
+      strcmp(line(5), "• one") == 0 && strcmp(line(6), "• two") == 0 &&
+          strcmp(line(7), "  ◦ inner") == 0 && strcmp(line(9), "1. first") == 0,
+      "an unclosed <li> ends at the next, a nested list: "
+      "'%s' '%s' '%s' '%s'",
+      line(5), line(6), line(7), line(9));
+  CTUI_TEST_ASSERT(
+      strcmp(line(11), "▎ q") == 0 && strcmp(line(13), "   keep") == 0 &&
+          strcmp(line(14), "     this") == 0,
+      "a quote; <pre> keeps its spaces: '%s' '%s'", line(11), line(13));
   CTUI_TEST_ASSERT(strcmp(line(19), "│ A │ B │") == 0 &&
                        run_of(19, "A")->attr == CTUI_ATTR_BOLD &&
                        strcmp(line(21), "│ 1 │ 2 │") == 0 && n == 23,
@@ -322,15 +320,16 @@ static void test_html(void) {
   CTUI_TEST_ASSERT(n == 5 && strcmp(line(1), "│ inner │ x │") == 0 &&
                        strcmp(line(4), "next") == 0,
                    "a layout table (a table in a cell) stacks its cells, "
-                   "the inner one drawn: '%s' (%d)", line(1), n);
+                   "the inner one drawn: '%s' (%d)",
+                   line(1), n);
 
   n = html("text <unknown>still</unknown> </i></b></p></div> &lt;tag&gt;"
            "<p>para</p>",
            40);
-  CTUI_TEST_ASSERT(strcmp(line(0), "text still") == 0 &&
-                       strcmp(line(2), "<tag>") == 0 &&
-                       strcmp(line(4), "para") == 0 && n == 5,
-                   "unknown tags are ignored, a stray </p> ends a paragraph: '%s'", line(0));
+  CTUI_TEST_ASSERT(
+      strcmp(line(0), "text still") == 0 && strcmp(line(2), "<tag>") == 0 &&
+          strcmp(line(4), "para") == 0 && n == 5,
+      "unknown tags are ignored, a stray </p> ends a paragraph: '%s'", line(0));
 }
 
 /* fuzzing found: a '&' that isn't an entity stopped HTML's text loop */
@@ -350,13 +349,12 @@ static void test_view(void) {
   ctui_wm_markup_view_set(&v, ctui_wm_markup_md(s, strlen(s)));
   ctui_compositor_clear(comp);
   ctui_wm_markup_view_render(&w, comp);
-  CTUI_TEST_ASSERT(comp->cells[0].ch == 'H' &&
-                       comp->cells[0].attr == CTUI_ATTR_BOLD &&
-                       comp->cells[60].ch == 'b' &&
-                       comp->cells[60].attr == CTUI_ATTR_BOLD &&
-                       comp->cells[62].ch == 'o' &&
-                       comp->cells[62].attr == CTUI_ATTR_UNDERLINE,
-                   "drawn with its attributes: bold, a link underlined");
+  CTUI_TEST_ASSERT(
+      comp->cells[0].ch == 'H' && comp->cells[0].attr == CTUI_ATTR_BOLD &&
+          comp->cells[60].ch == 'b' && comp->cells[60].attr == CTUI_ATTR_BOLD &&
+          comp->cells[62].ch == 'o' &&
+          comp->cells[62].attr == CTUI_ATTR_UNDERLINE,
+      "drawn with its attributes: bold, a link underlined");
   CTUI_TEST_ASSERT(ctui_wm_markup_view_link(&v) == NULL,
                    "no link selected yet");
   CTUI_KEYPRESS_EVENT_DATA tab = {.type = CTUI_KEY_TAB};
@@ -365,8 +363,7 @@ static void test_view(void) {
                        v.top == 0,
                    "Tab selects the first link shown");
   ctui_wm_markup_view_key(&v, &tab);
-  CTUI_TEST_ASSERT(strcmp(ctui_wm_markup_view_link(&v), "u2") == 0 &&
-                       v.top > 0,
+  CTUI_TEST_ASSERT(strcmp(ctui_wm_markup_view_link(&v), "u2") == 0 && v.top > 0,
                    "the next one, scrolled to (top %d)", v.top);
   CTUI_KEYPRESS_EVENT_DATA back = {.type = CTUI_KEY_BACKTAB};
   ctui_wm_markup_view_key(&v, &back);
@@ -375,8 +372,8 @@ static void test_view(void) {
   CTUI_KEYPRESS_EVENT_DATA home = {.type = CTUI_KEY_HOME};
   ctui_wm_markup_view_key(&v, &home);
   v.sel = -1;
-  CTUI_MOUSE_EVENT_DATA click = {.action = CTUI_MOUSE_PRESS, .row = 3,
-                                 .col = 3};
+  CTUI_MOUSE_EVENT_DATA click = {
+      .action = CTUI_MOUSE_PRESS, .row = 3, .col = 3};
   CTUI_TEST_ASSERT(ctui_wm_markup_view_mouse(&v, &w, &click) == 2 &&
                        strcmp(ctui_wm_markup_view_link(&v), "u1") == 0,
                    "a click on a link selects it and says so");

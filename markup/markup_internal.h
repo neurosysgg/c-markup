@@ -3,9 +3,10 @@
 
 /* The document model every front end builds (md.c, html.c) and layout.c
  * draws: a block tree whose leaves (paragraphs, headings) hold styled
- * spans (a table cell is a container: HTML puts blocks in cells), kept in one array for the whole document. Shared
- * pieces live in markup.c: nodes, spans, links, entities, and the HTML tag
- * reader both front ends use for inline tags. */
+ * spans (a table cell is a container: HTML puts blocks in cells), kept in one
+ * array for the whole document. Shared pieces live in markup.c: nodes, spans,
+ * links, entities, and the HTML tag reader both front ends use for inline tags.
+ */
 
 #include "markup/markup.h"
 
@@ -54,10 +55,10 @@ struct MU_NODE {
   int alert;        /* quote: 0, or a CTUI_WM_MARKUP_NOTE.. role */
   char fence;       /* md code: '`' / '~', 0 = indented */
   int fence_len, fence_indent;
-  char info[32]; /* code: its language */
-  int ncols;     /* table */
+  char info[32];                    /* code: its language */
+  int ncols;                        /* table */
   unsigned char align[MU_MAX_COLS]; /* table: MU_ALIGN_* per column */
-  int header; /* row: a header row; cell: a <th> */
+  int header;                       /* row: a header row; cell: a <th> */
   int html;                         /* raw: an HTML block, else a table */
 };
 
@@ -98,8 +99,8 @@ int ctui_wm_markup_depth(const MU_NODE *n);
 int ctui_wm_markup_leaf(CTUI_WM_MARKUP *m);
 /* s[0..n) as a span (joined to the leaf's last one when its style
  * matches) */
-void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n,
-                         int role, int attr, int link);
+void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n, int role,
+                         int attr, int link);
 void ctui_wm_markup_break(CTUI_WM_MARKUP *m);
 /* a link's index (URL s[0..n)), -1 without memory or past INT16_MAX */
 int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n);
@@ -129,8 +130,8 @@ void ctui_wm_markup_md_inline(CTUI_WM_MARKUP *m, const char *s, size_t n,
                               int role, int attr);
 
 /* --- html.c: s[0..n) as blocks under parent --- */
-void ctui_wm_markup_html_into(CTUI_WM_MARKUP *m, MU_NODE *parent,
-                              const char *s, size_t n);
+void ctui_wm_markup_html_into(CTUI_WM_MARKUP *m, MU_NODE *parent, const char *s,
+                              size_t n);
 
 /* --- md.c: link reference definitions --- */
 const char *ctui_wm_markup_ref(const CTUI_WM_MARKUP *m, const char *s,

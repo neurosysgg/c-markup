@@ -192,14 +192,14 @@ static MU_NODE *push(H *h, int type) {
   return n;
 }
 
-static const char *const skipped[] = {"script", "style", "head", "title",
-                                      "template", "svg", "math", NULL};
+static const char *const skipped[] = {"script",   "style", "head", "title",
+                                      "template", "svg",   "math", NULL};
 static const char *const blocks[] = {
-    "p",      "div",   "section",    "article", "header", "footer",
-    "main",   "nav",   "aside",      "center",  "details", "summary",
-    "figure", "figcaption", "body",  "html",    "dl",     "dt",
-    "dd",     "form",  "fieldset",   "address", "caption", "picture",
-    NULL};
+    "p",        "div",     "section", "article",    "header",
+    "footer",   "main",    "nav",     "aside",      "center",
+    "details",  "summary", "figure",  "figcaption", "body",
+    "html",     "dl",      "dt",      "dd",         "form",
+    "fieldset", "address", "caption", "picture",    NULL};
 
 static void tag(H *h, const MU_TAG *t) {
   const char *nm = t->name;
@@ -329,9 +329,9 @@ static void tag(H *h, const MU_TAG *t) {
     add_text(h, "]", 1);
     h->leaf_role = saved;
   } else if (strcmp(nm, "a") == 0) {
-    h->link = !t->close && t->href ? ctui_wm_markup_link(h->m, t->href,
-                                                         t->href_len)
-                                   : -1;
+    h->link = !t->close && t->href
+                  ? ctui_wm_markup_link(h->m, t->href, t->href_len)
+                  : -1;
   } else {
     int role = -1;
     int a = ctui_wm_markup_tag_style(nm, &role);
@@ -347,17 +347,17 @@ static void tag(H *h, const MU_TAG *t) {
   }
 }
 
-void ctui_wm_markup_html_into(CTUI_WM_MARKUP *m, MU_NODE *parent,
-                              const char *s, size_t n) {
+void ctui_wm_markup_html_into(CTUI_WM_MARKUP *m, MU_NODE *parent, const char *s,
+                              size_t n) {
   H h = {.m = m, .cur = parent, .link = -1, .space = 1};
   size_t i = 0;
   while (i < n) {
     if (h.skip[0]) {
       /* raw text until "</name" */
       size_t k = strlen(h.skip);
-      while (i < n && !(s[i] == '<' && i + 1 < n && s[i + 1] == '/' &&
-                        i + 2 + k <= n &&
-                        strncasecmp(s + i + 2, h.skip, k) == 0)) {
+      while (i < n &&
+             !(s[i] == '<' && i + 1 < n && s[i + 1] == '/' && i + 2 + k <= n &&
+               strncasecmp(s + i + 2, h.skip, k) == 0)) {
         i++;
       }
       h.skip[0] = '\0';

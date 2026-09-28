@@ -99,15 +99,14 @@ int ctui_wm_markup_leaf(CTUI_WM_MARKUP *m) {
   return m->nspans;
 }
 
-void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n,
-                         int role, int attr, int link) {
+void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n, int role,
+                         int attr, int link) {
   if (n == 0) {
     return;
   }
   MU_SPAN *last = m->nspans > m->leaf ? &m->spans[m->nspans - 1] : NULL;
-  int join = last && !last->brk && last->role == role &&
-             last->attr == attr && last->link == link &&
-             last->off + last->len == m->text.len;
+  int join = last && !last->brk && last->role == role && last->attr == attr &&
+             last->link == link && last->off + last->len == m->text.len;
   ctui_wm_buf_add(&m->text, s, n);
   if (join) {
     last->len += (uint32_t)n;
@@ -170,24 +169,24 @@ static const struct {
   const char *name;
   uint32_t cp;
 } entities[] = {
-    {"amp", '&'},       {"lt", '<'},         {"gt", '>'},
-    {"quot", '"'},      {"apos", '\''},      {"nbsp", 0xa0},
-    {"copy", 0xa9},     {"reg", 0xae},       {"trade", 0x2122},
-    {"hellip", 0x2026}, {"mdash", 0x2014},   {"ndash", 0x2013},
-    {"laquo", 0xab},    {"raquo", 0xbb},     {"lsquo", 0x2018},
-    {"rsquo", 0x2019},  {"ldquo", 0x201c},   {"rdquo", 0x201d},
-    {"bull", 0x2022},   {"middot", 0xb7},    {"times", 0xd7},
-    {"divide", 0xf7},   {"deg", 0xb0},       {"plusmn", 0xb1},
-    {"para", 0xb6},     {"sect", 0xa7},      {"euro", 0x20ac},
-    {"pound", 0xa3},    {"yen", 0xa5},       {"cent", 0xa2},
-    {"larr", 0x2190},   {"rarr", 0x2192},    {"uarr", 0x2191},
-    {"darr", 0x2193},   {"harr", 0x2194},    {"shy", 0xad},
-    {"zwj", 0x200d},    {"zwnj", 0x200c},    {"ensp", 0x2002},
-    {"emsp", 0x2003},   {"thinsp", 0x2009},  {"auml", 0xe4},
-    {"ouml", 0xf6},     {"uuml", 0xfc},      {"Auml", 0xc4},
-    {"Ouml", 0xd6},     {"Uuml", 0xdc},      {"szlig", 0xdf},
-    {"eacute", 0xe9},   {"egrave", 0xe8},    {"aacute", 0xe1},
-    {"iexcl", 0xa1},    {"iquest", 0xbf},    {"check", 0x2713},
+    {"amp", '&'},       {"lt", '<'},        {"gt", '>'},
+    {"quot", '"'},      {"apos", '\''},     {"nbsp", 0xa0},
+    {"copy", 0xa9},     {"reg", 0xae},      {"trade", 0x2122},
+    {"hellip", 0x2026}, {"mdash", 0x2014},  {"ndash", 0x2013},
+    {"laquo", 0xab},    {"raquo", 0xbb},    {"lsquo", 0x2018},
+    {"rsquo", 0x2019},  {"ldquo", 0x201c},  {"rdquo", 0x201d},
+    {"bull", 0x2022},   {"middot", 0xb7},   {"times", 0xd7},
+    {"divide", 0xf7},   {"deg", 0xb0},      {"plusmn", 0xb1},
+    {"para", 0xb6},     {"sect", 0xa7},     {"euro", 0x20ac},
+    {"pound", 0xa3},    {"yen", 0xa5},      {"cent", 0xa2},
+    {"larr", 0x2190},   {"rarr", 0x2192},   {"uarr", 0x2191},
+    {"darr", 0x2193},   {"harr", 0x2194},   {"shy", 0xad},
+    {"zwj", 0x200d},    {"zwnj", 0x200c},   {"ensp", 0x2002},
+    {"emsp", 0x2003},   {"thinsp", 0x2009}, {"auml", 0xe4},
+    {"ouml", 0xf6},     {"uuml", 0xfc},     {"Auml", 0xc4},
+    {"Ouml", 0xd6},     {"Uuml", 0xdc},     {"szlig", 0xdf},
+    {"eacute", 0xe9},   {"egrave", 0xe8},   {"aacute", 0xe1},
+    {"iexcl", 0xa1},    {"iquest", 0xbf},   {"check", 0x2713},
 };
 
 size_t ctui_wm_markup_entity(const char *s, size_t n, char out[8]) {
@@ -200,10 +199,12 @@ size_t ctui_wm_markup_entity(const char *s, size_t n, char out[8]) {
     int hex = n > 2 && (s[2] == 'x' || s[2] == 'X');
     i = hex ? 3 : 2;
     size_t start = i;
-    while (i < n && i - start < 7 &&
-           (hex ? isxdigit((unsigned char)s[i]) : isdigit((unsigned char)s[i]))) {
-      int d = isdigit((unsigned char)s[i]) ? s[i] - '0'
-                                           : (tolower((unsigned char)s[i]) - 'a' + 10);
+    while (
+        i < n && i - start < 7 &&
+        (hex ? isxdigit((unsigned char)s[i]) : isdigit((unsigned char)s[i]))) {
+      int d = isdigit((unsigned char)s[i])
+                  ? s[i] - '0'
+                  : (tolower((unsigned char)s[i]) - 'a' + 10);
       cp = cp * (hex ? 16 : 10) + (uint32_t)d;
       i++;
     }
@@ -278,8 +279,8 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
   if (k < sizeof t->name) {
     t->name[k] = '\0';
   }
-  if (i < n && !(s[i] == ' ' || s[i] == '\t' || s[i] == '\n' ||
-                 s[i] == '/' || s[i] == '>')) {
+  if (i < n && !(s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '/' ||
+                 s[i] == '>')) {
     return 0;
   }
   /* attributes: name, name=value, name="value", name='value' */
@@ -295,9 +296,8 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
       return i + 2;
     }
     size_t an = i;
-    while (i < n && s[i] != '=' && s[i] != '>' && s[i] != ' ' &&
-           s[i] != '\t' && s[i] != '\n' && !(s[i] == '/' && i + 1 < n &&
-                                             s[i + 1] == '>')) {
+    while (i < n && s[i] != '=' && s[i] != '>' && s[i] != ' ' && s[i] != '\t' &&
+           s[i] != '\n' && !(s[i] == '/' && i + 1 < n && s[i + 1] == '>')) {
       i++;
     }
     if (i == an) {
@@ -332,8 +332,8 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
     if (v == NULL) {
       continue;
     }
-#define MU_ATTR(nm, field)                                                    \
-  if (alen == sizeof nm - 1 && strncasecmp(s + an, nm, alen) == 0) {         \
+#define MU_ATTR(nm, field)                                                     \
+  if (alen == sizeof nm - 1 && strncasecmp(s + an, nm, alen) == 0) {           \
     t->field = v;                                                              \
     t->field##_len = vlen;                                                     \
   }
@@ -351,13 +351,13 @@ int ctui_wm_markup_tag_style(const char *name, int *role) {
     const char *name;
     int attr;
   } tags[] = {
-      {"b", CTUI_ATTR_BOLD},       {"strong", CTUI_ATTR_BOLD},
-      {"i", CTUI_ATTR_ITALIC},     {"em", CTUI_ATTR_ITALIC},
-      {"cite", CTUI_ATTR_ITALIC},  {"var", CTUI_ATTR_ITALIC},
-      {"u", CTUI_ATTR_UNDERLINE},  {"ins", CTUI_ATTR_UNDERLINE},
-      {"s", CTUI_ATTR_STRIKE},     {"del", CTUI_ATTR_STRIKE},
+      {"b", CTUI_ATTR_BOLD},        {"strong", CTUI_ATTR_BOLD},
+      {"i", CTUI_ATTR_ITALIC},      {"em", CTUI_ATTR_ITALIC},
+      {"cite", CTUI_ATTR_ITALIC},   {"var", CTUI_ATTR_ITALIC},
+      {"u", CTUI_ATTR_UNDERLINE},   {"ins", CTUI_ATTR_UNDERLINE},
+      {"s", CTUI_ATTR_STRIKE},      {"del", CTUI_ATTR_STRIKE},
       {"strike", CTUI_ATTR_STRIKE}, {"small", CTUI_ATTR_DIM},
-      {"sub", CTUI_ATTR_DIM},      {"sup", CTUI_ATTR_DIM},
+      {"sub", CTUI_ATTR_DIM},       {"sup", CTUI_ATTR_DIM},
   };
   for (size_t i = 0; i < sizeof tags / sizeof *tags; i++) {
     if (strcmp(name, tags[i].name) == 0) {

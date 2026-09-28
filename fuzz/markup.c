@@ -22,14 +22,12 @@ static void check(const CTUI_WM_MARKUP_LINES *l) {
              "a run past the text's end");
   size_t next = 0;
   for (int i = 0; i < l->nlines; i++) {
-    FUZZ_CHECK(l->lines[i].run == next, "line %d's runs don't follow on",
-               i);
+    FUZZ_CHECK(l->lines[i].run == next, "line %d's runs don't follow on", i);
     next += l->lines[i].nrun;
   }
   FUZZ_CHECK(next == l->nruns, "runs outside the lines");
   for (int i = 0; i < l->nlinks; i++) {
-    FUZZ_CHECK(l->links[i] && l->link_line[i] < l->nlines,
-               "link %d's line", i);
+    FUZZ_CHECK(l->links[i] && l->link_line[i] < l->nlines, "link %d's line", i);
   }
 }
 
