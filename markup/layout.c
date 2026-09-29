@@ -406,7 +406,9 @@ static void list(const L *L, OUT *o, const MU_NODE *n, int width) {
 static void quote(const L *L, OUT *o, const MU_NODE *n, int width) {
   static const char *const labels[] = {"Note", "Tip", "Important", "Warning",
                                        "Caution"};
-  int role = n->alert ? n->alert : CTUI_WM_MARKUP_MARK;
+  int role = n->alert   ? n->alert
+             : n->level ? CTUI_WM_MARKUP_QUOTE1 + (n->level - 1) % 3
+                        : CTUI_WM_MARKUP_MARK;
   OUT sub = {0};
   if (n->alert) {
     const char *label = labels[n->alert - CTUI_WM_MARKUP_NOTE];

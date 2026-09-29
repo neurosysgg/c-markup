@@ -45,7 +45,7 @@ struct MU_NODE {
   int open;
   CTUI_WM_BUF text; /* code: its lines; md, while parsing: a leaf's */
   int sp, nsp;      /* a leaf's spans in the document's */
-  int level;        /* heading: 1-6 */
+  int level;        /* heading: 1-6; quote (text.c): its depth, coloured */
   int ordered;      /* list */
   long start;       /* ordered list: the first number */
   char marker;      /* md list: '-', '+', '*', or '.' / ')' after a number */

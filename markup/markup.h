@@ -22,6 +22,9 @@ typedef struct CTUI_WM_MARKUP CTUI_WM_MARKUP;
  * memory */
 CTUI_WM_MARKUP *ctui_wm_markup_md(const char *text, size_t len);
 CTUI_WM_MARKUP *ctui_wm_markup_html(const char *text, size_t len);
+/* plain text (a mail's): its lines kept, "> " quotes nested and coloured
+ * by level, bare URLs linked, a signature (after "-- ") dimmed */
+CTUI_WM_MARKUP *ctui_wm_markup_text(const char *text, size_t len);
 void ctui_wm_markup_free(CTUI_WM_MARKUP *m);
 
 /* what a run is, for its colours (the view maps each to a cell) */
@@ -38,6 +41,9 @@ enum {
   CTUI_WM_MARKUP_IMPORTANT,
   CTUI_WM_MARKUP_WARNING,
   CTUI_WM_MARKUP_CAUTION,
+  CTUI_WM_MARKUP_QUOTE1, /* a mail's quoted text and its bar, by level */
+  CTUI_WM_MARKUP_QUOTE2,
+  CTUI_WM_MARKUP_QUOTE3, /* and every third level after */
   CTUI_WM_MARKUP_ROLES
 };
 

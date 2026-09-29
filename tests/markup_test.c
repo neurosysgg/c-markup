@@ -3,7 +3,8 @@
  * code spans, links: inline, reference, auto, bare; images, entities,
  * inline HTML), HTML (blocks, lists, tables, pre, skipped tags, white
  * space), markdown's HTML blocks, the layout at a width (wrapping,
- * markers, table columns), and the view drawn into a compositor. */
+ * markers, table columns), plain text (a mail's: quotes by level, bare
+ * links, a signature), and the view drawn into a compositor. */
 /* memmem */
 #define _GNU_SOURCE
 
@@ -31,6 +32,15 @@ static int md(const char *s, int width) {
 
 static int html(const char *s, int width) {
   CTUI_WM_MARKUP *m = ctui_wm_markup_html(s, strlen(s));
+  static CTUI_WM_MARKUP *last;
+  ctui_wm_markup_free(last);
+  last = m;
+  ctui_wm_markup_layout(m, width, &g_l);
+  return g_l.nlines;
+}
+
+static int text(const char *s, int width) {
+  CTUI_WM_MARKUP *m = ctui_wm_markup_text(s, strlen(s));
   static CTUI_WM_MARKUP *last;
   ctui_wm_markup_free(last);
   last = m;
@@ -333,6 +343,51 @@ static void test_html(void) {
 }
 
 /* fuzzing found: a '&' that isn't an entity stopped HTML's text loop */
+static void test_text(void) {
+  int n = text("Hi Ann,\r\nsee https://x.de/a_(b). and www.y.de!\n\n"
+               "> you wrote:\n>> deeper\n> > still two\n>back one\n\n"
+               "-- \nBob\n\tTabbed",
+               60);
+  CTUI_TEST_ASSERT(n == 13, "text: lines %d", n);
+  CTUI_TEST_ASSERT(
+      !strcmp(line(0), "Hi Ann,") &&
+          !strcmp(line(1), "see https://x.de/a_(b). and www.y.de!"),
+      "text: its lines kept, CRLF read: \"%s\"", line(1));
+  CTUI_TEST_ASSERT(run_of(1, "https://x.de/a_(b)")->role ==
+                           CTUI_WM_MARKUP_LINK &&
+                       run_of(1, "https://x.de/a_(b)")->len == 18,
+                   "text: a bare URL linked, the ')' it opened kept, the "
+                   "full stop not");
+  int www = run_of(1, "www.y.de")->link;
+  CTUI_TEST_ASSERT(www >= 0 && !strcmp(g_l.links[www], "https://www.y.de"),
+                   "text: www. linked as https, the '!' left out");
+  CTUI_TEST_ASSERT(!strcmp(line(3), "▎ you wrote:") &&
+                       run_of(3, "you wrote")->role == CTUI_WM_MARKUP_QUOTE1 &&
+                       run_of(3, "▎")->role == CTUI_WM_MARKUP_QUOTE1,
+                   "text: a quote, its bar and text in level 1's colour: "
+                   "\"%s\"",
+                   line(3));
+  /* a blank quote line between levels, as between any two blocks */
+  CTUI_TEST_ASSERT(!strcmp(line(4), "▎") && !strcmp(line(5), "▎ ▎ deeper") &&
+                       run_of(5, "deeper")->role == CTUI_WM_MARKUP_QUOTE2 &&
+                       run_of(5, "▎ ")->role == CTUI_WM_MARKUP_QUOTE1 &&
+                       !strcmp(line(6), "▎ ▎ still two"),
+                   "text: \">>\" and \"> >\" both two levels: \"%s\"", line(6));
+  CTUI_TEST_ASSERT(!strcmp(line(8), "▎ back one"),
+                   "text: \">back\" (no space) one level: \"%s\"", line(8));
+  CTUI_TEST_ASSERT(!strcmp(line(10), "--") &&
+                       run_of(11, "Bob")->role == CTUI_WM_MARKUP_DIM &&
+                       !strcmp(line(12), "Tabbed"),
+                   "text: the signature dimmed, a tab as a space: \"%s\"",
+                   line(12));
+  n = text("a line long enough to wrap here", 12);
+  CTUI_TEST_ASSERT(n == 3 && !strcmp(line(0), "a line long"),
+                   "text: long lines wrap at the width (%d)", n);
+  n = text(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> deep", 200);
+  CTUI_TEST_ASSERT(n == 1, "text: nesting bounded (%d)", n);
+  CTUI_TEST_ASSERT(text("", 20) == 0, "text: empty");
+}
+
 static void test_fuzzed(void) {
   int n = html("a & b &c d&", 40);
   CTUI_TEST_ASSERT(n == 1 && strcmp(line(0), "a & b &c d&") == 0,
@@ -393,6 +448,7 @@ int main(void) {
   test_inline();
   test_tables();
   test_md_html();
+  test_text();
   test_html();
   test_fuzzed();
   test_view();

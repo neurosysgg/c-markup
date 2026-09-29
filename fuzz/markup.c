@@ -1,7 +1,8 @@
-/* the markup library (src/markup/): a document as markdown or HTML, laid
- * out at a width. First byte: its low bit picks HTML over markdown, the
- * rest is the width (1-128); the rest of the input is the document, NULs
- * and all. */
+/* the markup library (src/markup/): a document as markdown, HTML or plain
+ * text, laid out at a width. First byte: below 128, its low bit picks
+ * HTML over markdown and the rest is the width (1-64); from 128 on, plain
+ * text (a mail's) at the width in bits 1-6; the rest of the input is the
+ * document, NULs and all. */
 #include "fuzz.h"
 
 #include "markup/markup.h"
@@ -40,13 +41,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   if (size == 0) {
     return 0;
   }
-  int html = data[0] & 1;
-  int width = (data[0] >> 1) + 1;
+  int plain = data[0] & 0x80;
+  int html = !plain && (data[0] & 1);
+  int width = ((data[0] >> 1) & 0x3F) + 1;
   /* its own allocation, so reading past it is caught */
   char *buf = malloc(size);
   memcpy(buf, data + 1, size - 1);
-  CTUI_WM_MARKUP *m = html ? ctui_wm_markup_html(buf, size - 1)
-                           : ctui_wm_markup_md(buf, size - 1);
+  CTUI_WM_MARKUP *m = plain  ? ctui_wm_markup_text(buf, size - 1)
+                      : html ? ctui_wm_markup_html(buf, size - 1)
+                             : ctui_wm_markup_md(buf, size - 1);
   if (m) {
     CTUI_WM_MARKUP_LINES l = {0};
     if (ctui_wm_markup_layout(m, width, &l) == 0) {
