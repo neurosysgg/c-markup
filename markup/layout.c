@@ -44,8 +44,9 @@ static void line_new(OUT *o, int fill) {
       (CTUI_WM_MARKUP_LINE){.run = (uint32_t)o->nruns, .fill = (uint8_t)fill};
 }
 
-static void run_add(OUT *o, const char *s, size_t n, int role, int attr,
-                    int link) {
+/* a run of the model's span (its index; -1 = the layout's own marks) */
+static void run_span(OUT *o, const char *s, size_t n, int role, int attr,
+                     int link, int32_t span) {
   if (n == 0) {
     return;
   }
@@ -61,6 +62,9 @@ static void run_add(OUT *o, const char *s, size_t n, int role, int attr,
   if (last && last->role == role && last->attr == attr && last->link == link &&
       last->off + last->len == o->text.len - n) {
     last->len += (uint32_t)n;
+    if (span >= 0) {
+      last->span = span;
+    }
     return;
   }
   if (o->nruns == o->runs_cap) {
@@ -78,8 +82,14 @@ static void run_add(OUT *o, const char *s, size_t n, int role, int attr,
       .role = (uint8_t)role,
       .attr = (uint8_t)attr,
       .link = (int16_t)link,
+      .span = span,
   };
   line->nrun++;
+}
+
+static void run_add(OUT *o, const char *s, size_t n, int role, int attr,
+                    int link) {
+  run_span(o, s, n, role, attr, link, -1);
 }
 
 static void repeat(OUT *o, const char *s, int times, int role) {
@@ -93,7 +103,8 @@ static void copy_line(OUT *dst, const OUT *src, int li) {
   const CTUI_WM_MARKUP_LINE *l = &src->lines[li];
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
     const CTUI_WM_MARKUP_RUN *x = &src->runs[r];
-    run_add(dst, src->text.s + x->off, x->len, x->role, x->attr, x->link);
+    run_span(dst, src->text.s + x->off, x->len, x->role, x->attr, x->link,
+             x->span);
   }
   if (dst->nlines && l->fill) {
     dst->lines[dst->nlines - 1].fill = l->fill;
@@ -158,6 +169,7 @@ typedef struct {
 } SEG;
 
 typedef struct {
+  const MU_SPAN *spans; /* the model's, for a segment's index */
   OUT *o;
   int width, col;
   const MU_SPAN *space; /* a space seen since the last word, its style */
@@ -166,8 +178,9 @@ typedef struct {
 } WRAP;
 
 static void seg_emit(WRAP *w, const SEG *g) {
+  int32_t span = (int32_t)(g->sp - w->spans);
   if (w->col + g->w <= w->width) {
-    run_add(w->o, g->s, g->n, g->sp->role, g->sp->attr, g->sp->link);
+    run_span(w->o, g->s, g->n, g->sp->role, g->sp->attr, g->sp->link, span);
     w->col += g->w;
     return;
   }
@@ -183,7 +196,7 @@ static void seg_emit(WRAP *w, const SEG *g) {
       line_new(w->o, 0);
       w->col = 0;
     }
-    run_add(w->o, g->s + i, k, g->sp->role, g->sp->attr, g->sp->link);
+    run_span(w->o, g->s + i, k, g->sp->role, g->sp->attr, g->sp->link, span);
     w->col += cw;
     i += k;
   }
@@ -197,7 +210,8 @@ static void word_flush(WRAP *w) {
     int sp = w->space != NULL;
     if (w->col + sp + w->word_w <= w->width) {
       if (sp) {
-        run_add(w->o, " ", 1, w->space->role, w->space->attr, w->space->link);
+        run_span(w->o, " ", 1, w->space->role, w->space->attr, w->space->link,
+                 (int32_t)(w->space - w->spans));
         w->col++;
       }
     } else if (sp || w->word_w <= w->width) {
@@ -238,7 +252,7 @@ static void seg_add(WRAP *w, const MU_SPAN *sp, const char *s, size_t n,
  * row one empty line (as in a browser: HTML mail and READMEs pile up
  * <br>s around their blocks) */
 static void wrap(const L *L, OUT *o, const MU_NODE *n, int width) {
-  WRAP w = {.o = o, .width = width};
+  WRAP w = {.spans = L->m->spans, .o = o, .width = width};
   line_new(o, 0);
   int first = o->nlines - 1;
   for (int i = n->sp; i < n->sp + n->nsp; i++) {
@@ -627,7 +641,83 @@ void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l) {
   free(l->runs);
   free(l->lines);
   free(l->link_line);
+  free(l->anchor_line);
   memset(l, 0, sizeof *l);
+}
+
+/* each anchor's line: the first whose runs reach its span (a table's
+ * cells interleave spans on a line, so by the running highest) */
+static int *anchor_lines(const CTUI_WM_MARKUP *m, const OUT *o) {
+  int *al = malloc(sizeof(int) * (size_t)(m->nanchors ? m->nanchors : 1));
+  int32_t *top = malloc(sizeof(int32_t) * (size_t)(o->nlines ? o->nlines : 1));
+  if (!al || !top) {
+    free(al);
+    free(top);
+    return NULL;
+  }
+  int32_t hi = -1;
+  for (int li = 0; li < o->nlines; li++) {
+    const CTUI_WM_MARKUP_LINE *l = &o->lines[li];
+    for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
+      if (o->runs[r].span > hi) {
+        hi = o->runs[r].span;
+      }
+    }
+    top[li] = hi;
+  }
+  for (int a = 0; a < m->nanchors; a++) {
+    int lo = 0, up = o->nlines;
+    while (lo < up) {
+      int mid = lo + (up - lo) / 2;
+      if (top[mid] >= m->anchor_span[a]) {
+        up = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    /* nothing after it: the end */
+    al[a] = lo < o->nlines ? lo : o->nlines - 1;
+  }
+  free(top);
+  return al;
+}
+
+static int hexval(char c) {
+  return c >= '0' && c <= '9'   ? c - '0'
+         : c >= 'a' && c <= 'f' ? c - 'a' + 10
+         : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                : -1;
+}
+
+int ctui_wm_markup_anchor_line(const CTUI_WM_MARKUP_LINES *l, const char *id) {
+  char want[600];
+  size_t n = 0;
+  for (size_t i = 0; id[i] && n + 1 < sizeof want; i++) {
+    int h1, h2;
+    if (id[i] == '%' && (h1 = hexval(id[i + 1])) >= 0 &&
+        (h2 = hexval(id[i + 2])) >= 0) {
+      want[n++] = (char)(h1 * 16 + h2);
+      i += 2;
+    } else {
+      want[n++] = id[i];
+    }
+  }
+  want[n] = '\0';
+  static const char gh[] = "user-content-";
+  for (int pass = 0; pass < 2; pass++) {
+    for (int a = 0; a < l->nanchors; a++) {
+      const char *x = l->anchors[a];
+      if (pass && !strncmp(x, gh, sizeof gh - 1)) {
+        x += sizeof gh - 1;
+      } else if (pass) {
+        continue;
+      }
+      if (!strcmp(x, want)) {
+        return l->anchor_line[a];
+      }
+    }
+  }
+  return -1;
 }
 
 int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
@@ -638,8 +728,10 @@ int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
   ctui_wm_buf_add(&o.text, "", 0);
   blocks(&L, &o, m->root, width, 0);
   int *link_line = malloc(sizeof(int) * (size_t)(m->nlinks ? m->nlinks : 1));
-  if (o.text.s == NULL || link_line == NULL) {
+  int *anchor_line = anchor_lines(m, &o);
+  if (o.text.s == NULL || link_line == NULL || anchor_line == NULL) {
     free(link_line);
+    free(anchor_line);
     out_free(&o);
     return -1;
   }
@@ -663,6 +755,9 @@ int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
       .links = (const char *const *)m->links,
       .link_line = link_line,
       .nlinks = m->nlinks,
+      .anchors = (const char *const *)m->anchors,
+      .anchor_line = anchor_line,
+      .nanchors = m->nanchors,
       .width = width,
   };
   ctui_logf(E_DBG,

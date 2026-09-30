@@ -6,6 +6,7 @@
 #include "ctui.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -78,6 +79,11 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
     free(m->refs[i].url);
   }
   free(m->refs);
+  for (int i = 0; i < m->nanchors; i++) {
+    free(m->anchors[i]);
+  }
+  free(m->anchors);
+  free(m->anchor_span);
   free(m);
 }
 
@@ -105,8 +111,10 @@ void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n, int role,
     return;
   }
   MU_SPAN *last = m->nspans > m->leaf ? &m->spans[m->nspans - 1] : NULL;
-  int join = last && !last->brk && last->role == role && last->attr == attr &&
-             last->link == link && last->off + last->len == m->text.len;
+  int join = last && !last->brk && !m->nojoin && last->role == role &&
+             last->attr == attr && last->link == link &&
+             last->off + last->len == m->text.len;
+  m->nojoin = 0;
   ctui_wm_buf_add(&m->text, s, n);
   if (join) {
     last->len += (uint32_t)n;
@@ -161,6 +169,109 @@ int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n) {
   }
   m->links[m->nlinks] = b.s;
   return m->nlinks++;
+}
+
+/* s[0..n) with its entities decoded, malloc'd; NULL without memory */
+static char *decoded(const char *s, size_t n) {
+  CTUI_WM_BUF b = {0};
+  ctui_wm_buf_add(&b, "", 0);
+  for (size_t i = 0; i < n;) {
+    char ent[8];
+    size_t k = s[i] == '&' ? ctui_wm_markup_entity(s + i, n - i, ent) : 0;
+    if (k) {
+      ctui_wm_buf_add(&b, ent, strlen(ent));
+      i += k;
+    } else {
+      ctui_wm_buf_add(&b, s + i, 1);
+      i++;
+    }
+  }
+  return b.s;
+}
+
+static int anchor_has(const CTUI_WM_MARKUP *m, const char *id) {
+  for (int i = 0; i < m->nanchors; i++) {
+    if (!strcmp(m->anchors[i], id)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void anchor_add(CTUI_WM_MARKUP *m, char *id, int span) {
+  if (!id || !id[0] || anchor_has(m, id)) {
+    free(id);
+    return;
+  }
+  if (m->nanchors == m->anchors_cap) {
+    int cap = m->anchors_cap ? m->anchors_cap * 2 : 16;
+    char **a = realloc(m->anchors, (size_t)cap * sizeof *a);
+    if (a) {
+      m->anchors = a;
+    }
+    int *sp = a ? realloc(m->anchor_span, (size_t)cap * sizeof *sp) : NULL;
+    if (!sp) {
+      free(id);
+      return;
+    }
+    m->anchor_span = sp;
+    m->anchors_cap = cap;
+  }
+  m->anchors[m->nanchors] = id;
+  m->anchor_span[m->nanchors++] = span;
+}
+
+void ctui_wm_markup_anchor(CTUI_WM_MARKUP *m, const char *s, size_t n) {
+  while (n > 0 && (*s == ' ' || *s == '\t' || *s == '\n')) {
+    s++;
+    n--;
+  }
+  while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\n')) {
+    n--;
+  }
+  if (n == 0 || n > 512) {
+    return;
+  }
+  anchor_add(m, decoded(s, n), m->nspans);
+  m->nojoin = 1;
+}
+
+void ctui_wm_markup_slug(CTUI_WM_MARKUP *m, int sp) {
+  CTUI_WM_BUF b = {0};
+  ctui_wm_buf_add(&b, "", 0);
+  for (int i = sp; i < m->nspans && b.len < 400; i++) {
+    const char *t = m->text.s + m->spans[i].off;
+    for (uint32_t k = 0; k < m->spans[i].len; k++) {
+      unsigned char c = (unsigned char)t[k];
+      if (c >= 0x80 || isalnum(c) || c == '-' || c == '_') {
+        char l = (char)(c < 0x80 ? tolower(c) : c);
+        ctui_wm_buf_add(&b, &l, 1);
+      } else if (c == ' ') {
+        ctui_wm_buf_add(&b, "-", 1);
+      }
+    }
+  }
+  if (!b.s || !b.s[0]) {
+    free(b.s);
+    return;
+  }
+  char *id = b.s;
+  for (int k = 1; anchor_has(m, id) && k < 1000; k++) {
+    char *next = malloc(b.len + 8);
+    if (!next) {
+      free(id);
+      return;
+    }
+    snprintf(next, b.len + 8, "%s-%d", b.s, k);
+    if (id != b.s) {
+      free(id);
+    }
+    id = next;
+  }
+  if (id != b.s) {
+    free(b.s);
+  }
+  anchor_add(m, id, sp);
 }
 
 /* the named entities text actually uses; the rest are numeric or left as
@@ -329,8 +440,15 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
         vlen = (size_t)(s + i - v);
       }
     }
+    if (alen == 6 && strncasecmp(s + an, "hidden", 6) == 0) {
+      t->hidden = 1;
+    }
     if (v == NULL) {
       continue;
+    }
+    if (alen == 11 && strncasecmp(s + an, "aria-hidden", 11) == 0 &&
+        vlen == 4 && strncasecmp(v, "true", 4) == 0) {
+      t->hidden = 1;
     }
 #define MU_ATTR(nm, field)                                                     \
   if (alen == sizeof nm - 1 && strncasecmp(s + an, nm, alen) == 0) {           \
@@ -341,6 +459,12 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
     MU_ATTR("src", src)
     MU_ATTR("alt", alt)
     MU_ATTR("align", align)
+    MU_ATTR("id", id)
+    MU_ATTR("name", nm)
+    MU_ATTR("role", role)
+    MU_ATTR("class", cls)
+    MU_ATTR("http-equiv", equiv)
+    MU_ATTR("content", content)
 #undef MU_ATTR
   }
   return 0;

@@ -1,7 +1,8 @@
 /* the markup library (src/markup/): a document as markdown, HTML or plain
  * text, laid out at a width. First byte: below 128, its low bit picks
- * HTML over markdown and the rest is the width (1-64); from 128 on, plain
- * text (a mail's) at the width in bits 1-6; the rest of the input is the
+ * HTML over markdown and the rest is the width (1-64); from 128 on, the
+ * width in bits 1-6 and the low bit picking a web page in reader mode
+ * (reader.c) over plain text (a mail's); the rest of the input is the
  * document, NULs and all. */
 #include "fuzz.h"
 
@@ -30,6 +31,12 @@ static void check(const CTUI_WM_MARKUP_LINES *l) {
   for (int i = 0; i < l->nlinks; i++) {
     FUZZ_CHECK(l->links[i] && l->link_line[i] < l->nlines, "link %d's line", i);
   }
+  for (int i = 0; i < l->nanchors; i++) {
+    FUZZ_CHECK(l->anchors[i] && l->anchor_line[i] >= -1 &&
+                   l->anchor_line[i] < l->nlines &&
+                   ctui_wm_markup_anchor_line(l, l->anchors[i]) >= -1,
+               "anchor %d's line", i);
+  }
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
@@ -41,15 +48,24 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   if (size == 0) {
     return 0;
   }
-  int plain = data[0] & 0x80;
-  int html = !plain && (data[0] & 1);
+  int plain = (data[0] & 0x81) == 0x80;
+  int page = (data[0] & 0x81) == 0x81;
+  int html = !(data[0] & 0x80) && (data[0] & 1);
   int width = ((data[0] >> 1) & 0x3F) + 1;
   /* its own allocation, so reading past it is caught */
   char *buf = malloc(size);
   memcpy(buf, data + 1, size - 1);
+  CTUI_WM_MARKUP_PAGE info;
   CTUI_WM_MARKUP *m = plain  ? ctui_wm_markup_text(buf, size - 1)
+                      : page ? ctui_wm_markup_page(buf, size - 1, 1, &info)
                       : html ? ctui_wm_markup_html(buf, size - 1)
                              : ctui_wm_markup_md(buf, size - 1);
+  if (page) {
+    FUZZ_CHECK(memchr(info.title, 0, sizeof info.title) &&
+                   memchr(info.base, 0, sizeof info.base) &&
+                   memchr(info.refresh, 0, sizeof info.refresh),
+               "the page's info unterminated");
+  }
   if (m) {
     CTUI_WM_MARKUP_LINES l = {0};
     if (ctui_wm_markup_layout(m, width, &l) == 0) {

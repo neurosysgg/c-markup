@@ -745,6 +745,9 @@ static void finish(CTUI_WM_MARKUP *m, MU_NODE *n) {
                                n->type == MU_HEADING ? CTUI_ATTR_BOLD : 0);
     }
     n->nsp = m->nspans - n->sp;
+    if (n->type == MU_HEADING) {
+      ctui_wm_markup_slug(m, n->sp);
+    }
     free(n->text.s);
     n->text = (CTUI_WM_BUF){0};
   } else if (n->type == MU_RAW && n->html) {

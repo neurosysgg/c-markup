@@ -85,6 +85,10 @@ struct CTUI_WM_MARKUP {
   int nlinks, links_cap;
   MU_REF *refs; /* md's link reference definitions */
   int nrefs, refs_cap;
+  char **anchors;   /* ids, decoded */
+  int *anchor_span; /* the span each is before */
+  int nanchors, anchors_cap;
+  int nojoin; /* the next span starts anew (an anchor is before it) */
 };
 
 /* --- markup.c --- */
@@ -105,6 +109,13 @@ void ctui_wm_markup_break(CTUI_WM_MARKUP *m);
 /* a link's index (URL s[0..n)), -1 without memory or past INT16_MAX */
 int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n);
 
+/* an anchor (id s[0..n), entities decoded) before the next span; a
+ * repeated id keeps its first place */
+void ctui_wm_markup_anchor(CTUI_WM_MARKUP *m, const char *s, size_t n);
+/* a heading's GitHub slug (spans sp.. to the last) as an anchor: lower
+ * case, spaces to '-', punctuation dropped, "-1", "-2" after repeats */
+void ctui_wm_markup_slug(CTUI_WM_MARKUP *m, int sp);
+
 /* an entity at s ("&amp;", "&#233;", "&#x1F600;"): the bytes it takes,
  * its UTF-8 in out (NUL-terminated); 0 if s isn't one */
 size_t ctui_wm_markup_entity(const char *s, size_t n, char out[8]);
@@ -115,8 +126,10 @@ typedef struct {
   int close;     /* </x> */
   int self;      /* <x/> */
   /* attribute values, in s (still with their entities) */
-  const char *href, *src, *alt, *align;
-  size_t href_len, src_len, alt_len, align_len;
+  const char *href, *src, *alt, *align, *id, *nm, *role, *cls, *equiv, *content;
+  size_t href_len, src_len, alt_len, align_len, id_len, nm_len, role_len,
+      cls_len, equiv_len, content_len;
+  int hidden; /* hidden, or aria-hidden="true" */
 } MU_TAG;
 /* its length, 0 if s doesn't start one */
 size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t);

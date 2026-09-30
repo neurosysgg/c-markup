@@ -214,6 +214,12 @@ static void tag(H *h, const MU_TAG *t) {
     memcpy(h->skip, nm, sizeof h->skip);
     return;
   }
+  if (!t->close && t->id_len) {
+    ctui_wm_markup_anchor(h->m, t->id, t->id_len);
+  }
+  if (!t->close && t->nm_len && strcmp(nm, "a") == 0) {
+    ctui_wm_markup_anchor(h->m, t->nm, t->nm_len);
+  }
   if (nm[0] == 'h' && nm[1] >= '1' && nm[1] <= '6' && !nm[2]) {
     if (t->close) {
       leaf_close(h);

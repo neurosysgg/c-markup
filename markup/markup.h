@@ -27,6 +27,24 @@ CTUI_WM_MARKUP *ctui_wm_markup_html(const char *text, size_t len);
 CTUI_WM_MARKUP *ctui_wm_markup_text(const char *text, size_t len);
 void ctui_wm_markup_free(CTUI_WM_MARKUP *m);
 
+/* what a web page says about itself */
+typedef struct {
+  char title[256]; /* <title>, entities decoded, blanks collapsed */
+  char base[2048]; /* <base href>, as written; "" = none */
+  /* <meta http-equiv=refresh> within 10 s: where to, as written ("" =
+   * none; "" too for a reload of itself) */
+  char refresh[2048];
+} CTUI_WM_MARKUP_PAGE;
+
+/* a web page's HTML parsed, info (NULL: not wanted) filled. reader: only
+ * its content (reader mode, reader.c) -- an <article> if it has one,
+ * <main> / role=main, else the block with the most paragraph text --
+ * without nav, aside, footer, forms, buttons, hidden things and comment
+ * sections, the title as a first heading when the content has no h1;
+ * reader 0 or a page nothing is found in: all of it, as markup_html() */
+CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
+                                    CTUI_WM_MARKUP_PAGE *info);
+
 /* what a run is, for its colours (the view maps each to a cell) */
 enum {
   CTUI_WM_MARKUP_TEXT = 0,
@@ -44,6 +62,7 @@ enum {
   CTUI_WM_MARKUP_QUOTE1, /* a mail's quoted text and its bar, by level */
   CTUI_WM_MARKUP_QUOTE2,
   CTUI_WM_MARKUP_QUOTE3, /* and every third level after */
+  CTUI_WM_MARKUP_SEL,    /* the view's selected link */
   CTUI_WM_MARKUP_ROLES
 };
 
@@ -52,6 +71,8 @@ typedef struct {
   uint8_t role;      /* CTUI_WM_MARKUP_* */
   uint8_t attr;      /* CTUI_ATTR_* */
   int16_t link;      /* index into links, -1 = none */
+  int32_t span;      /* the last of the model's spans it shows (anchors
+                      * find their line by it), -1 = drawn by the layout */
 } CTUI_WM_MARKUP_RUN;
 
 typedef struct {
@@ -70,6 +91,12 @@ typedef struct {
                              * too); the document's, valid while it is */
   int *link_line;           /* the line each link starts on, -1 = not shown */
   int nlinks;
+  /* the places a "#name" link goes to: HTML's id= (and <a name=>),
+   * markdown headings' GitHub slugs ("## Build it" -> build-it); the
+   * document's, valid while it is */
+  const char *const *anchors;
+  int *anchor_line; /* the line each starts on */
+  int nanchors;
   int width; /* the width it was laid out at */
 } CTUI_WM_MARKUP_LINES;
 
@@ -78,5 +105,10 @@ typedef struct {
 int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
                           CTUI_WM_MARKUP_LINES *out);
 void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l);
+
+/* the line the anchor id (a URL's fragment, without its '#'; %XX decoded
+ * here) starts on, GitHub's "user-content-" prefix tried too; -1 if the
+ * document has none */
+int ctui_wm_markup_anchor_line(const CTUI_WM_MARKUP_LINES *l, const char *id);
 
 #endif

@@ -342,6 +342,205 @@ static void test_html(void) {
       "unknown tags are ignored, a stray </p> ends a paragraph: '%s'", line(0));
 }
 
+/* anchors: HTML ids and <a name>, markdown headings' slugs, a %-encoded
+ * fragment, GitHub's user-content- prefix, the line each lands on */
+static void test_anchors(void) {
+  md("# Build it\n\ntext\n\n## Build it\n\n## Wörter & Zeichen!\n\nend", 40);
+  CTUI_TEST_ASSERT(g_l.nanchors == 3 && !strcmp(g_l.anchors[0], "build-it") &&
+                       !strcmp(g_l.anchors[1], "build-it-1") &&
+                       !strcmp(g_l.anchors[2], "wörter--zeichen"),
+                   "md: GitHub slugs, a repeat numbered: '%s' '%s' '%s'",
+                   g_l.nanchors > 2 ? g_l.anchors[0] : "",
+                   g_l.nanchors > 2 ? g_l.anchors[1] : "",
+                   g_l.nanchors > 2 ? g_l.anchors[2] : "");
+  int l1 = ctui_wm_markup_anchor_line(&g_l, "build-it-1");
+  int l2 = ctui_wm_markup_anchor_line(&g_l, "w%C3%B6rter--zeichen");
+  CTUI_TEST_ASSERT(l1 >= 0 && !strcmp(line(l1), "Build it") && l1 > 0 &&
+                       l2 >= 0 && !strcmp(line(l2), "Wörter & Zeichen!") &&
+                       ctui_wm_markup_anchor_line(&g_l, "nope") == -1,
+                   "their lines, a %%-encoded one decoded: %d '%s' %d", l1,
+                   line(l1), l2);
+
+  html("<p>one</p><h2 id=\"user-content-install\">Install</h2><p>two "
+       "<span id=mid>three</span></p>"
+       "<ul><li>x</li><li><a name=\"deep\"></a>deep item</li></ul>"
+       "<p id=\"end\"></p>",
+       40);
+  int li = ctui_wm_markup_anchor_line(&g_l, "install");
+  int lm = ctui_wm_markup_anchor_line(&g_l, "mid");
+  int ld = ctui_wm_markup_anchor_line(&g_l, "deep");
+  int le = ctui_wm_markup_anchor_line(&g_l, "end");
+  CTUI_TEST_ASSERT(li >= 0 && !strcmp(line(li), "Install") && lm >= 0 &&
+                       !strcmp(line(lm), "two three") && ld >= 0 &&
+                       !strcmp(line(ld), "• deep item") && le == g_l.nlines - 1,
+                   "html: id= (GitHub's prefix found without it), <a name> "
+                   "in a list, an empty last one at the end: %d '%s' %d '%s'",
+                   li, line(li), ld, line(ld));
+  html("<table><tr><td>a</td><td id=c2>b</td></tr><tr><td id=r2>c</td></tr>"
+       "</table>",
+       40);
+  CTUI_TEST_ASSERT(ctui_wm_markup_anchor_line(&g_l, "c2") == 1 &&
+                       ctui_wm_markup_anchor_line(&g_l, "r2") == 2,
+                   "in a table: a cell's row");
+}
+
+static CTUI_WM_MARKUP_PAGE g_page;
+
+/* s as a page in reader mode (on = 1) at width */
+static int page(const char *s, size_t n, int on, int width) {
+  CTUI_WM_MARKUP *m = ctui_wm_markup_page(s, n, on, &g_page);
+  static CTUI_WM_MARKUP *last;
+  ctui_wm_markup_free(last);
+  last = m;
+  ctui_wm_markup_layout(m, width, &g_l);
+  return g_l.nlines;
+}
+
+/* the lines joined by '\n' */
+static const char *all_lines(void) {
+  static char buf[65536];
+  size_t k = 0;
+  buf[0] = '\0';
+  for (int i = 0; i < g_l.nlines; i++) {
+    const char *t = line(i);
+    size_t n = strlen(t);
+    if (k + n + 2 < sizeof buf) {
+      memcpy(buf + k, t, n);
+      k += n;
+      buf[k++] = '\n';
+      buf[k] = '\0';
+    }
+  }
+  return buf;
+}
+
+static char *slurp(const char *path, size_t *n) {
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    return NULL;
+  }
+  fseek(f, 0, SEEK_END);
+  long len = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  char *b = len >= 0 ? malloc((size_t)len + 1) : NULL;
+  *n = b ? fread(b, 1, (size_t)len, f) : 0;
+  if (b) {
+    b[*n] = '\0';
+  }
+  fclose(f);
+  return b;
+}
+
+/* reader mode: the content picked (an article, main, the best-scored
+ * block with its siblings), the chrome inside it dropped, the title as a
+ * heading, <base>, a meta refresh; and on real pages */
+static void test_reader(void) {
+  const char *doc =
+      "<html><head><title>My &amp; post</title><base href=\"/root/\">"
+      "<meta http-equiv=\"Refresh\" content=\"0; URL='/moved'\">"
+      "<style>p{}</style></head><body>"
+      "<nav><h1>Site</h1><a href=/>home</a></nav>"
+      "<div class=sidebar><p>Popular: one, two, three, four</p></div>"
+      "<article><header><h2>The post</h2><p>by me</p></header>"
+      "<p>First paragraph, with commas, and some words to score it.</p>"
+      "<aside>an aside</aside><div hidden>hidden</div>"
+      "<span aria-hidden=\"true\">icon</span>"
+      "<p>Second <a href=\"x\">paragraph</a>.</p><form><button>Like</button>"
+      "</form><div class=\"share-bar\"><a href=/s>share</a></div>"
+      "<div role=navigation>prev next</div>"
+      "<footer>tags: a b</footer></article>"
+      "<div class=comments><p>A comment, long enough to be a paragraph.</p>"
+      "</div><footer>(c) site</footer></body></html>";
+  page(doc, strlen(doc), 1, 60);
+  const char *t = all_lines();
+  CTUI_TEST_ASSERT(!strcmp(g_page.title, "My & post") &&
+                       !strcmp(g_page.base, "/root/") &&
+                       !strcmp(g_page.refresh, "/moved"),
+                   "title, base, refresh: '%s' '%s' '%s'", g_page.title,
+                   g_page.base, g_page.refresh);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "My & post") && strstr(t, "The post") &&
+                       strstr(t, "by me") && strstr(t, "First paragraph") &&
+                       strstr(t, "Second paragraph."),
+                   "the article, its header (it has a heading) and the title "
+                   "as the first heading (the nav's h1 doesn't count):\n%s",
+                   t);
+  CTUI_TEST_ASSERT(
+      !strstr(t, "Site") && !strstr(t, "Popular") && !strstr(t, "aside") &&
+          !strstr(t, "hidden") && !strstr(t, "icon") && !strstr(t, "Like") &&
+          !strstr(t, "share") && !strstr(t, "prev") && !strstr(t, "tags") &&
+          !strstr(t, "comment") && !strstr(t, "(c)"),
+      "nav, sidebar, aside, hidden, aria-hidden, form, share, "
+      "role=navigation, footers, comments: gone");
+  page(doc, strlen(doc), 0, 60);
+  CTUI_TEST_ASSERT(strstr(all_lines(), "Popular") &&
+                       strstr(all_lines(), "(c) site") &&
+                       !strcmp(g_page.title, "My & post"),
+                   "reader off: all of it, the info still read");
+
+  const char *two =
+      "<body><article><p>one article with enough text to "
+      "count as one, surely more than a hundred characters "
+      "here, yes, quite a few</p></article><article><p>and "
+      "another one with enough text to count as one, again "
+      "more than a hundred characters, yes, yes, many many more</p></article>"
+      "<main><h1>Main</h1><p>the main part</p><p>more of the "
+      "main part, long enough to be over a hundred characters "
+      "in all, surely, and then some more words</p></main><div>outside</div></body>";
+  page(two, strlen(two), 1, 60);
+  t = all_lines();
+  CTUI_TEST_ASSERT(!strncmp(t, "Main\n", 5) && strstr(t, "the main part") &&
+                       !strstr(t, "outside") && !strstr(t, "article"),
+                   "two articles: <main> instead:\n%s", t);
+
+  const char *blocks =
+      "<body><div id=menu><a href=/a>a</a> <a href=/b>b</a></div>"
+      "<div id=wrap><div class=entry-intro><p>An introduction, long enough, with "
+      "a comma or two, to score its block.</p></div>"
+      "<div class=post-body><p>The body, with commas, one, two, three, and "
+      "a good deal of text in it, more than a hundred characters by far, "
+      "so it wins.</p><p>Another paragraph of the body, long enough to "
+      "count, with commas, too.</p></div>"
+      "<div class=links><a href=/1>one link</a> <a href=/2>another "
+      "link</a></div></div></body>";
+  page(blocks, strlen(blocks), 1, 200);
+  t = all_lines();
+  CTUI_TEST_ASSERT(strstr(t, "The body") && strstr(t, "Another paragraph") &&
+                       strstr(t, "An introduction") && !strstr(t, "one link") &&
+                       !strstr(t, "a b"),
+                   "no article/main: the best block with a sibling scoring "
+                   "near it, links left out:\n%s",
+                   t);
+
+  static const struct {
+    const char *file, *first, *has, *not;
+  } real[] = {
+      {"archnews.html",
+       "Arch Linux - News: Valkey to replace Redis in the [extra] Repository",
+       "Users are recommended to begin transitioning", "Wiki"},
+      {"lwn.html", "Seems GPL2 or GPL3 already requires this [LWN.net]",
+       "According to Bradley Kuhn", "Log in"},
+      {"jvns.html", "Terminal colours are tricky", "problem 1: blue on black",
+       "Subscribe"},
+  };
+  for (size_t i = 0; i < sizeof real / sizeof *real; i++) {
+    char path[256];
+    snprintf(path, sizeof path, "tests/data/pages/%s", real[i].file);
+    size_t n = 0;
+    char *b = slurp(path, &n);
+    int lines = b ? page(b, n, 1, 100) : 0;
+    t = all_lines();
+    CTUI_TEST_ASSERT(b && lines > 5 && !strcmp(line(0), real[i].first) &&
+                         strstr(t, real[i].has) && !strstr(t, real[i].not),
+                     "%s: its content, the site around it gone ('%s', %d "
+                     "lines)",
+                     real[i].file, line(0), lines);
+    free(b);
+  }
+  CTUI_TEST_ASSERT(ctui_wm_markup_anchor_line(&g_l, "problem-1-blue-on-black") >
+                       0,
+                   "jvns: a heading's id found");
+}
+
 /* fuzzing found: a '&' that isn't an entity stopped HTML's text loop */
 static void test_text(void) {
   int n = text("Hi Ann,\r\nsee https://x.de/a_(b). and www.y.de!\n\n"
@@ -496,6 +695,8 @@ int main(void) {
   test_md_html();
   test_text();
   test_html();
+  test_anchors();
+  test_reader();
   test_fuzzed();
   test_view();
   md("", 10);
