@@ -394,6 +394,21 @@ static void test_fuzzed(void) {
                    "a bare '&' is text: '%s'", line(0));
 }
 
+/* a style's control hook: '#' down the bar, what was asked kept */
+static CTUI_CONTROL bar_asked;
+
+static int bar_hook(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row, int col,
+                    int cols, const CTUI_CONTROL *c, unsigned char bg,
+                    void *arg) {
+  (void)cols;
+  (void)arg;
+  bar_asked = *c;
+  for (int r = 0; r < c->rows; r++) {
+    ctui_widget_putc(self, comp, row + r, col, '#', 0, bg);
+  }
+  return 1;
+}
+
 static void test_view(void) {
   CTUI_COMPOSITOR *comp = ctui_compositor_create(4, 20);
   CTUI_WM_MARKUP_VIEW v = {0};
@@ -436,6 +451,37 @@ static void test_view(void) {
   ctui_wm_markup_view_render(&w, comp);
   CTUI_TEST_ASSERT(comp->cells[62].bg == ctui_style_default.sel_bg,
                    "the selected link is highlighted");
+
+  /* a style with a control hook: longer than the pane, laid out a column
+   * narrower with a scrollbar in the last */
+  CTUI_STYLE hooked = ctui_style_default;
+  hooked.control = bar_hook;
+  v.style = &hooked;
+  ctui_wm_markup_view_key(&v, &home);
+  ctui_compositor_clear(comp);
+  ctui_wm_markup_view_render(&w, comp);
+  int lines = v.lines.nlines;
+  CTUI_TEST_ASSERT(v.bar_shown && v.width == 19 && bar_asked.max == lines &&
+                       bar_asked.span == 4 && bar_asked.rows == 4 &&
+                       comp->cells[19].ch == '#',
+                   "a scrollbar: %d lines, 4 shown, at the text's side", lines);
+  CTUI_MOUSE_EVENT_DATA drag = {
+      .action = CTUI_MOUSE_PRESS, .row = 0, .col = 19};
+  ctui_wm_markup_view_mouse(&v, &w, &drag); /* the thumb, at the top */
+  drag =
+      (CTUI_MOUSE_EVENT_DATA){.action = CTUI_MOUSE_MOTION, .row = 9, .col = 2};
+  CTUI_TEST_ASSERT(ctui_wm_markup_view_mouse(&v, &w, &drag) == 1 &&
+                       v.top == lines - 4,
+                   "dragged down past the pane: the end (%d)", v.top);
+  drag.action = CTUI_MOUSE_RELEASE;
+  ctui_wm_markup_view_mouse(&v, &w, &drag);
+  w.h = 40;
+  ctui_compositor_free(comp);
+  comp = ctui_compositor_create(40, 20);
+  ctui_widget_init(&w, comp);
+  ctui_wm_markup_view_render(&w, comp);
+  CTUI_TEST_ASSERT(!v.bar_shown && v.width == 20 && v.top == 0,
+                   "all of it shown: the whole width again, no bar");
   ctui_wm_markup_view_free(&v);
   ctui_compositor_free(comp);
 }
