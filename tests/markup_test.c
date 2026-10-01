@@ -1505,8 +1505,102 @@ static void test_github_bits(void) {
   CTUI_TEST_ASSERT(!strcmp(line(0), "[ Go ]"), "a button still: '%s'", line(0));
 }
 
+/* n5: a page's pictures where frames are drawn -- boxes of cells their
+ * size (8 x 16 px a cell), inline a line high, on lines of their own
+ * taller; their alt text in a box while the size isn't known; spacers
+ * gone; the sizes the page says (attributes, CSS) and their own, told
+ * later -- and the text tier's "[alt]" as it was */
+static void test_n5(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const char *page =
+      "<p>an <img src=dot.png width=16 height=16 alt=dot> icon</p>"
+      "<p>a photo <img src=\"a.jpg?x=1&amp;y=2\" alt=\"a cat\"> here</p>"
+      "<p>sized <img src=b.png width=80 height=48 alt=box> and a spacer"
+      "<img src=s.gif width=1 height=1> end</p>"
+      "<p><img src=c.png style=\"width:160px;height:32px\" alt=css>"
+      "<img src=d.png width=50% alt=half></p>";
+  CTUI_WM_MARKUP *m = ctui_wm_markup_html(page, strlen(page));
+  const CTUI_WM_MARKUP_IMAGE *im;
+  int n = ctui_wm_markup_images(m, &im);
+  CTUI_TEST_ASSERT(n == 6 && !strcmp(im[0].src, "dot.png") && im[0].w == 16 &&
+                       im[0].h == 16 && !strcmp(im[1].src, "a.jpg?x=1&y=2") &&
+                       !im[1].w && !im[1].h && im[2].w == 80 && im[2].h == 48 &&
+                       im[4].w == 160 && im[4].h == 32 && im[5].pct &&
+                       im[5].w == 50,
+                   "the pictures: src (entities decoded), the sizes the page "
+                   "says (%d)",
+                   n);
+  ctui_wm_markup_layout_as(m, 40, 0, &g_l);
+  CTUI_TEST_ASSERT(
+      g_l.nframes == 0 && !strcmp(line(0), "an [dot] icon") &&
+          !strcmp(line(1), "") && !strcmp(line(2), "a photo [a cat] here"),
+      "the text tier: alt text, no frames ('%s' '%s')", line(0), line(2));
+  ctui_wm_markup_layout_as(m, 40, F, &g_l);
+  const CTUI_WM_MARKUP_FRAME *f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  CTUI_TEST_ASSERT(f && f->img == 0 && f->first == 0 && f->last == 0 &&
+                       f->col == 3 && f->cols == 2 &&
+                       !strcmp(line(0), "an    icon"),
+                   "a 16 px icon: 2 cells in its line ('%s')", line(0));
+  f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 1);
+  CTUI_TEST_ASSERT(f && f->img == 1 && f->first == f->last && f->col == 8 &&
+                       f->cols == 3 + 5 + 1 &&
+                       strstr(line(f->first), "a photo    a cat  here"),
+                   "unknown size: its alt text in a line's box after the "
+                   "icon's room ('%s')",
+                   f ? line(f->first) : "");
+  f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 2);
+  int li = f ? f->first : 0;
+  CTUI_TEST_ASSERT(f && f->img == 2 && f->cols == 10 &&
+                       f->last == f->first + 2 && f->col == 0 &&
+                       !strcmp(line(li - 1), "sized") &&
+                       !strncmp(line(li), "   box    ", 10) &&
+                       !strcmp(line(li + 3), "and a spacer end"),
+                   "80 x 48 px: 10 x 3 cells on lines of their own, the alt "
+                   "text in its first, the spacer gone ('%s' / '%s')",
+                   line(li), line(li + 3));
+  f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 3);
+  const CTUI_WM_MARKUP_FRAME *g = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 4);
+  CTUI_TEST_ASSERT(f && f->cols == 20 && f->last == f->first + 1 && g &&
+                       g->img == 5 && g->cols == 3 + 4 + 1,
+                   "CSS's width and height: 20 x 2; a width in %% without a "
+                   "size: its alt text (%d %d)",
+                   f ? f->cols : -1, g ? g->cols : -1);
+  /* their own sizes come: the photo 320 x 160, the half one 100 x 100 */
+  ctui_wm_markup_image_size(m, 1, 320, 160);
+  ctui_wm_markup_image_size(m, 5, 100, 100);
+  ctui_wm_markup_image_size(m, 3, 0, 0);
+  ctui_wm_markup_layout_as(m, 30, F, &g_l);
+  f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 1);
+  g = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 4);
+  CTUI_TEST_ASSERT(f && f->img == 1 && f->cols == 30 &&
+                       f->last - f->first + 1 == 7 && g && g->img == 5 &&
+                       g->cols == 15 && g->last - g->first + 1 == 8 &&
+                       im[3].failed,
+                   "told their sizes: 320 x 160 px fitted into 30 columns "
+                   "(%d x %d), 50%% of 30 at its aspect (%d x %d)",
+                   f ? f->cols : -1, f ? f->last - f->first + 1 : -1,
+                   g ? g->cols : -1, g ? g->last - g->first + 1 : -1);
+  /* in a table's cell and a list: frames carried along with their img */
+  ctui_wm_markup_free(m);
+  const char *nested = "<ul><li>x <img src=i.png width=24 height=24></li></ul>"
+                       "<table><tr><td>a</td><td><img src=t.png width=40 "
+                       "height=32></td></tr></table>";
+  m = ctui_wm_markup_html(nested, strlen(nested));
+  ctui_wm_markup_layout_as(m, 40, F, &g_l);
+  f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  g = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 1);
+  CTUI_TEST_ASSERT(f && f->img == 0 && f->cols == 2 && f->first == f->last &&
+                       g && g->img == 1 && g->cols == 5 &&
+                       g->last == g->first + 1 && g->col > f->col,
+                   "a 24 px icon a line high in an item; a picture in a "
+                   "cell, moved with it (col %d, %d)",
+                   f ? f->col : -1, g ? g->col : -1);
+  ctui_wm_markup_free(m);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_n5();
   test_blocks();
   test_lists();
   test_quotes();

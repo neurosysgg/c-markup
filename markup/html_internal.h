@@ -37,6 +37,7 @@ typedef struct {
    * collapsed: the most of them), -1 none said */
   int pend;
   int legend; /* a fieldset's legend open, its leaf not made yet */
+  int img;    /* the picture the <img> just read made, -1 none */
 } MU_HTML;
 
 /* s[0..n) as text of the open leaf (one made where there's none), in the

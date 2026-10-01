@@ -87,6 +87,7 @@ static void frames_move(MU_OUT *dst, MU_OUT *src, int li, int col) {
       g->ink = f->ink;
       g->gap = f->gap;
       g->gap_cols = f->gap_cols;
+      g->img = f->img;
     }
   }
 }
@@ -343,6 +344,142 @@ static void seg_add(WRAP *w, const MU_SPAN *sp, const char *s, size_t n,
   w->word_w += cw;
 }
 
+/* --- pictures (where frames are drawn) --- */
+
+/* the most lines a picture takes */
+#define IMG_ROWS 200
+
+/* picture im's box at width, 8 x 16 px a cell: 1 with *cols x *rows, 0
+ * when its size isn't known (its alt text then, in a box of its own),
+ * -1 when there's nothing to see (a spacer, a tracking pixel) */
+static int img_cells(const CTUI_WM_MARKUP_IMAGE *im, int width, int *cols,
+                     int *rows) {
+  long w = im->pct ? 0 : im->w, h = im->h;
+  if (im->pct && im->w > 0 && !MEASURING(width)) {
+    w = (long)im->w * width * 8 / 100;
+  }
+  if (w > 0 && h > 0) {
+    /* the page's own */
+  } else if (w > 0 && im->nw > 0) {
+    h = (long)im->nh * w / im->nw;
+  } else if (h > 0 && im->nh > 0) {
+    w = (long)im->nw * h / im->nh;
+  } else if (!w && !h && im->nw > 0) {
+    w = im->nw;
+    h = im->nh;
+  }
+  if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) {
+    return -1;
+  }
+  if (w <= 0 || h <= 0) {
+    return 0;
+  }
+  if (h > 16 && h <= 24) {
+    /* an icon, a badge: a line high, in the line */
+    w = w * 16 / h;
+    h = 16;
+  }
+  long c = (w + 4) / 8, r = (h + 8) / 16;
+  c = c < 1 ? 1 : c;
+  r = r < 1 ? 1 : r;
+  if (c > width) {
+    r = r * width / c;
+    c = width;
+  }
+  if (r > IMG_ROWS) {
+    c = c * IMG_ROWS / r;
+    r = IMG_ROWS;
+  }
+  *cols = c < 1 ? 1 : (int)c;
+  *rows = r < 1 ? 1 : (int)r;
+  return 1;
+}
+
+/* a row of a picture's box: blanks, its first one the alt text after the
+ * icon's two columns and a blank (cut to the box) */
+static void img_row(MU_OUT *o, const MU_SPAN *sp, int32_t span, const char *alt,
+                    size_t altn, int cols) {
+  int col = 0;
+  if (alt) {
+    int k = cols < 3 ? cols : 3;
+    run_span(o, "   ", (size_t)k, CTUI_WM_MARKUP_TEXT, 0, 0, sp->link, span, 0);
+    col = k;
+    size_t i = 0;
+    while (i < altn) {
+      int cw;
+      size_t c = ctui_utf8_cluster(alt + i, altn - i, NULL, &cw);
+      if (c == 0 || col + cw > cols) {
+        break;
+      }
+      run_span(o, alt + i, c, sp->role, sp->attr, sp->hue, sp->link, span, 0);
+      col += cw;
+      i += c;
+    }
+  }
+  for (; col < cols; col++) {
+    run_span(o, " ", 1, CTUI_WM_MARKUP_TEXT, 0, 0, sp->link, span, 0);
+  }
+}
+
+/* the picture spans[from..to) stand for (its alt text, "[...]") laid out
+ * as its box: inline when it's a line high, else on lines of its own */
+static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
+  const MU_SPAN *sp = &L->m->spans[from];
+  const CTUI_WM_MARKUP_IMAGE *im = &L->m->images[sp->img];
+  /* the alt text without its brackets */
+  const char *alt = L->m->text.s + sp->off;
+  size_t altn = L->m->spans[to - 1].off + L->m->spans[to - 1].len - sp->off;
+  if (altn >= 2 && alt[0] == '[' && alt[altn - 1] == ']') {
+    alt++;
+    altn -= 2;
+  }
+  int cols, rows;
+  int known = img_cells(im, w->width, &cols, &rows);
+  if (known < 0) {
+    return;
+  }
+  if (!known) {
+    /* the icon, the alt text: a line */
+    rows = 1;
+    cols = 3 + width_n(alt, altn) + (altn > 0);
+    cols = cols > w->width ? w->width : cols;
+  }
+  MU_OUT *o = w->o;
+  int32_t span = to - 1;
+  if (rows > 1 && w->col > 0) {
+    ctui_wm_markup_line_new(o, 0);
+    w->col = 0;
+  } else if (w->col > 0 && w->space && w->col + 1 + cols <= w->width) {
+    run_span(o, " ", 1, w->space->role, w->space->attr, w->space->hue,
+             w->space->link, (int32_t)(w->space - w->spans),
+             w->space->bg << 16);
+    w->col++;
+  } else if (w->col > 0 && w->col + cols > w->width) {
+    ctui_wm_markup_line_new(o, 0);
+    w->col = 0;
+  }
+  w->space = NULL;
+  int first = o->nlines - 1, col = w->col;
+  for (int r = 0; r < rows; r++) {
+    if (r) {
+      ctui_wm_markup_line_new(o, 0);
+    }
+    img_row(o, sp, span, r == 0 ? alt : NULL, altn, cols);
+  }
+  int nf = o->nframes;
+  ctui_wm_markup_frame(o, first, first + rows - 1, col, cols,
+                       CTUI_WM_MARKUP_FRAME_IMAGE, 0xf, 1,
+                       CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
+  if (o->nframes > nf) {
+    o->frames[nf].img = sp->img;
+  }
+  w->col = col + cols;
+  if (rows > 1) {
+    ctui_wm_markup_line_new(o, 0);
+    w->col = 0;
+  }
+}
+
 /* breaks at a leaf's start and end draw nothing, and more than two in a
  * row one empty line (as in a browser: HTML mail and READMEs pile up
  * <br>s around their blocks) */
@@ -355,6 +492,18 @@ static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   int first = o->nlines - 1;
   for (int i = n->sp; i < n->sp + n->nsp; i++) {
     const MU_SPAN *sp = &L->m->spans[i];
+    if (sp->img >= 0 && L->frames && sp->img < L->m->nimages) {
+      /* a picture: its spans as one box */
+      int to = i + 1;
+      while (to < n->sp + n->nsp && L->m->spans[to].img == sp->img) {
+        to++;
+      }
+      word_flush(&w);
+      w.glued = NULL;
+      img_emit(L, &w, i, to);
+      i = to - 1;
+      continue;
+    }
     if (sp->brk) {
       word_flush(&w);
       int cur_empty = o->lines[o->nlines - 1].nrun == 0;

@@ -239,6 +239,7 @@ typedef struct {
                         * 0 nothing: a grey, none given) */
   uint32_t border_rgb; /* the colour given (0xRRGGBB | 1 << 24; 0 none) */
   CTUI_WM_CSS_SIZE width, min_width, max_width, basis;
+  int16_t hpx;        /* height in px (a picture's size), -1 none or auto */
   uint8_t flow;       /* CTUI_WM_CSS_FLOW / FLEX_* */
   uint8_t reverse;    /* row-reverse, column-reverse */
   uint8_t wrap;       /* flex-wrap: wrap */

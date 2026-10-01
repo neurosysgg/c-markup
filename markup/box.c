@@ -381,6 +381,7 @@ void ctui_wm_css_box(const char *const *v, float font,
       .max_width = {.v = -1},
       .basis = {.v = -1},
       .shrink = 1,
+      .hpx = -1,
   };
   /* the shorthand, then its longhands over it */
   if (v[P_PADDING]) {
@@ -490,6 +491,16 @@ void ctui_wm_css_box(const char *const *v, float font,
   }
   if (v[P_WIDTH]) {
     size_of(&c, v[P_WIDTH], &b->width);
+  }
+  if (v[P_HEIGHT]) {
+    CSS_LEX lx = {.s = v[P_HEIGHT], .n = strlen(v[P_HEIGHT])};
+    ctui_wm_css_skip_ws(&lx);
+    ctui_wm_css_lex(&lx, &t);
+    float px;
+    int pct, is_auto;
+    if (one(&c, &t, &px, &pct, &is_auto) && !is_auto && !pct && px >= 0) {
+      b->hpx = (int16_t)(px > 30000 ? 30000 : px);
+    }
   }
   if (v[P_MIN_WIDTH]) {
     size_of(&c, v[P_MIN_WIDTH], &b->min_width);

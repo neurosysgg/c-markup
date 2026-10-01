@@ -101,6 +101,8 @@ typedef struct {
   uint8_t hue;         /* CTUI_WM_CSS_HUE_* (html.c's) */
   uint8_t ctl, ctl_id; /* a form control's (CTUI_WM_MARKUP_RUN's) */
   uint8_t bg;          /* CTUI_WM_MARKUP_RUN's */
+  int16_t img;         /* the picture it stands for (its alt text: m's
+                        * images), -1 none */
 } MU_SPAN;
 
 typedef struct {
@@ -132,6 +134,10 @@ struct CTUI_WM_MARKUP {
   int ctl, ctl_id;
   /* the background the spans added now have (CTUI_WM_CSS_PANEL_*) */
   int bg;
+  /* the pictures (<img>), and the one the spans added now stand for
+   * (-1 none) */
+  CTUI_WM_MARKUP_IMAGE *images;
+  int nimages, images_cap, img;
   /* HTML: the element tree it was made from, and each node's first span
    * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1
    * for nodes not shown) */
@@ -140,6 +146,10 @@ struct CTUI_WM_MARKUP {
 };
 
 /* --- markup.c --- */
+
+/* a picture (<img>) with src (n bytes, as written): its index, -1
+ * without memory */
+int ctui_wm_markup_image(CTUI_WM_MARKUP *m, const char *src, size_t n);
 
 CTUI_WM_MARKUP *ctui_wm_markup_new(void);
 /* a new last child of parent (NULL: a root); NULL without memory */
@@ -177,9 +187,10 @@ typedef struct {
   int close;     /* </x> */
   int self;      /* <x/> */
   /* attribute values, in s (still with their entities) */
-  const char *href, *src, *alt, *align, *id, *nm, *role, *cls, *equiv, *content;
+  const char *href, *src, *alt, *align, *id, *nm, *role, *cls, *equiv, *content,
+      *width, *height;
   size_t href_len, src_len, alt_len, align_len, id_len, nm_len, role_len,
-      cls_len, equiv_len, content_len;
+      cls_len, equiv_len, content_len, width_len, height_len;
   int hidden; /* hidden, or aria-hidden="true" */
 } MU_TAG;
 /* its length, 0 if s doesn't start one */

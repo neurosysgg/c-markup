@@ -249,6 +249,25 @@ static const char *const blocks[] = {
     "html",     "dl",      "dt",      "dd",         "form",
     "fieldset", "address", "caption", "picture",    NULL};
 
+/* a width= / height= attribute: its px (a leading number), *pct when it
+ * ends in '%'; 0 for none */
+static int px_attr(const char *s, size_t n, int *pct) {
+  *pct = 0;
+  long v = 0;
+  size_t i = 0;
+  while (i < n && (s[i] == ' ' || s[i] == '"' || s[i] == '\'')) {
+    i++;
+  }
+  for (; i < n && s[i] >= '0' && s[i] <= '9' && v < 100000; i++) {
+    v = v * 10 + (s[i] - '0');
+  }
+  while (i < n && (s[i] == '.' || (s[i] >= '0' && s[i] <= '9'))) {
+    i++;
+  }
+  *pct = i < n && s[i] == '%';
+  return (int)(*pct && v > 100 ? 100 : v);
+}
+
 static void tag(MU_HTML *h, const MU_TAG *t) {
   const char *nm = t->name;
   if (h->code) {
@@ -375,6 +394,17 @@ static void tag(MU_HTML *h, const MU_TAG *t) {
     if (h->link < 0) {
       h->leaf_role = CTUI_WM_MARKUP_DIM;
     }
+    /* its alt text stands for it (the picture where frames are drawn) */
+    int img = t->src_len ? ctui_wm_markup_image(h->m, t->src, t->src_len) : -1;
+    if (img >= 0) {
+      CTUI_WM_MARKUP_IMAGE *im = &h->m->images[img];
+      im->w = px_attr(t->width, t->width_len, &im->pct);
+      int pct = 0;
+      im->h = px_attr(t->height, t->height_len, &pct);
+      im->h = pct ? 0 : im->h;
+    }
+    h->img = img;
+    h->m->img = img;
     ctui_wm_markup_html_add(h, "[", 1);
     if (t->alt_len) {
       ctui_wm_markup_html_text(h, t->alt, t->alt_len);
@@ -382,6 +412,7 @@ static void tag(MU_HTML *h, const MU_TAG *t) {
       ctui_wm_markup_html_add(h, "image", 5);
     }
     ctui_wm_markup_html_add(h, "]", 1);
+    h->m->img = -1;
     h->leaf_role = saved;
   } else if (strcmp(nm, "a") == 0) {
     h->link = !t->close && t->href
@@ -435,6 +466,8 @@ static void as_tag(const CTUI_WM_DOM *d, int e, int close, MU_TAG *t) {
     MU_ATTR("class", cls)
     MU_ATTR("http-equiv", equiv)
     MU_ATTR("content", content)
+    MU_ATTR("width", width)
+    MU_ATTR("height", height)
 #undef MU_ATTR
   }
 }
@@ -882,6 +915,19 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     return;
   }
   const char *el = ctui_wm_dom_name(d, e);
+  if (!strcmp(el, "img") && h->img >= 0) {
+    /* CSS's width and height over the attributes' */
+    CTUI_WM_MARKUP_IMAGE *im = &h->m->images[h->img];
+    const CTUI_WM_CSS_BOX *b = &h->st->box[e];
+    if (b->width.v >= 0) {
+      im->pct = b->width.pct;
+      im->w = b->width.pct ? b->width.v : b->width.v * 8;
+    }
+    if (b->hpx >= 0) {
+      im->h = b->hpx;
+    }
+    h->img = -1;
+  }
   MU_NODE *last = h->cur->nkids ? h->cur->kids[h->cur->nkids - 1] : NULL;
   if ((!strcmp(el, "td") || !strcmp(el, "th")) && h->cur->type == MU_CELL) {
     h->cur->panel = h->st->el[e].panel; /* its row's and table's too */
@@ -1169,8 +1215,13 @@ void ctui_wm_markup_set_viewport(int cols, int rows, int dark) {
 
 static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
                      int32_t *span, const CTUI_WM_CSS_LINKED *linked) {
-  MU_HTML h = {
-      .m = m, .cur = parent, .link = -1, .space = 1, .role = -1, .pend = -1};
+  MU_HTML h = {.m = m,
+               .cur = parent,
+               .link = -1,
+               .space = 1,
+               .role = -1,
+               .pend = -1,
+               .img = -1};
   /* its styles: the page's <style>s and linked sheets, style attributes,
    * HTML's own */
   CTUI_WM_CSS_SHEET **sheets = NULL;

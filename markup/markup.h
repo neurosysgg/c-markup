@@ -56,6 +56,27 @@ CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
                                     CTUI_WM_MARKUP_PAGE *info,
                                     const CTUI_WM_CSS_LINKED *linked);
 
+/* a picture in a page (an <img>): where frames are drawn
+ * (CTUI_WM_MARKUP_LAYOUT_FRAMES) laid out as a box of cells its size
+ * (CTUI_WM_MARKUP_FRAME_IMAGE), 8 x 16 px a cell, no wider than its
+ * column; elsewhere its alt text, "[a cat]" */
+typedef struct {
+  char *src; /* as written */
+  /* the size the page says, in px (width= / height=, CSS's width and
+   * height): 0 unsaid; pct: w is a percentage of its column instead */
+  int w, h, pct;
+  /* its own size once the app knows it (ctui_wm_markup_image_size()),
+   * 0 unknown; failed: it won't come (its alt text stays) */
+  int nw, nh, failed;
+} CTUI_WM_MARKUP_IMAGE;
+
+/* m's pictures in document order (*out the model's): how many */
+int ctui_wm_markup_images(const CTUI_WM_MARKUP *m,
+                          const CTUI_WM_MARKUP_IMAGE **out);
+/* picture i's own size, w x h px (0 / negative: it failed), for the
+ * layouts from now on */
+void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h);
+
 /* what a run is, for its colours (the view maps each to a cell) */
 enum {
   CTUI_WM_MARKUP_TEXT = 0,
@@ -147,6 +168,11 @@ enum {
                                    * alert's (note, tip, important) */
   CTUI_WM_MARKUP_FRAME_WARNING,   /* (warning) */
   CTUI_WM_MARKUP_FRAME_ERROR,     /* (caution) */
+  /* a picture's box (the frame's img): drawn by the app -- the picture
+   * over its cells once it has it, else a sunken box with a broken
+   * picture's icon in its first two columns and the alt text after a
+   * blank, as laid out */
+  CTUI_WM_MARKUP_FRAME_IMAGE,
 };
 
 /* something drawn under the text over more than a cell where controls
@@ -180,6 +206,7 @@ typedef struct {
   /* its top edge left out over these columns (a fieldset's legend
    * there: the cells keep their background), 0 none */
   int16_t gap, gap_cols;
+  int16_t img; /* a FRAME_IMAGE's picture (the model's images) */
 } CTUI_WM_MARKUP_FRAME;
 
 typedef struct {

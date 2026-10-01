@@ -18,6 +18,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_new(void) {
     return NULL;
   }
   ctui_wm_buf_add(&m->text, "", 0);
+  m->img = -1;
   return m;
 }
 
@@ -89,7 +90,48 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
   free(m->anchor_set);
   ctui_wm_dom_free(m->dom);
   free(m->dom_span);
+  for (int i = 0; i < m->nimages; i++) {
+    free(m->images[i].src);
+  }
+  free(m->images);
   free(m);
+}
+
+static char *decoded(const char *s, size_t n);
+
+int ctui_wm_markup_image(CTUI_WM_MARKUP *m, const char *src, size_t n) {
+  if (m->nimages >= INT16_MAX) {
+    return -1;
+  }
+  if (m->nimages == m->images_cap) {
+    int cap = m->images_cap ? m->images_cap * 2 : 8;
+    CTUI_WM_MARKUP_IMAGE *im = realloc(m->images, (size_t)cap * sizeof *im);
+    if (im == NULL) {
+      return -1;
+    }
+    m->images = im;
+    m->images_cap = cap;
+  }
+  char *s = decoded(src, n);
+  if (s == NULL) {
+    return -1;
+  }
+  m->images[m->nimages] = (CTUI_WM_MARKUP_IMAGE){.src = s};
+  return m->nimages++;
+}
+
+int ctui_wm_markup_images(const CTUI_WM_MARKUP *m,
+                          const CTUI_WM_MARKUP_IMAGE **out) {
+  *out = m->images;
+  return m->nimages;
+}
+
+void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h) {
+  if (i >= 0 && i < m->nimages) {
+    m->images[i].nw = w > 0 ? w : 0;
+    m->images[i].nh = h > 0 ? h : 0;
+    m->images[i].failed = w <= 0 || h <= 0;
+  }
 }
 
 static MU_SPAN *span_new(CTUI_WM_MARKUP *m) {
@@ -124,7 +166,8 @@ void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
   int join = last && !last->brk && !m->nojoin && last->role == role &&
              last->attr == attr && last->link == link && last->hue == hue &&
              last->ctl == m->ctl && last->ctl_id == m->ctl_id &&
-             last->bg == m->bg && last->off + last->len == m->text.len;
+             last->bg == m->bg && last->img == m->img &&
+             last->off + last->len == m->text.len;
   m->nojoin = 0;
   ctui_wm_buf_add(&m->text, s, n);
   if (join) {
@@ -141,14 +184,16 @@ void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
                     .hue = (uint8_t)hue,
                     .ctl = (uint8_t)m->ctl,
                     .ctl_id = (uint8_t)m->ctl_id,
-                    .bg = (uint8_t)m->bg};
+                    .bg = (uint8_t)m->bg,
+                    .img = (int16_t)m->img};
   }
 }
 
 void ctui_wm_markup_break(CTUI_WM_MARKUP *m) {
   MU_SPAN *sp = span_new(m);
   if (sp) {
-    *sp = (MU_SPAN){.off = (uint32_t)m->text.len, .link = -1, .brk = 1};
+    *sp = (MU_SPAN){
+        .off = (uint32_t)m->text.len, .link = -1, .brk = 1, .img = -1};
   }
 }
 
@@ -165,24 +210,11 @@ int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n) {
     m->links = l;
     m->links_cap = cap;
   }
-  /* a URL's entities decoded (an HTML href, a markdown one alike) */
-  CTUI_WM_BUF b = {0};
-  ctui_wm_buf_add(&b, "", 0);
-  for (size_t i = 0; i < n;) {
-    char ent[8];
-    size_t k = s[i] == '&' ? ctui_wm_markup_entity(s + i, n - i, ent) : 0;
-    if (k) {
-      ctui_wm_buf_add(&b, ent, strlen(ent));
-      i += k;
-    } else {
-      ctui_wm_buf_add(&b, s + i, 1);
-      i++;
-    }
-  }
-  if (b.s == NULL) {
+  char *u = decoded(s, n);
+  if (u == NULL) {
     return -1;
   }
-  m->links[m->nlinks] = b.s;
+  m->links[m->nlinks] = u;
   return m->nlinks++;
 }
 
@@ -514,6 +546,8 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
     MU_ATTR("class", cls)
     MU_ATTR("http-equiv", equiv)
     MU_ATTR("content", content)
+    MU_ATTR("width", width)
+    MU_ATTR("height", height)
 #undef MU_ATTR
   }
   return 0;
