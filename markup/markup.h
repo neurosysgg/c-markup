@@ -85,6 +85,9 @@ enum {
   /* a form control's label where the view draws the control (its
    * controls): on the face or in the field */
   CTUI_WM_MARKUP_CONTROL,
+  /* a link already followed (the view's visited), as Netscape's purple
+   * beside LINK's blue */
+  CTUI_WM_MARKUP_VISITED,
   CTUI_WM_MARKUP_ROLES
 };
 
@@ -100,6 +103,9 @@ enum {
   /* a one-line bordered box laid out as a chip (CTUI_WM_MARKUP_LAYOUT_
    * CHIPS): its text keeps its own colours, a frame drawn under it */
   CTUI_WM_MARKUP_CTL_CHIP,
+  /* the view's selected link where controls are drawn (only in its
+   * ctls): 95's dotted focus rectangle round its text */
+  CTUI_WM_MARKUP_CTL_FOCUS,
   CTUI_WM_MARKUP_CTL_KIND = 0x0f, /* the bits the kind takes */
   CTUI_WM_MARKUP_CTL_ON = 0x10,   /* checked */
   CTUI_WM_MARKUP_CTL_OFF = 0x20,  /* disabled */
