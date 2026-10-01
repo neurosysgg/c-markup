@@ -354,6 +354,7 @@ static const char *const props[P_COUNT] = {
     [P_OPACITY] = "opacity",
     [P_TEXT_INDENT] = "text-indent",
     [P_TEXT_ALIGN] = "text-align",
+    [P_QUOTES] = "quotes",
 };
 
 /* nesting and at-rules deeper than this are skipped */
@@ -365,6 +366,7 @@ typedef struct {
   size_t n;
   uint32_t order;
   int failed;
+  int body; /* past where @import may be: a rule or other at-rule seen */
 } SP;
 
 static uint32_t sheet_str(CTUI_WM_CSS_SHEET *sh, const char *s, size_t n) {
@@ -1045,6 +1047,83 @@ static int at_is(const char *s, size_t a, size_t b, const char *name) {
          (a + 1 + l == b || !is_name((unsigned char)s[a + 1 + l]));
 }
 
+/* supports(...)'s inside from q: a declaration (which we say we have) or a
+ * condition */
+static int import_supports(MQ *q) {
+  CSS_LEX ahead = q->lx;
+  CSS_TOK t;
+  ctui_wm_css_skip_ws(&ahead);
+  if (ctui_wm_css_lex(&ahead, &t) == CSS_IDENT) {
+    ctui_wm_css_skip_ws(&ahead);
+    if (ctui_wm_css_peek(&ahead, &t) == CSS_COLON) {
+      return 1;
+    }
+  }
+  return sup_cond(q, 0);
+}
+
+/* "@import" s[a..b): url("x") / "x", then layer / layer(name),
+ * supports(...) and a media query list; kept when they hold */
+static void import_rule(SP *p, size_t a, size_t b) {
+  CTUI_WM_CSS_SHEET *sh = p->sh;
+  MQ q = {.lx = {.s = p->s, .n = b, .at = a}, .m = &sh->media};
+  CSS_TOK t;
+  int type = mq_tok(&q, &t);
+  char href[sizeof t.v];
+  if (type == CSS_FUNCTION && !strcasecmp(t.v, "url")) {
+    if (mq_tok(&q, &t) != CSS_STRING) {
+      return;
+    }
+    snprintf(href, sizeof href, "%s", t.v);
+    if (mq_tok(&q, &t) != CSS_RPAREN) {
+      return;
+    }
+  } else if (type == CSS_STRING || type == CSS_URL) {
+    snprintf(href, sizeof href, "%s", t.v);
+  } else {
+    return;
+  }
+  if (!href[0]) {
+    return;
+  }
+  if (mq_peek(&q, &t) == CSS_IDENT && !strcasecmp(t.v, "layer")) {
+    mq_tok(&q, &t);
+  } else if (t.type == CSS_FUNCTION && !strcasecmp(t.v, "layer")) {
+    mq_tok(&q, &t);
+    ctui_wm_css_skip_block(&q.lx, CSS_RPAREN);
+  }
+  if (mq_peek(&q, &t) == CSS_FUNCTION && !strcasecmp(t.v, "supports")) {
+    mq_tok(&q, &t);
+    size_t in = q.lx.at;
+    ctui_wm_css_skip_block(&q.lx, CSS_RPAREN);
+    MQ sq = {.lx = {.s = p->s, .n = q.lx.at > in ? q.lx.at - 1 : in, .at = in},
+             .m = &sh->media};
+    if (!import_supports(&sq)) {
+      return;
+    }
+  }
+  ctui_wm_css_skip_ws(&q.lx);
+  if (!ctui_wm_css_media_match(p->s + q.lx.at, b - q.lx.at, &sh->media)) {
+    return;
+  }
+  if (sh->nimports == sh->icap) {
+    int cap = sh->icap ? sh->icap * 2 : 4;
+    uint32_t *g = realloc(sh->imports, sizeof *g * (size_t)cap);
+    if (!g) {
+      p->failed = 1;
+      return;
+    }
+    sh->imports = g;
+    sh->icap = cap;
+  }
+  uint32_t at = sheet_str(sh, href, strlen(href));
+  if (!at) {
+    p->failed = 1;
+    return;
+  }
+  sh->imports[sh->nimports++] = at;
+}
+
 /* rules in s[from..to): style rules and at-rules; parent: the selector
  * text they nest in (NULL at the top) */
 static void rules(SP *p, size_t from, size_t to, const char *parent,
@@ -1069,13 +1148,27 @@ static void rules(SP *p, size_t from, size_t to, const char *parent,
       continue;
     }
     size_t e = find_top(s, to, i, s[i] == '@' ? ";{" : "{");
-    if (e >= to) {
+    if (e >= to && s[i] != '@') {
       return;
     }
-    if (s[e] == ';') {
-      i = e + 1; /* @import, @charset, @layer a, b; ... */
+    /* an at-statement may end with the sheet */
+    if (e >= to || s[e] == ';') {
+      /* @import (only before any rule), @charset, @layer a, b; ... */
+      size_t na = i + 1;
+      while (na < e && is_name((unsigned char)s[na])) {
+        na++;
+      }
+      if (at_is(s, i, na, "import")) {
+        if (!p->body && !parent && depth == 0) {
+          import_rule(p, na, e);
+        }
+      } else if (!at_is(s, i, na, "charset") && !at_is(s, i, na, "layer")) {
+        p->body = 1;
+      }
+      i = e + 1;
       continue;
     }
+    p->body = 1;
     size_t close = block_end(s, to, e);
     if (s[i] == '@') {
       size_t na = i + 1;
@@ -1129,6 +1222,7 @@ void ctui_wm_css_sheet_free(CTUI_WM_CSS_SHEET *sh) {
   free(sh->sels);
   free(sh->rules);
   free(sh->decls);
+  free(sh->imports);
   free(sh->pool.s);
   free(sh);
 }

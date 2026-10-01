@@ -32,16 +32,19 @@ static void check_tree(const CTUI_WM_DOM *d) {
   }
 }
 
-/* every linked sheet is the input's (not NUL-terminated) */
+/* every linked or imported sheet is the input's (not NUL-terminated) */
 typedef struct {
   const char *s;
   size_t n;
 } LINKED;
 
-static const char *linked_get(void *ctx, const char *href, size_t *len) {
+static const char *linked_get(void *ctx, const char *from, const char *href,
+                              size_t *len, const char **url) {
   const LINKED *l = ctx;
+  (void)from;
   FUZZ_CHECK(href && *href, "a linked sheet without an href");
   *len = l->n;
+  *url = href;
   return l->s;
 }
 

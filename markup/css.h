@@ -144,18 +144,24 @@ void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st);
 CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
                                           const CTUI_WM_CSS_MEDIA *media);
 
-/* the sheets a page links to (<link rel=stylesheet href>), by href as
- * written: its text (len bytes, need not be NUL-terminated), or NULL when
- * there's none (not fetched yet, failed): left out */
+/* the sheets a page links to (<link rel=stylesheet href>) and those they
+ * @import, by href as written: its text (len bytes, need not be
+ * NUL-terminated), or NULL when there's none (not fetched yet, failed):
+ * left out. from: the URL of the sheet href is in, as *url gave it (NULL:
+ * the page's own); *url: where this sheet is, for its own imports (may stay
+ * NULL; both must last until ctui_wm_css_page_sheets() returns) */
 typedef struct {
-  const char *(*get)(void *ctx, const char *href, size_t *len);
+  const char *(*get)(void *ctx, const char *from, const char *href, size_t *len,
+                     const char **url);
   void *ctx;
 } CTUI_WM_CSS_LINKED;
 
 /* the page's sheets in its order: its <style>s (those in a row as one) and
- * the sheets it links to (through linked; NULL = none), media="..."
- * honoured, rel="alternate stylesheet" and disabled ones not. Their count
- * into *out (malloc'd; NULL when none), -1 without memory */
+ * the sheets it links to (through linked; NULL = none), each after the
+ * sheets it @imports (whose media and supports() hold; 8 deep, 64 a page,
+ * a cycle cut), media="..." honoured, rel="alternate stylesheet" and disabled
+ * ones not. Their count into *out (malloc'd; NULL when none), -1 without memory
+ */
 int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
                             const CTUI_WM_CSS_MEDIA *media,
                             const CTUI_WM_CSS_LINKED *linked,

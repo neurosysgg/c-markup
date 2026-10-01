@@ -412,6 +412,44 @@ static void test_sheet(void) {
   }
 }
 
+/* @import read at a sheet's top only, its conditions honoured */
+static void test_import(void) {
+  CTUI_WM_CSS_MEDIA m = {.width = 640, .height = 400};
+  struct {
+    const char *css, *want; /* the hrefs kept, by '|' */
+  } im[] = {
+      {"@import 'a.css'; @import url(b.css); @import url( \"c.css\" );",
+       "a.css|b.css|c.css"},
+      {"@charset 'x'; @layer a, b; @import 'a.css'", "a.css"},
+      {"@import 'a.css' screen and (max-width: 700px); @import 'b.css' print",
+       "a.css"},
+      {"@import 'a.css' layer; @import 'b.css' layer(x.y) screen",
+       "a.css|b.css"},
+      {"@import 'a.css' supports(display: grid);"
+       "@import 'b.css' supports(not (display: grid));"
+       "@import 'c.css' supports(selector(a > b)) all",
+       "a.css|c.css"},
+      {"p { color: red } @import 'a.css';", ""},
+      {"@media screen { @import 'a.css'; }", ""},
+      {"@font-face { font-family: x } @import 'a.css';", ""},
+      {"@import ''; @import 12px; @import url(\"a.css\" x;", ""},
+      {"@import 'a\\2e css'", "a.css"},
+  };
+  for (size_t i = 0; i < sizeof im / sizeof *im; i++) {
+    CTUI_WM_CSS_SHEET *sh =
+        ctui_wm_css_sheet_parse(im[i].css, strlen(im[i].css), &m);
+    char got[256] = "";
+    for (int k = 0; sh && k < sh->nimports; k++) {
+      size_t l = strlen(got);
+      snprintf(got + l, sizeof got - l, "%s%s", k ? "|" : "",
+               sh->pool.s + sh->imports[k]);
+    }
+    CTUI_TEST_ASSERT(sh && !strcmp(got, im[i].want), "%s -> [%s]", im[i].css,
+                     got);
+    ctui_wm_css_sheet_free(sh);
+  }
+}
+
 static void test_cascade(void) {
   const CTUI_WM_CSS_STYLE *s;
   s = styled("<p>x<b>y</b></p><script>z</script>", "", 640, "b");
@@ -506,7 +544,28 @@ static void test_cascade(void) {
   CTUI_TEST_ASSERT(!strcmp(before(s), "“") && !strcmp(after(s), "”"),
                    "open-quote, close-quote");
   s = styled("<q>x</q>", "", 640, "q");
-  CTUI_TEST_ASSERT(!s->before && !s->after, "no quotes of the UA's");
+  CTUI_TEST_ASSERT(!strcmp(before(s), "“") && !strcmp(after(s), "”"),
+                   "the UA's quotes around <q>");
+  s = styled("<q>a <q>b <q>c</q></q></q>", "", 640, "q q");
+  CTUI_TEST_ASSERT(!strcmp(before(s), "‘") && !strcmp(after(s), "’"),
+                   "a quote in a quote: the inner pair");
+  s = styled("<p><q>a <q>b <q>c</q></q></q> <q>d</q></p>", "", 640,
+             "p > q:last-child");
+  CTUI_TEST_ASSERT(!strcmp(before(s), "“") && !strcmp(after(s), "”"),
+                   "after the nested ones closed: the outer pair again");
+  s = styled("<q>a <q>b</q></q>", "q::before, q::after { content: none }", 640,
+             "q");
+  CTUI_TEST_ASSERT(!s->before && !s->after, "a page turning them off");
+  s = styled("<p><q>a <q>b <q>c</q></q></q></p>",
+             "p { quotes: '«' '»' '‹' '›' }", 640, "q q q");
+  CTUI_TEST_ASSERT(!strcmp(before(s), "‹") && !strcmp(after(s), "›"),
+                   "quotes: pairs, inherited, the last one past them: %s",
+                   before(s));
+  s = styled("<p><q>a</q></p>", "p { quotes: none }", 640, "q");
+  CTUI_TEST_ASSERT(!s->before && !s->after, "quotes: none");
+  s = styled("<p><q>a</q></p>", "p { quotes: none } q { quotes: auto }", 640,
+             "q");
+  CTUI_TEST_ASSERT(!strcmp(before(s), "“"), "quotes: auto");
   s = styled(page,
              ".a { & p { font-weight: bold } &.b i { font-style: normal }"
              " @media (max-width: 700px) { display: none } }",
@@ -598,6 +657,7 @@ int main(void) {
   test_select();
   test_path();
   test_sheet();
+  test_import();
   test_cascade();
   ctui_wm_dom_free(g_d);
   return ctui_test_summary();

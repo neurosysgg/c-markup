@@ -17,9 +17,7 @@
  * each property kept; custom properties along the way for var(). Then
  * the few values the terminal honours computed from those words. */
 
-/* HTML's own look, as far as the terminal cares. No quotes around <q>:
- * pages that write their own turn them off in sheets of their own, which
- * aren't fetched (yet) */
+/* HTML's own look, as far as the terminal cares */
 static const char UA[] =
     "head, script, style, title, template, meta, link, base, noembed,"
     "noframes, param, rp, datalist, area, map, [hidden], dialog:not([open])"
@@ -49,7 +47,8 @@ static const char UA[] =
     "details > summary::before {content: '▸ '}"
     "details[open] > summary::before {content: '▾ '}"
     "legend {font-weight: bold}"
-    "center {text-align: center}";
+    "center {text-align: center}"
+    "q::before {content: open-quote} q::after {content: close-quote}";
 
 #define MAX_VAR_DEPTH 8
 
@@ -82,6 +81,9 @@ typedef struct {
   BUCKET *b;
   int nb;           /* a power of two */
   VAR **vars;       /* per node: its chain */
+  uint32_t *quotes; /* per node: its quotes' value in qtext (0: auto) */
+  uint8_t *qdepth;  /* per node: quotes open around its children */
+  CTUI_WM_BUF qtext;
   VAR *pool;        /* every VAR, in blocks */
   int npool, cpool; /* in the current block */
   VAR **blocks;
@@ -398,13 +400,44 @@ static float font_size(const char *v, float parent,
   return length(&t, parent, m, &px) ? px : parent;
 }
 
+/* the open (or close) quote at depth from a quotes value (NULL / "auto":
+ * the typographic ones, the inner pair from the second level on) into buf */
+static const char *quote_at(const char *quotes, int depth, int close, char *buf,
+                            size_t cap) {
+  static const char *const dflt[2][2] = {{"“", "”"}, {"‘", "’"}};
+  if (!quotes || !*quotes) {
+    return dflt[depth > 0][close];
+  }
+  CSS_LEX lx = {.s = quotes, .n = strlen(quotes)};
+  CSS_TOK t;
+  int n = 0, want = -1;
+  /* the strings in pairs; past the last pair, the last again */
+  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+    if (t.type == CSS_IDENT) {
+      return kw(quotes, "none") ? "" : dflt[depth > 0][close];
+    }
+    if (t.type != CSS_STRING) {
+      continue;
+    }
+    if (n / 2 <= depth && n % 2 == close) {
+      snprintf(buf, cap, "%s", t.v);
+      want = n;
+    }
+    n++;
+  }
+  return want >= 0 && n % 2 == 0 ? buf : "";
+}
+
 /* ::before / ::after's content as text into out (appended): 1 if there
- * is some */
+ * is some. quotes: the element's quotes value, depth: quotes open around
+ * it; *opened: 1 if it opens a quote */
 static int content(const char *v, const CTUI_WM_DOM *d, int node,
+                   const char *quotes, int depth, int *opened,
                    CTUI_WM_BUF *out) {
   CSS_LEX lx = {.s = v, .n = strlen(v)};
   CSS_TOK t;
   size_t start = out->len;
+  char q[sizeof t.v];
   while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
     const char *add = NULL;
     if (t.type == CSS_STRING) {
@@ -414,9 +447,13 @@ static int content(const char *v, const CTUI_WM_DOM *d, int node,
         out->len = start;
         return 0;
       }
-      add = !strcasecmp(t.v, "open-quote")    ? "“"
-            : !strcasecmp(t.v, "close-quote") ? "”"
-                                              : NULL;
+      int open = !strcasecmp(t.v, "open-quote");
+      int close = !strcasecmp(t.v, "close-quote");
+      if (open || close) {
+        add =
+            quote_at(quotes, depth > 0 ? depth - close : 0, close, q, sizeof q);
+      }
+      *opened |= open || !strcasecmp(t.v, "no-open-quote");
     } else if (t.type == CSS_FUNCTION) {
       if (!strcasecmp(t.v, "attr")) {
         CSS_TOK a;
@@ -490,6 +527,27 @@ static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
   } else {
     w->win[dl->prop] = v;
   }
+}
+
+/* e's quotes from the value v (NULL: its parent's, kept) */
+static void quotes_set(CX *c, int e, const char *v, const VAR *vars) {
+  CTUI_WM_BUF sub = {0};
+  if (v && strstr(v, "var(")) {
+    v = subst(v, vars, &sub, 0) == 0 ? sub.s : NULL;
+  }
+  if (!v || kw(v, "inherit") || kw(v, "unset") || kw(v, "revert") ||
+      kw(v, "revert-layer")) {
+    free(sub.s);
+    return;
+  }
+  if (kw(v, "auto") || kw(v, "initial") || kw(v, "match-parent")) {
+    c->quotes[e] = 0;
+  } else {
+    size_t at = c->qtext.len;
+    ctui_wm_buf_add(&c->qtext, v, strlen(v) + 1);
+    c->quotes[e] = c->qtext.s ? (uint32_t)at : 0;
+  }
+  free(sub.s);
 }
 
 /* --- per element --- */
@@ -874,6 +932,11 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
   const CTUI_WM_CSS_STYLE *ps = &out->el[parent >= 0 ? parent : 0];
   compute(c, out, e, &w[0], vars, ps, bold, pbold);
   CTUI_WM_CSS_STYLE *st = &out->el[e];
+  int pq = parent >= 0 ? parent : 0;
+  c->quotes[e] = c->quotes[pq];
+  quotes_set(c, e, w[0].win[P_QUOTES], vars);
+  const char *quotes = c->quotes[e] ? c->qtext.s + c->quotes[e] : NULL;
+  int depth = c->qdepth[pq], opened = 0;
   for (int k = 1; k < 3 && !st->gone; k++) {
     const char *cv = w[k].win[P_CONTENT];
     if (!cv) {
@@ -884,7 +947,9 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
       cv = sub.s;
     }
     size_t at = out->text.len;
-    if (content(cv, d, e, &out->text)) {
+    /* ::after closes what ::before opened */
+    if (content(cv, d, e, quotes, k == 1 ? depth : depth + opened, &opened,
+                &out->text)) {
       ctui_wm_buf_add(&out->text, "", 1);
       if (k == 1) {
         st->before = (uint32_t)at;
@@ -894,6 +959,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     }
     free(sub.s);
   }
+  c->qdepth[e] = (uint8_t)(depth + (opened && depth < 255));
 }
 
 void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st) {
@@ -910,6 +976,9 @@ static void cx_free(CX *c) {
   free(c->b);
   free(c->ir);
   free(c->vars);
+  free(c->quotes);
+  free(c->qdepth);
+  free(c->qtext.s);
   for (int i = 0; i < c->nblocks; i++) {
     free(c->blocks[i]);
   }
@@ -937,8 +1006,12 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   out->el = calloc((size_t)d->nnodes, sizeof *out->el);
   uint8_t *bold = calloc((size_t)d->nnodes, 1);
   c.vars = calloc((size_t)d->nnodes, sizeof *c.vars);
-  if (!ua || !all || !attrs || !out->el || !bold || !c.vars ||
-      index_rules(&c, all, n) != 0) {
+  c.quotes = calloc((size_t)d->nnodes, sizeof *c.quotes);
+  c.qdepth = calloc((size_t)d->nnodes, 1);
+  /* offset 0 = auto */
+  ctui_wm_buf_add(&c.qtext, "", 1);
+  if (!ua || !all || !attrs || !out->el || !bold || !c.vars || !c.quotes ||
+      !c.qdepth || !c.qtext.s || index_rules(&c, all, n) != 0) {
     free(all);
     ctui_wm_css_sheet_free(ua);
     ctui_wm_css_sheet_free(attrs);
@@ -957,6 +1030,8 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
       out->el[e] = out->el[x->parent];
       out->el[e].before = out->el[e].after = 0;
       c.vars[e] = c.vars[x->parent];
+      c.quotes[e] = c.quotes[x->parent];
+      c.qdepth[e] = c.qdepth[x->parent];
       continue;
     }
     const char *style = ctui_wm_dom_attr(d, e, "style");
@@ -1052,36 +1127,97 @@ CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
   return sh;
 }
 
+/* @import chains followed this deep, this many imported sheets a page */
+#define IMPORT_DEPTH 8
+#define IMPORT_MAX 64
+
+/* the page's sheets as they're gathered */
+typedef struct {
+  CTUI_WM_CSS_SHEET **list;
+  int n, cap;
+  int imported;
+  const CTUI_WM_CSS_MEDIA *media;
+  const CTUI_WM_CSS_LINKED *linked;
+  const char *chain[IMPORT_DEPTH]; /* the importing sheets' URLs */
+} GATHER;
+
 /* sh onto the list (NULL: nothing); -1 without memory (sh freed) */
-static int sheets_add(CTUI_WM_CSS_SHEET ***list, int *n, int *cap,
-                      CTUI_WM_CSS_SHEET *sh) {
+static int sheets_add(GATHER *g, CTUI_WM_CSS_SHEET *sh) {
   if (!sh) {
     return 0;
   }
-  if (*n == *cap) {
-    int c = *cap ? *cap * 2 : 8;
-    CTUI_WM_CSS_SHEET **g = realloc(*list, sizeof *g * (size_t)c);
-    if (!g) {
+  if (g->n == g->cap) {
+    int c = g->cap ? g->cap * 2 : 8;
+    CTUI_WM_CSS_SHEET **l = realloc(g->list, sizeof *l * (size_t)c);
+    if (!l) {
       ctui_wm_css_sheet_free(sh);
       return -1;
     }
-    *list = g;
-    *cap = c;
+    g->list = l;
+    g->cap = c;
   }
-  (*list)[(*n)++] = sh;
+  g->list[g->n++] = sh;
   return 0;
 }
 
+static int sheet_gather(GATHER *g, const char *text, size_t len,
+                        const char *from, int depth);
+
+/* sh's imports (sh got from from; NULL = the page), then sh, onto the
+ * list: what an @import brings comes before the rules after it */
+static int imports_then(GATHER *g, CTUI_WM_CSS_SHEET *sh, const char *from,
+                        int depth) {
+  if (depth < IMPORT_DEPTH) {
+    g->chain[depth] = from;
+  }
+  for (int i = 0; i < sh->nimports && g->linked && depth < IMPORT_DEPTH &&
+                  g->imported < IMPORT_MAX;
+       i++) {
+    size_t len = 0;
+    const char *url = NULL;
+    const char *text = g->linked->get(g->linked->ctx, from,
+                                      sh->pool.s + sh->imports[i], &len, &url);
+    /* a sheet importing itself, or one that imports it */
+    for (int k = 0; text && url && k <= depth; k++) {
+      text = g->chain[k] && !strcmp(g->chain[k], url) ? NULL : text;
+    }
+    if (text) {
+      g->imported++;
+      if (sheet_gather(g, text, len, url, depth + 1) != 0) {
+        ctui_wm_css_sheet_free(sh);
+        return -1;
+      }
+    }
+  }
+  return sheets_add(g, sh);
+}
+
+/* text's sheet, imports first, onto the list */
+static int sheet_gather(GATHER *g, const char *text, size_t len,
+                        const char *from, int depth) {
+  CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(text, len, g->media);
+  return sh ? imports_then(g, sh, from, depth) : -1;
+}
+
 /* the <style>s gathered so far as one sheet onto the list */
-static int styles_flush(CTUI_WM_BUF *b, const CTUI_WM_CSS_MEDIA *media,
-                        CTUI_WM_CSS_SHEET ***list, int *n, int *cap) {
+static int styles_flush(GATHER *g, CTUI_WM_BUF *b) {
   if (!b->s) {
     return 0;
   }
-  CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(b->s, b->len, media);
+  int rc = sheet_gather(g, b->s, b->len, NULL, 0);
   free(b->s);
   *b = (CTUI_WM_BUF){0};
-  return sh ? sheets_add(list, n, cap, sh) : -1;
+  return rc;
+}
+
+/* an @import in s[0..n), any case */
+static int has_import(const char *s, size_t n) {
+  for (size_t i = 0; i + 7 <= n; i++) {
+    if (s[i] == '@' && !strncasecmp(s + i + 1, "import", 6)) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
@@ -1090,43 +1226,52 @@ int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
                             CTUI_WM_CSS_SHEET ***out) {
   CTUI_WM_CSS_MEDIA m =
       media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
-  CTUI_WM_CSS_SHEET **list = NULL;
-  int n = 0, cap = 0, rc = 0;
+  GATHER g = {.media = &m, .linked = linked};
+  int rc = 0;
   CTUI_WM_BUF styles = {0};
   for (int e = 1; e < d->nnodes && rc == 0; e++) {
     int kind = sheet_el(d, e, &m);
     if (kind == 1) {
-      style_text(d, e, &styles);
+      /* <style>s in a row are one sheet, but one with an @import starts
+       * its own (an @import only counts at a sheet's top) */
+      CTUI_WM_BUF one = {0};
+      style_text(d, e, &one);
+      if (one.s && has_import(one.s, one.len)) {
+        rc = styles_flush(&g, &styles);
+      }
+      if (one.s) {
+        ctui_wm_buf_add(&styles, one.s, one.len);
+      }
+      free(one.s);
       continue;
     }
     size_t len = 0;
+    const char *url = NULL;
     const char *text =
         kind == 2 && linked
-            ? linked->get(linked->ctx, ctui_wm_dom_attr(d, e, "href"), &len)
+            ? linked->get(linked->ctx, NULL, ctui_wm_dom_attr(d, e, "href"),
+                          &len, &url)
             : NULL;
     if (!text) {
       continue;
     }
     /* each sheet its own: one cut short can't swallow the next */
-    rc = styles_flush(&styles, &m, &list, &n, &cap);
-    CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(text, len, &m);
+    rc = styles_flush(&g, &styles);
     if (rc == 0) {
-      rc = sh ? sheets_add(&list, &n, &cap, sh) : -1;
-    } else {
-      ctui_wm_css_sheet_free(sh);
+      rc = sheet_gather(&g, text, len, url, 0);
     }
   }
   if (rc == 0) {
-    rc = styles_flush(&styles, &m, &list, &n, &cap);
+    rc = styles_flush(&g, &styles);
   }
   free(styles.s);
   if (rc != 0) {
-    ctui_wm_css_sheets_free(list, n);
+    ctui_wm_css_sheets_free(g.list, g.n);
     *out = NULL;
     return -1;
   }
-  *out = list;
-  return n;
+  *out = g.list;
+  return g.n;
 }
 
 void ctui_wm_css_sheets_free(CTUI_WM_CSS_SHEET **sheets, int n) {

@@ -156,6 +156,7 @@ enum {
   P_OPACITY,
   P_TEXT_INDENT,
   P_TEXT_ALIGN,
+  P_QUOTES,
   P_CUSTOM, /* --name: a custom property, for var() */
   P_COUNT
 };
@@ -180,7 +181,10 @@ struct CTUI_WM_CSS_SHEET {
   int ndecls, dcap;
   CTUI_WM_CSS_SEL **sels; /* the selector lists the rules point into */
   int nsels, scap;
-  CTUI_WM_BUF pool; /* names and values, NUL after each */
+  CTUI_WM_BUF pool;  /* names and values, NUL after each */
+  uint32_t *imports; /* the @imports that hold for media, their URLs as
+                      * written (in the pool) */
+  int nimports, icap;
   CTUI_WM_CSS_MEDIA media;
 };
 
