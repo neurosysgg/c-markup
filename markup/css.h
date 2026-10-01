@@ -144,9 +144,72 @@ typedef struct {
   uint32_t before, after;
 } CTUI_WM_CSS_STYLE;
 
+/* --- the box (w2): only what the page's CSS sets (HTML's own look sets
+ * none of it, so markup draws an unstyled page as before), quantised to
+ * the terminal: 8 px a column, 16 px a line, under ~3/4 of one nothing
+ * --- */
+
+enum { /* a box's sides, in CSS's order */
+       CTUI_WM_CSS_TOP = 0,
+       CTUI_WM_CSS_RIGHT,
+       CTUI_WM_CSS_BOTTOM,
+       CTUI_WM_CSS_LEFT,
+};
+
+enum { /* how a container lays out its children */
+       CTUI_WM_CSS_FLOW = 0,
+       CTUI_WM_CSS_FLEX_ROW,    /* display: flex, a row: side by side */
+       CTUI_WM_CSS_FLEX_COLUMN, /* flex in a column, grid: stacked, each
+                                 * child a block of its own */
+};
+
+enum { /* justify-content */
+       CTUI_WM_CSS_JUSTIFY_START = 0,
+       CTUI_WM_CSS_JUSTIFY_CENTER,
+       CTUI_WM_CSS_JUSTIFY_END,
+       CTUI_WM_CSS_JUSTIFY_BETWEEN,
+       CTUI_WM_CSS_JUSTIFY_AROUND, /* space-around, space-evenly */
+};
+
+enum { /* align-items: start for stretch, baseline, normal too */
+       CTUI_WM_CSS_ITEMS_START = 0,
+       CTUI_WM_CSS_ITEMS_CENTER,
+       CTUI_WM_CSS_ITEMS_END,
+};
+
+/* a width: cells, or a percentage of the containing block's; -1 none */
+typedef struct {
+  int16_t v;
+  uint8_t pct;
+} CTUI_WM_CSS_SIZE;
+
+typedef struct {
+  /* columns left and right, lines top and bottom; margins may be
+   * negative (pulled out: taken as 0) */
+  int16_t pad[4], margin[4];
+  uint8_t border[4];   /* a line drawn on that side (a style but none and
+                        * hidden, a width over 0) */
+  uint8_t round;       /* border-radius: rounded corners */
+  uint8_t auto_margin; /* margin: auto, a bit per side (1 << side) */
+  uint8_t left_set;    /* padding-left or margin-left set, to anything */
+  uint8_t floated;     /* float: left / right (laid out in place, w2b) */
+  uint8_t icon;        /* a background image: its padding holds a picture
+                        * (an external link's arrow), not a gap */
+  CTUI_WM_CSS_SIZE width, min_width, max_width, basis;
+  uint8_t flow;       /* CTUI_WM_CSS_FLOW / FLEX_* */
+  uint8_t reverse;    /* row-reverse, column-reverse */
+  uint8_t wrap;       /* flex-wrap: wrap */
+  uint8_t justify;    /* CTUI_WM_CSS_JUSTIFY_* */
+  uint8_t align;      /* CTUI_WM_CSS_ITEMS_* */
+  int16_t gap[2];     /* row gap (lines), column gap (columns) */
+  float grow, shrink; /* as a flex item (0 and 1 unset) */
+  int16_t order;      /* as a flex item */
+} CTUI_WM_CSS_BOX;
+
 typedef struct {
   CTUI_WM_CSS_STYLE *el; /* per node of the tree (text nodes: their
                           * parent's) */
+  CTUI_WM_CSS_BOX *box;  /* per node (text nodes: none) */
   int n;
   CTUI_WM_BUF text; /* generated contents, NUL after each; offset 0 = "" */
 } CTUI_WM_CSS_STYLES;

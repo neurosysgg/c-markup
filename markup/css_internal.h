@@ -160,9 +160,51 @@ enum {
   P_COLOR,
   P_BACKGROUND_COLOR,
   P_BACKGROUND,
+  P_BACKGROUND_IMAGE,
   P_COUNTER_RESET,
   P_COUNTER_INCREMENT,
   P_COUNTER_SET,
+  /* the box (box.c): sides in CSS's order, top right bottom left */
+  P_PADDING,
+  P_PADDING_TOP,
+  P_PADDING_RIGHT,
+  P_PADDING_BOTTOM,
+  P_PADDING_LEFT,
+  P_PADDING_INLINE,
+  P_PADDING_INLINE_START,
+  P_PADDING_INLINE_END,
+  P_MARGIN,
+  P_MARGIN_TOP,
+  P_MARGIN_RIGHT,
+  P_MARGIN_BOTTOM,
+  P_MARGIN_LEFT,
+  P_MARGIN_INLINE,
+  P_MARGIN_INLINE_START,
+  P_MARGIN_INLINE_END,
+  P_BORDER,
+  P_BORDER_TOP,
+  P_BORDER_RIGHT,
+  P_BORDER_BOTTOM,
+  P_BORDER_LEFT,
+  P_BORDER_WIDTH,
+  P_BORDER_STYLE,
+  P_BORDER_RADIUS,
+  P_MIN_WIDTH,
+  P_MAX_WIDTH,
+  P_FLEX_DIRECTION,
+  P_FLEX_WRAP,
+  P_FLEX_FLOW,
+  P_FLEX,
+  P_FLEX_GROW,
+  P_FLEX_SHRINK,
+  P_FLEX_BASIS,
+  P_GAP,
+  P_ROW_GAP,
+  P_COLUMN_GAP,
+  P_JUSTIFY_CONTENT,
+  P_ALIGN_ITEMS,
+  P_ORDER,
+  P_FLOAT,
   P_CUSTOM, /* --name: a custom property, for var() */
   P_COUNT
 };
@@ -201,6 +243,17 @@ uint32_t ctui_wm_css_decls(CTUI_WM_CSS_SHEET *sh, const char *s, size_t len,
 /* 1 if a media query list (<style media>'s, @media's) holds for m */
 int ctui_wm_css_media_match(const char *s, size_t n,
                             const CTUI_WM_CSS_MEDIA *m);
+
+/* --- box.c: the box's values --- */
+
+/* a length token in px against the font size (em) and the viewport: 1 if
+ * it's one we read */
+int ctui_wm_css_length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
+                       float *out);
+/* the box from the words its properties won (v: P_COUNT values, NULL
+ * unset; var() already substituted), font: the element's font size */
+void ctui_wm_css_box(const char *const *v, float font,
+                     const CTUI_WM_CSS_MEDIA *m, CTUI_WM_CSS_BOX *b);
 
 /* --- content.c: generated content, CSS counters along the cascade's walk
  * --- */

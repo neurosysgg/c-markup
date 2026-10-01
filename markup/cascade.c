@@ -291,39 +291,6 @@ static int kw(const char *value, const char *word) {
   return first(value, &t) == CSS_IDENT && !strcasecmp(t.v, word);
 }
 
-/* a length in px against the font size (em) and the viewport; 1 if it's
- * one we read */
-static int length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
-                  float *out) {
-  if (t->type == CSS_NUMBER && t->num == 0) {
-    *out = 0;
-    return 1;
-  }
-  if (t->type != CSS_DIMENSION) {
-    return 0;
-  }
-  double v = t->num;
-  const char *u = t->unit;
-  if (!strcmp(u, "px")) {
-    *out = (float)v;
-  } else if (!strcmp(u, "em")) {
-    *out = (float)(v * font);
-  } else if (!strcmp(u, "rem")) {
-    *out = (float)(v * 16);
-  } else if (!strcmp(u, "pt")) {
-    *out = (float)(v * 4 / 3);
-  } else if (!strcmp(u, "vw")) {
-    *out = (float)(v * m->width / 100);
-  } else if (!strcmp(u, "vh")) {
-    *out = (float)(v * m->height / 100);
-  } else if (!strcmp(u, "ex") || !strcmp(u, "ch")) {
-    *out = (float)(v * font / 2);
-  } else {
-    return 0;
-  }
-  return 1;
-}
-
 static int display_of(const char *v, int parent) {
   CSS_LEX lx = {.s = v, .n = strlen(v)};
   CSS_TOK t;
@@ -398,7 +365,7 @@ static float font_size(const char *v, float parent,
     return (float)(t.num * parent / 100);
   }
   float px;
-  return length(&t, parent, m, &px) ? px : parent;
+  return ctui_wm_css_length(&t, parent, m, &px) ? px : parent;
 }
 
 /* the words for one target of an element (the element or a
@@ -426,11 +393,23 @@ static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
   }
   const char *v = sh->pool.s + dl->value;
   /* a shorthand sets its longhands: those before it lose */
-  static const int longhands[][6] = {
+  static const int longhands[][9] = {
       {P_LIST_STYLE, P_LIST_STYLE_TYPE, -1},
       {P_FONT, P_FONT_WEIGHT, P_FONT_STYLE, P_FONT_SIZE, P_FONT_FAMILY, -1},
       {P_TEXT_DECORATION, P_TEXT_DECORATION_LINE, -1},
-      {P_BACKGROUND, P_BACKGROUND_COLOR, -1}};
+      {P_BACKGROUND, P_BACKGROUND_COLOR, P_BACKGROUND_IMAGE, -1},
+      {P_PADDING, P_PADDING_TOP, P_PADDING_RIGHT, P_PADDING_BOTTOM,
+       P_PADDING_LEFT, P_PADDING_INLINE, P_PADDING_INLINE_START,
+       P_PADDING_INLINE_END, -1},
+      {P_MARGIN, P_MARGIN_TOP, P_MARGIN_RIGHT, P_MARGIN_BOTTOM, P_MARGIN_LEFT,
+       P_MARGIN_INLINE, P_MARGIN_INLINE_START, P_MARGIN_INLINE_END, -1},
+      {P_PADDING_INLINE, P_PADDING_INLINE_START, P_PADDING_INLINE_END, -1},
+      {P_MARGIN_INLINE, P_MARGIN_INLINE_START, P_MARGIN_INLINE_END, -1},
+      {P_BORDER, P_BORDER_TOP, P_BORDER_RIGHT, P_BORDER_BOTTOM, P_BORDER_LEFT,
+       P_BORDER_WIDTH, P_BORDER_STYLE, -1},
+      {P_FLEX, P_FLEX_GROW, P_FLEX_SHRINK, P_FLEX_BASIS, -1},
+      {P_FLEX_FLOW, P_FLEX_DIRECTION, P_FLEX_WRAP, -1},
+      {P_GAP, P_ROW_GAP, P_COLUMN_GAP, -1}};
   if (dl->prop == P_CUSTOM) {
     *vars = var_new(c, sh->pool.s + dl->name, v, *vars);
     return;
@@ -707,9 +686,9 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   float x;
   CSS_TOK t;
   if (placed && ((v[P_LEFT] && first(v[P_LEFT], &t) &&
-                  length(&t, st->size, m, &x) && x <= -500) ||
+                  ctui_wm_css_length(&t, st->size, m, &x) && x <= -500) ||
                  (v[P_TOP] && first(v[P_TOP], &t) &&
-                  length(&t, st->size, m, &x) && x <= -500))) {
+                  ctui_wm_css_length(&t, st->size, m, &x) && x <= -500))) {
     st->gone = 1;
   }
   if (placed && v[P_CLIP] && strstr(v[P_CLIP], "rect")) {
@@ -735,15 +714,16 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
     CSS_TOK a, b;
     first(v[P_WIDTH], &a);
     first(v[P_HEIGHT], &b);
-    if (length(&a, st->size, m, &wd) && length(&b, st->size, m, &ht) &&
-        wd <= 1 && ht <= 1) {
+    if (ctui_wm_css_length(&a, st->size, m, &wd) &&
+        ctui_wm_css_length(&b, st->size, m, &ht) && wd <= 1 && ht <= 1) {
       st->gone = 1;
     }
   }
   /* no height and nothing overflowing: a mail's hidden preheader */
   if (v[P_OVERFLOW] && kw(v[P_OVERFLOW], "hidden")) {
     for (int p = P_HEIGHT; p <= P_MAX_HEIGHT; p++) {
-      if (v[p] && first(v[p], &t) && length(&t, st->size, m, &x) && x < 0.5f) {
+      if (v[p] && first(v[p], &t) && ctui_wm_css_length(&t, st->size, m, &x) &&
+          x < 0.5f) {
         st->gone = 1;
       }
     }
@@ -752,8 +732,15 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
     st->gone = 1;
   }
   if (v[P_TEXT_INDENT] && first(v[P_TEXT_INDENT], &t) &&
-      length(&t, st->size, m, &x) && x <= -500) {
+      ctui_wm_css_length(&t, st->size, m, &x) && x <= -500) {
     st->gone = 1;
+  }
+  /* the box; a flex or grid container's children are blocks */
+  int pe = c->d->nodes[e].parent;
+  ctui_wm_css_box(v, st->size, m, &out->box[e]);
+  if (pe >= 0 && out->box[pe].flow != CTUI_WM_CSS_FLOW &&
+      st->display == CTUI_WM_CSS_INLINE) {
+    st->display = CTUI_WM_CSS_BLOCK;
   }
   if (st->display == CTUI_WM_CSS_NONE) {
     st->gone = 1;
@@ -958,16 +945,29 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
       cv = sub.s;
     }
     size_t at = out->text.len;
+    /* its padding or margin towards the element's text: a space */
+    CTUI_WM_CSS_BOX pb;
+    ctui_wm_css_box(w[k].win, st->size, c->media, &pb);
+    int s = k == 1 ? CTUI_WM_CSS_RIGHT : CTUI_WM_CSS_LEFT;
+    int gap = pb.pad[s] + (pb.margin[s] > 0 ? pb.margin[s] : 0) > 0;
+    if (gap && k == 2) {
+      ctui_wm_buf_add(&out->text, " ", 1);
+    }
     /* ::after closes what ::before opened */
     counters(c, &w[k], vars, e);
     if (ctui_wm_css_content(cv, d, e, quotes, k == 1 ? depth : depth + opened,
                             &opened, &c->cnt, &out->text)) {
+      if (gap && k == 1) {
+        ctui_wm_buf_add(&out->text, " ", 1);
+      }
       ctui_wm_buf_add(&out->text, "", 1);
       if (k == 1) {
         st->before = (uint32_t)at;
       } else {
         st->after = (uint32_t)at;
       }
+    } else if (out->text.s) {
+      out->text.len = at; /* no content: no space before it either */
     }
     free(sub.s);
   }
@@ -976,6 +976,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
 
 void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st) {
   free(st->el);
+  free(st->box);
   free(st->text.s);
   memset(st, 0, sizeof *st);
 }
@@ -1017,14 +1018,15 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   /* the style attributes: a sheet of their own, declarations only */
   CTUI_WM_CSS_SHEET *attrs = calloc(1, sizeof *attrs);
   out->el = calloc((size_t)d->nnodes, sizeof *out->el);
+  out->box = calloc((size_t)d->nnodes, sizeof *out->box);
   uint8_t *bold = calloc((size_t)d->nnodes, 1);
   c.vars = calloc((size_t)d->nnodes, sizeof *c.vars);
   c.quotes = calloc((size_t)d->nnodes, sizeof *c.quotes);
   c.qdepth = calloc((size_t)d->nnodes, 1);
   /* offset 0 = auto */
   ctui_wm_buf_add(&c.qtext, "", 1);
-  if (!ua || !all || !attrs || !out->el || !bold || !c.vars || !c.quotes ||
-      !c.qdepth || !c.qtext.s || index_rules(&c, all, n) != 0) {
+  if (!ua || !all || !attrs || !out->el || !out->box || !bold || !c.vars ||
+      !c.quotes || !c.qdepth || !c.qtext.s || index_rules(&c, all, n) != 0) {
     free(all);
     ctui_wm_css_sheet_free(ua);
     ctui_wm_css_sheet_free(attrs);
@@ -1036,6 +1038,9 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   ctui_wm_buf_add(&attrs->pool, "", 1);
   ctui_wm_buf_add(&out->text, "", 1);
   out->n = d->nnodes;
+  for (int e = 0; e < d->nnodes; e++) {
+    ctui_wm_css_box((const char *const[P_COUNT]){0}, 16, &m, &out->box[e]);
+  }
   out->el[0] = (CTUI_WM_CSS_STYLE){
       .display = CTUI_WM_CSS_BLOCK, .size = 16, .bg = 0xffffff};
   for (int e = 1; e < d->nnodes; e++) {

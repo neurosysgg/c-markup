@@ -1,0 +1,49 @@
+#ifndef CTUI_WM_HTML_INTERNAL_H
+#define CTUI_WM_HTML_INTERNAL_H
+
+/* What html.c (the walk: tags into the model, CSS boxes) and controls.c
+ * (elements drawn whole: form controls, media, an svg's title) share. */
+
+#include "markup/css.h"
+#include "markup/markup_internal.h"
+
+/* the walk's state */
+typedef struct {
+  CTUI_WM_MARKUP *m;
+  MU_NODE *cur;  /* the container taking blocks */
+  MU_NODE *leaf; /* the paragraph/heading taking text, or NULL */
+  int leaf_role, leaf_attr;
+  MU_NODE *code; /* an open <pre> */
+  int count[6];  /* open b/i/u/s/small/code tags */
+  int link;
+  int space; /* the last text ended in white space (or none yet) */
+  /* the computed styles (css.h), NULL = the tags alone decide: then the
+   * text's attributes by CSS, the open inline monospace elements (code),
+   * and whether newlines break (white-space: pre-line) */
+  const CTUI_WM_CSS_STYLES *st;
+  int css_attr;
+  int css_hue; /* the text's colour, CTUI_WM_CSS_HUE_* */
+  int mono;
+  int preline;
+  int role;     /* a role the next text takes over all (-1 none) */
+  int marking;  /* open <mark>s */
+  int sup, sub; /* open <sup>s, <sub>s */
+  int align;    /* the text's text-align (CTUI_WM_CSS_ALIGN_*) */
+  MU_NODE **box; /* per element: the box node pushed for it, or NULL */
+  int gap;       /* an inline element's right padding ended: a space before
+                  * the next text, unless it's punctuation */
+} MU_HTML;
+
+/* s[0..n) as text of the open leaf (one made where there's none), in the
+ * styles open */
+void ctui_wm_markup_html_add(MU_HTML *h, const char *s, size_t n);
+/* text between tags: entities decoded, white space collapsed (kept in a
+ * <pre>) */
+void ctui_wm_markup_html_text(MU_HTML *h, const char *s, size_t n);
+/* s as its own words: a control's or a placeholder's, in role */
+void ctui_wm_markup_html_word(MU_HTML *h, const char *s, size_t n, int role);
+/* an element drawn as a whole, its children not walked (a form control,
+ * a video, an svg's title): 1 if e is one */
+int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e);
+
+#endif

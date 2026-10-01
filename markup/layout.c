@@ -1,5 +1,5 @@
 #include "markup/css.h"
-#include "markup/markup_internal.h"
+#include "markup/layout_internal.h"
 
 #include "ctui.h"
 
@@ -8,30 +8,19 @@
 
 /* The model at a width: every block becomes lines of runs. A container
  * lays its children out at its own width less what it draws beside them
- * (a quote's bar, an item's marker), then puts that before each line; a
- * table lays each cell out at its column's width and zips them. So each
+ * (a quote's bar, an item's marker, a CSS box's padding and borders),
+ * then puts that before each line; a table lays each cell out at its
+ * column's width and zips them, and so does a flex row its items. So each
  * block only knows its own width, however deep it sits. */
 
-typedef struct {
-  CTUI_WM_BUF text;
-  CTUI_WM_MARKUP_RUN *runs;
-  size_t nruns, runs_cap;
-  CTUI_WM_MARKUP_LINE *lines;
-  int nlines, lines_cap;
-} OUT;
-
-typedef struct {
-  const CTUI_WM_MARKUP *m;
-} L;
-
-static void out_free(OUT *o) {
+void ctui_wm_markup_out_free(MU_OUT *o) {
   free(o->text.s);
   free(o->runs);
   free(o->lines);
   memset(o, 0, sizeof *o);
 }
 
-static void line_new(OUT *o, int fill) {
+void ctui_wm_markup_line_new(MU_OUT *o, int fill) {
   if (o->nlines == o->lines_cap) {
     int cap = o->lines_cap ? o->lines_cap * 2 : 32;
     CTUI_WM_MARKUP_LINE *l = realloc(o->lines, (size_t)cap * sizeof *l);
@@ -46,13 +35,13 @@ static void line_new(OUT *o, int fill) {
 }
 
 /* a run of the model's span (its index; -1 = the layout's own marks) */
-static void run_span(OUT *o, const char *s, size_t n, int role, int attr,
+static void run_span(MU_OUT *o, const char *s, size_t n, int role, int attr,
                      int hue, int link, int32_t span) {
   if (n == 0) {
     return;
   }
   if (o->nlines == 0) {
-    line_new(o, 0);
+    ctui_wm_markup_line_new(o, 0);
     if (o->nlines == 0) {
       return;
     }
@@ -89,19 +78,19 @@ static void run_span(OUT *o, const char *s, size_t n, int role, int attr,
   line->nrun++;
 }
 
-static void run_add(OUT *o, const char *s, size_t n, int role, int attr,
-                    int link) {
+void ctui_wm_markup_run_add(MU_OUT *o, const char *s, size_t n, int role,
+                            int attr, int link) {
   run_span(o, s, n, role, attr, 0, link, -1);
 }
 
-static void repeat(OUT *o, const char *s, int times, int role) {
+void ctui_wm_markup_repeat(MU_OUT *o, const char *s, int times, int role) {
   for (int i = 0; i < times; i++) {
-    run_add(o, s, strlen(s), role, 0, -1);
+    ctui_wm_markup_run_add(o, s, strlen(s), role, 0, -1);
   }
 }
 
 /* src's line li appended to dst's last line */
-static void copy_line(OUT *dst, const OUT *src, int li) {
+void ctui_wm_markup_copy_line(MU_OUT *dst, const MU_OUT *src, int li) {
   const CTUI_WM_MARKUP_LINE *l = &src->lines[li];
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
     const CTUI_WM_MARKUP_RUN *x = &src->runs[r];
@@ -112,9 +101,6 @@ static void copy_line(OUT *dst, const OUT *src, int li) {
     dst->lines[dst->nlines - 1].fill = l->fill;
   }
 }
-
-/* the width a table lays its cells out at to see how wide they are */
-#define MEASURE (1 << 14)
 
 static int width_n(const char *s, size_t n) {
   int w = 0;
@@ -131,7 +117,7 @@ static int width_n(const char *s, size_t n) {
   return w;
 }
 
-static int line_width(const OUT *o, int li) {
+int ctui_wm_markup_line_width(const MU_OUT *o, int li) {
   const CTUI_WM_MARKUP_LINE *l = &o->lines[li];
   int w = 0;
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
@@ -140,7 +126,7 @@ static int line_width(const OUT *o, int li) {
   return w;
 }
 
-static int empty(const L *L, const MU_NODE *n) {
+int ctui_wm_markup_empty(const MU_LAY *L, const MU_NODE *n) {
   switch (n->type) {
   case MU_PARA:
   case MU_HEADING:
@@ -156,7 +142,7 @@ static int empty(const L *L, const MU_NODE *n) {
     return 0;
   default:
     for (int i = 0; i < n->nkids; i++) {
-      if (!empty(L, n->kids[i])) {
+      if (!ctui_wm_markup_empty(L, n->kids[i])) {
         return 0;
       }
     }
@@ -175,7 +161,7 @@ typedef struct {
 
 typedef struct {
   const MU_SPAN *spans; /* the model's, for a segment's index */
-  OUT *o;
+  MU_OUT *o;
   int width, col;
   const MU_SPAN *space; /* a space seen since the last word, its style */
   SEG *seg;
@@ -199,7 +185,7 @@ static void seg_emit(WRAP *w, const SEG *g) {
       break;
     }
     if (w->col + cw > w->width && w->col > 0) {
-      line_new(w->o, 0);
+      ctui_wm_markup_line_new(w->o, 0);
       w->col = 0;
     }
     run_span(w->o, g->s + i, k, g->sp->role, g->sp->attr, g->sp->hue,
@@ -222,7 +208,7 @@ static void word_flush(WRAP *w) {
         w->col++;
       }
     } else if (sp || w->word_w <= w->width) {
-      line_new(w->o, 0);
+      ctui_wm_markup_line_new(w->o, 0);
       w->col = 0;
     }
   }
@@ -258,9 +244,12 @@ static void seg_add(WRAP *w, const MU_SPAN *sp, const char *s, size_t n,
 /* breaks at a leaf's start and end draw nothing, and more than two in a
  * row one empty line (as in a browser: HTML mail and READMEs pile up
  * <br>s around their blocks) */
-static void wrap(const L *L, OUT *o, const MU_NODE *n, int width) {
+static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   WRAP w = {.spans = L->m->spans, .o = o, .width = width};
-  line_new(o, 0);
+  ctui_wm_markup_line_new(o, 0);
+  if (o->nlines == 0) {
+    return; /* without memory */
+  }
   int first = o->nlines - 1;
   for (int i = n->sp; i < n->sp + n->nsp; i++) {
     const MU_SPAN *sp = &L->m->spans[i];
@@ -272,7 +261,7 @@ static void wrap(const L *L, OUT *o, const MU_NODE *n, int width) {
            o->lines[o->nlines - 2].nrun == 0)) {
         continue;
       }
-      line_new(o, 0);
+      ctui_wm_markup_line_new(o, 0);
       w.col = 0;
       w.space = NULL;
       continue;
@@ -306,22 +295,19 @@ static void wrap(const L *L, OUT *o, const MU_NODE *n, int width) {
 
 /* --- blocks --- */
 
-static void blocks(const L *L, OUT *o, const MU_NODE *n, int width, int tight);
-static void block(const L *L, OUT *o, const MU_NODE *n, int width);
-
 /* sub's lines, each after first (the first) or rest; an empty one after
  * blank, so no line ends in white space */
-static void prefixed(OUT *o, const OUT *sub, const char *first,
+static void prefixed(MU_OUT *o, const MU_OUT *sub, const char *first,
                      const char *rest, const char *blank, int role) {
   for (int i = 0; i < sub->nlines; i++) {
-    line_new(o, 0);
+    ctui_wm_markup_line_new(o, 0);
     const char *p = i == 0 ? first : sub->lines[i].nrun ? rest : blank;
-    run_add(o, p, strlen(p), role, 0, -1);
-    copy_line(o, sub, i);
+    ctui_wm_markup_run_add(o, p, strlen(p), role, 0, -1);
+    ctui_wm_markup_copy_line(o, sub, i);
   }
 }
 
-static void code(OUT *o, const MU_NODE *n, int width) {
+static void code(MU_OUT *o, const MU_NODE *n, int width) {
   const char *s = n->text.s ? n->text.s : "";
   size_t len = n->text.s ? n->text.len : 0;
   size_t skip = 0; /* bytes of n->text before s (for its hues) */
@@ -335,16 +321,17 @@ static void code(OUT *o, const MU_NODE *n, int width) {
   }
   int room = width > 2 ? width - 1 : 1;
   if (n->info[0]) {
-    line_new(o, CTUI_WM_MARKUP_CODE);
-    run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
-    run_add(o, n->info, strlen(n->info), CTUI_WM_MARKUP_DIM, 0, -1);
+    ctui_wm_markup_line_new(o, CTUI_WM_MARKUP_CODE);
+    ctui_wm_markup_run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
+    ctui_wm_markup_run_add(o, n->info, strlen(n->info), CTUI_WM_MARKUP_DIM, 0,
+                           -1);
   }
   size_t i = 0;
   do {
     const char *nl = memchr(s + i, '\n', len - i);
     size_t e = nl ? (size_t)(nl - s) : len;
-    line_new(o, CTUI_WM_MARKUP_CODE);
-    run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
+    ctui_wm_markup_line_new(o, CTUI_WM_MARKUP_CODE);
+    ctui_wm_markup_run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
     int col = 0;
     while (i < e) {
       int cw;
@@ -353,8 +340,8 @@ static void code(OUT *o, const MU_NODE *n, int width) {
         break;
       }
       if (col + cw > room && col > 0) {
-        line_new(o, CTUI_WM_MARKUP_CODE);
-        run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
+        ctui_wm_markup_line_new(o, CTUI_WM_MARKUP_CODE);
+        ctui_wm_markup_run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
         col = 0;
       }
       size_t at = skip + i;
@@ -457,7 +444,7 @@ static void marker(const MU_NODE *n, const MU_NODE *item, int i, int digits,
   }
 }
 
-static void list(const L *L, OUT *o, const MU_NODE *n, int width) {
+static void list(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   long last = n->start + n->nkids - 1;
   int digits = 1;
   for (long v = last > 0 ? last : 1; v >= 10; v /= 10) {
@@ -475,59 +462,71 @@ static void list(const L *L, OUT *o, const MU_NODE *n, int width) {
   if (mw == 0 && (n->nkids == 0 || n->kids[0]->mark == 0)) {
     mw = n->ordered ? digits + 2 : 2;
   }
+  /* the page's padding before the markers (they stand at its end, as a
+   * browser's do); a list without markers in another list is indented
+   * as a browser's 40 px would, quantised */
+  int lead = n->css_indent                  ? n->css_indent - 1 - mw
+             : mw == 0 && list_depth(n) > 0 ? 2
+                                            : 0;
+  lead = lead < 0 ? 0 : lead > 32 ? 32 : lead;
+  if (lead > width / 4) {
+    lead = width / 4;
+  }
+  mw += lead;
   if (mw >= width) {
     mw = width > 1 ? width - 1 : 0;
+    lead = 0;
   }
   for (int i = 0; i < n->nkids; i++) {
     const MU_NODE *item = n->kids[i];
     if (i > 0 && n->loose) {
-      line_new(o, 0);
+      ctui_wm_markup_line_new(o, 0);
     }
-    OUT sub = {0};
+    MU_OUT sub = {0};
     if (item->type == MU_ITEM) {
-      blocks(L, &sub, item, width - mw, !n->loose);
+      ctui_wm_markup_blocks(L, &sub, item, width - mw, !n->loose);
     } else {
       /* HTML's <ul><ul>: a list right in a list, under no marker */
-      block(L, &sub, item, width - mw);
+      ctui_wm_markup_block(L, &sub, item, width - mw);
     }
     if (sub.nlines == 0) {
-      line_new(&sub, 0);
+      ctui_wm_markup_line_new(&sub, 0);
     }
     /* the marker padded to mw (cut to it when there's no room) */
-    char mark[48], pad[32];
+    char one[48], mark[96], pad[80];
     int role;
-    marker(n, item, i, digits, mark, sizeof mark, &role);
-    int w = width_n(mark, strlen(mark));
+    marker(n, item, i, digits, one, sizeof one, &role);
+    int w = width_n(one, strlen(one));
     snprintf(pad, sizeof pad, "%*s", mw, "");
-    if (w > mw) {
+    if (w > mw - lead) {
       snprintf(mark, sizeof mark, "%s", pad);
     } else {
-      size_t len = strlen(mark);
-      snprintf(mark + len, sizeof mark - len, "%*s", mw - w, "");
+      snprintf(mark, sizeof mark, "%*s%s%*s", lead, "", one, mw - lead - w, "");
     }
     prefixed(o, &sub, mark, pad, "", role);
-    out_free(&sub);
+    ctui_wm_markup_out_free(&sub);
   }
 }
 
-static void quote(const L *L, OUT *o, const MU_NODE *n, int width) {
+static void quote(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   static const char *const labels[] = {"Note", "Tip", "Important", "Warning",
                                        "Caution"};
   int role = n->alert   ? n->alert
              : n->level ? CTUI_WM_MARKUP_QUOTE1 + (n->level - 1) % 3
                         : CTUI_WM_MARKUP_MARK;
-  OUT sub = {0};
+  MU_OUT sub = {0};
   if (n->alert) {
     const char *label = labels[n->alert - CTUI_WM_MARKUP_NOTE];
-    line_new(&sub, 0);
-    run_add(&sub, label, strlen(label), role, CTUI_ATTR_BOLD, -1);
+    ctui_wm_markup_line_new(&sub, 0);
+    ctui_wm_markup_run_add(&sub, label, strlen(label), role, CTUI_ATTR_BOLD,
+                           -1);
     if (n->nkids) {
-      line_new(&sub, 0);
+      ctui_wm_markup_line_new(&sub, 0);
     }
   }
-  blocks(L, &sub, n, width > 3 ? width - 2 : 1, 0);
+  ctui_wm_markup_blocks(L, &sub, n, width > 3 ? width - 2 : 1, 0);
   prefixed(o, &sub, "▎ ", "▎ ", "▎", role);
-  out_free(&sub);
+  ctui_wm_markup_out_free(&sub);
 }
 
 static int has_table(const MU_NODE *n) {
@@ -541,35 +540,36 @@ static int has_table(const MU_NODE *n) {
 
 /* a table used for layout (one column, tables in cells: mail) or too
  * narrow to draw: its cells one after another */
-static void table_flat(const L *L, OUT *o, const MU_NODE *n, int width) {
+static void table_flat(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                       int width) {
   int first = 1;
   for (int r = 0; r < n->nkids; r++) {
     const MU_NODE *row = n->kids[r];
     for (int c = 0; c < row->nkids; c++) {
-      if (empty(L, row->kids[c])) {
+      if (ctui_wm_markup_empty(L, row->kids[c])) {
         continue;
       }
       if (!first) {
-        line_new(o, 0);
+        ctui_wm_markup_line_new(o, 0);
       }
       first = 0;
-      blocks(L, o, row->kids[c], width, 0);
+      ctui_wm_markup_blocks(L, o, row->kids[c], width, 0);
     }
   }
 }
 
-static void border(OUT *o, const int *w, int ncols, const char *l,
+static void border(MU_OUT *o, const int *w, int ncols, const char *l,
                    const char *mid, const char *r) {
-  line_new(o, 0);
-  run_add(o, l, strlen(l), CTUI_WM_MARKUP_MARK, 0, -1);
+  ctui_wm_markup_line_new(o, 0);
+  ctui_wm_markup_run_add(o, l, strlen(l), CTUI_WM_MARKUP_MARK, 0, -1);
   for (int c = 0; c < ncols; c++) {
-    repeat(o, "─", w[c] + 2, CTUI_WM_MARKUP_MARK);
+    ctui_wm_markup_repeat(o, "─", w[c] + 2, CTUI_WM_MARKUP_MARK);
     const char *j = c + 1 < ncols ? mid : r;
-    run_add(o, j, strlen(j), CTUI_WM_MARKUP_MARK, 0, -1);
+    ctui_wm_markup_run_add(o, j, strlen(j), CTUI_WM_MARKUP_MARK, 0, -1);
   }
 }
 
-static void table(const L *L, OUT *o, const MU_NODE *n, int width) {
+static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   int ncols = 0;
   for (int r = 0; r < n->nkids; r++) {
     if (n->kids[r]->nkids > ncols) {
@@ -589,77 +589,43 @@ static void table(const L *L, OUT *o, const MU_NODE *n, int width) {
   for (int r = 0; r < n->nkids; r++) {
     const MU_NODE *row = n->kids[r];
     for (int c = 0; c < row->nkids; c++) {
-      OUT sub = {0};
-      blocks(L, &sub, row->kids[c], MEASURE, 0);
-      for (int i = 0; i < sub.nlines; i++) {
-        int lw = line_width(&sub, i);
-        nat[c] = lw > nat[c] ? lw : nat[c];
-      }
-      out_free(&sub);
+      int cw = ctui_wm_markup_natural(L, row->kids[c]);
+      nat[c] = cw > nat[c] ? cw : nat[c];
     }
   }
-  /* too wide: the narrow columns keep theirs, the rest share what's left
-   * evenly (water filling) */
-  int sum = 0;
-  for (int c = 0; c < ncols; c++) {
-    nat[c] = nat[c] < 1 ? 1 : nat[c];
-    sum += nat[c];
-    w[c] = nat[c];
-  }
-  if (sum > avail) {
-    int left = avail, open = ncols;
-    int done[MU_MAX_COLS] = {0};
-    for (int changed = 1; changed && open > 0;) {
-      changed = 0;
-      int fair = left / open;
-      for (int c = 0; c < ncols; c++) {
-        if (!done[c] && nat[c] <= fair) {
-          done[c] = 1;
-          left -= nat[c];
-          open--;
-          changed = 1;
-        }
-      }
-    }
-    int extra = open ? left % open : 0;
-    for (int c = 0; c < ncols; c++) {
-      if (!done[c]) {
-        w[c] = left / open + (extra-- > 0);
-        w[c] = w[c] < 1 ? 1 : w[c];
-      }
-    }
-  }
+  ctui_wm_markup_share(nat, ncols, avail, w);
   border(o, w, ncols, "┌", "┬", "┐");
   for (int r = 0; r < n->nkids; r++) {
     const MU_NODE *row = n->kids[r];
-    OUT cells[MU_MAX_COLS];
-    memset(cells, 0, sizeof(OUT) * (size_t)ncols);
+    MU_OUT cells[MU_MAX_COLS];
+    memset(cells, 0, sizeof(MU_OUT) * (size_t)ncols);
     int h = 1;
     for (int c = 0; c < row->nkids; c++) {
-      blocks(L, &cells[c], row->kids[c], w[c], 0);
+      ctui_wm_markup_blocks(L, &cells[c], row->kids[c], w[c], 0);
       h = cells[c].nlines > h ? cells[c].nlines : h;
     }
     for (int li = 0; li < h; li++) {
-      line_new(o, 0);
-      run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_MARK, 0, -1);
+      ctui_wm_markup_line_new(o, 0);
+      ctui_wm_markup_run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_MARK, 0, -1);
       for (int c = 0; c < ncols; c++) {
-        int lw = li < cells[c].nlines ? line_width(&cells[c], li) : 0;
+        int lw =
+            li < cells[c].nlines ? ctui_wm_markup_line_width(&cells[c], li) : 0;
         int gap = w[c] - lw > 0 ? w[c] - lw : 0;
         int align = n->align[c];
         int before = align == MU_ALIGN_RIGHT    ? gap
                      : align == MU_ALIGN_CENTER ? gap / 2
                                                 : 0;
-        repeat(o, " ", 1 + before, CTUI_WM_MARKUP_TEXT);
+        ctui_wm_markup_repeat(o, " ", 1 + before, CTUI_WM_MARKUP_TEXT);
         if (li < cells[c].nlines) {
-          copy_line(o, &cells[c], li);
+          ctui_wm_markup_copy_line(o, &cells[c], li);
           o->lines[o->nlines - 1].fill = 0;
         }
-        repeat(o, " ", gap - before + 1, CTUI_WM_MARKUP_TEXT);
-        run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_MARK, 0, -1);
+        ctui_wm_markup_repeat(o, " ", gap - before + 1, CTUI_WM_MARKUP_TEXT);
+        ctui_wm_markup_run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_MARK, 0, -1);
       }
     }
     for (int c = 0; c < ncols; c++) {
-      out_free(&cells[c]);
+      ctui_wm_markup_out_free(&cells[c]);
     }
     if (row->header && r + 1 < n->nkids) {
       border(o, w, ncols, "├", "┼", "┤");
@@ -670,27 +636,33 @@ static void table(const L *L, OUT *o, const MU_NODE *n, int width) {
 
 /* a paragraph wrapped, each line centred or put right (text-align); not
  * while a table measures its cells */
-static void aligned(const L *L, OUT *o, const MU_NODE *n, int width) {
+static void aligned(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   if ((n->talign != MU_ALIGN_CENTER && n->talign != MU_ALIGN_RIGHT) ||
-      width >= MEASURE) {
+      MEASURING(width)) {
     wrap(L, o, n, width);
     return;
   }
-  OUT sub = {0};
+  MU_OUT sub = {0};
   wrap(L, &sub, n, width);
   for (int i = 0; i < sub.nlines; i++) {
-    int pad = width - line_width(&sub, i);
+    int pad = width - ctui_wm_markup_line_width(&sub, i);
     pad = n->talign == MU_ALIGN_CENTER ? pad / 2 : pad;
-    line_new(o, 0);
+    ctui_wm_markup_line_new(o, 0);
     for (; pad > 0; pad--) {
-      run_add(o, " ", 1, CTUI_WM_MARKUP_TEXT, 0, -1);
+      ctui_wm_markup_run_add(o, " ", 1, CTUI_WM_MARKUP_TEXT, 0, -1);
     }
-    copy_line(o, &sub, i);
+    ctui_wm_markup_copy_line(o, &sub, i);
   }
-  out_free(&sub);
+  ctui_wm_markup_out_free(&sub);
 }
 
-static void block(const L *L, OUT *o, const MU_NODE *n, int width) {
+/* what n draws itself, inside its box */
+void ctui_wm_markup_content(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                            int width) {
+  if (n->boxed && n->box.flow == CTUI_WM_CSS_FLEX_ROW) {
+    ctui_wm_markup_flex(L, o, n, width);
+    return;
+  }
   switch (n->type) {
   case MU_PARA:
     aligned(L, o, n, width);
@@ -698,17 +670,19 @@ static void block(const L *L, OUT *o, const MU_NODE *n, int width) {
   case MU_HEADING:
     aligned(L, o, n, width);
     if (n->level <= 2) {
-      line_new(o, 0);
-      repeat(o, n->level == 1 ? "━" : "─", width,
-             n->level == 1 ? CTUI_WM_MARKUP_HEADING : CTUI_WM_MARKUP_DIM);
+      ctui_wm_markup_line_new(o, 0);
+      ctui_wm_markup_repeat(
+          o, n->level == 1 ? "━" : "─", MEASURING(width) ? 1 : width,
+          n->level == 1 ? CTUI_WM_MARKUP_HEADING : CTUI_WM_MARKUP_DIM);
     }
     break;
   case MU_CODE:
     code(o, n, width);
     break;
   case MU_HR:
-    line_new(o, 0);
-    repeat(o, "─", width, CTUI_WM_MARKUP_DIM);
+    ctui_wm_markup_line_new(o, 0);
+    ctui_wm_markup_repeat(o, "─", MEASURING(width) ? 1 : width,
+                          CTUI_WM_MARKUP_DIM);
     break;
   case MU_QUOTE:
     quote(L, o, n, width);
@@ -719,34 +693,48 @@ static void block(const L *L, OUT *o, const MU_NODE *n, int width) {
   case MU_TABLE:
     table(L, o, n, width);
     break;
-  default: /* a div, an item or cell reached directly, a row */
-    blocks(L, o, n, width, 0);
+  default: /* a div, an item or cell reached directly, a row; an item's
+            * box keeps its list's tightness */
+    ctui_wm_markup_blocks(L, o, n, width,
+                          n->type == MU_DIV && n->parent &&
+                              n->parent->type == MU_ITEM && n->parent->parent &&
+                              !n->parent->parent->loose);
     break;
+  }
+}
+
+void ctui_wm_markup_block(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                          int width) {
+  if (n->boxed) {
+    ctui_wm_markup_box(L, o, n, width);
+  } else {
+    ctui_wm_markup_content(L, o, n, width);
   }
 }
 
 /* n's children one after another, a blank line between (none in a tight
  * list's item); a div's children count as n's own */
-static void kids(const L *L, OUT *o, const MU_NODE *n, int width, int tight,
-                 int *first) {
+static void kids(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width,
+                 int tight, int *first) {
   for (int i = 0; i < n->nkids; i++) {
     const MU_NODE *k = n->kids[i];
-    if (empty(L, k)) {
+    if (ctui_wm_markup_empty(L, k)) {
       continue;
     }
-    if (k->type == MU_DIV) {
+    if (k->type == MU_DIV && !k->boxed) {
       kids(L, o, k, width, tight, first);
       continue;
     }
     if (!*first && !tight) {
-      line_new(o, 0);
+      ctui_wm_markup_line_new(o, 0);
     }
     *first = 0;
-    block(L, o, k, width);
+    ctui_wm_markup_block(L, o, k, width);
   }
 }
 
-static void blocks(const L *L, OUT *o, const MU_NODE *n, int width, int tight) {
+void ctui_wm_markup_blocks(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                           int width, int tight) {
   int first = 1;
   kids(L, o, n, width < 1 ? 1 : width, tight, &first);
 }
@@ -764,7 +752,7 @@ void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l) {
 /* each line's highest span so far (a table's cells interleave spans on
  * a line, so the running highest): what anchors and elements find their
  * lines by */
-static int32_t *line_spans(const OUT *o) {
+static int32_t *line_spans(const MU_OUT *o) {
   int32_t *top = malloc(sizeof(int32_t) * (size_t)(o->nlines ? o->nlines : 1));
   if (!top) {
     return NULL;
@@ -796,7 +784,7 @@ static int span_line(const int32_t *top, int nlines, int32_t span) {
   return lo < nlines ? lo : nlines - 1;
 }
 
-static int *anchor_lines(const CTUI_WM_MARKUP *m, const OUT *o,
+static int *anchor_lines(const CTUI_WM_MARKUP *m, const MU_OUT *o,
                          const int32_t *top) {
   int *al = malloc(sizeof(int) * (size_t)(m->nanchors ? m->nanchors : 1));
   if (!al) {
@@ -883,10 +871,12 @@ int ctui_wm_markup_anchor_line(const CTUI_WM_MARKUP_LINES *l, const char *id) {
 int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
                           CTUI_WM_MARKUP_LINES *out) {
   ctui_wm_markup_lines_free(out);
-  L L = {.m = m};
-  OUT o = {0};
+  MU_MEMO memo = {0};
+  MU_LAY L = {.m = m, .memo = &memo};
+  MU_OUT o = {0};
   ctui_wm_buf_add(&o.text, "", 0);
-  blocks(&L, &o, m->root, width, 0);
+  ctui_wm_markup_blocks(&L, &o, m->root, width, 0);
+  free(memo.t);
   int *link_line = malloc(sizeof(int) * (size_t)(m->nlinks ? m->nlinks : 1));
   int32_t *line_span = line_spans(&o);
   int *anchor_line = line_span ? anchor_lines(m, &o, line_span) : NULL;
@@ -894,7 +884,7 @@ int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
     free(link_line);
     free(anchor_line);
     free(line_span);
-    out_free(&o);
+    ctui_wm_markup_out_free(&o);
     return -1;
   }
   for (int i = 0; i < m->nlinks; i++) {

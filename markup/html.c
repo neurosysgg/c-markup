@@ -3,7 +3,7 @@
 
 #include "markup/css.h"
 #include "markup/dom.h"
-#include "markup/markup_internal.h"
+#include "markup/html_internal.h"
 
 #include "ctui.h"
 
@@ -18,29 +18,6 @@
  * where there is none) with its white space collapsed, and a closing tag
  * nothing matches is ignored. div-like tags only end a paragraph: no node
  * of their own, so deeply nested mail layouts stay flat. */
-
-typedef struct {
-  CTUI_WM_MARKUP *m;
-  MU_NODE *cur;  /* the container taking blocks */
-  MU_NODE *leaf; /* the paragraph/heading taking text, or NULL */
-  int leaf_role, leaf_attr;
-  MU_NODE *code; /* an open <pre> */
-  int count[6];  /* open b/i/u/s/small/code tags */
-  int link;
-  int space; /* the last text ended in white space (or none yet) */
-  /* the computed styles (css.h), NULL = the tags alone decide: then the
-   * text's attributes by CSS, the open inline monospace elements (code),
-   * and whether newlines break (white-space: pre-line) */
-  const CTUI_WM_CSS_STYLES *st;
-  int css_attr;
-  int css_hue; /* the text's colour, CTUI_WM_CSS_HUE_* */
-  int mono;
-  int preline;
-  int role;     /* a role the next text takes over all (-1 none) */
-  int marking;  /* open <mark>s */
-  int sup, sub; /* open <sup>s, <sub>s */
-  int align;    /* the text's text-align (CTUI_WM_CSS_ALIGN_*) */
-} H;
 
 static const int style_bits[] = {CTUI_ATTR_BOLD, CTUI_ATTR_ITALIC,
                                  CTUI_ATTR_UNDERLINE, CTUI_ATTR_STRIKE,
@@ -59,7 +36,7 @@ static int is(const char *name, const char *const *list) {
   return 0;
 }
 
-static void leaf_close(H *h) {
+static void leaf_close(MU_HTML *h) {
   if (h->leaf == NULL) {
     return;
   }
@@ -75,9 +52,10 @@ static void leaf_close(H *h) {
   h->leaf->open = 0;
   h->leaf = NULL;
   h->space = 1;
+  h->gap = 0;
 }
 
-static MU_NODE *leaf_open(H *h, int type, int level) {
+static MU_NODE *leaf_open(MU_HTML *h, int type, int level) {
   leaf_close(h);
   MU_NODE *at = h->cur;
   if (at->type == MU_TABLE || at->type == MU_ROW) {
@@ -110,9 +88,18 @@ static MU_NODE *leaf_open(H *h, int type, int level) {
   return n;
 }
 
-static void add_text(H *h, const char *s, size_t n) {
+void ctui_wm_markup_html_add(MU_HTML *h, const char *s, size_t n) {
   if (n == 0) {
     return;
+  }
+  if (h->gap) {
+    h->gap = 0;
+    if (h->leaf && !h->space && !strchr(".,;:!?)]}", s[0])) {
+      int keep = h->link;
+      h->link = -1;
+      ctui_wm_markup_html_add(h, " ", 1);
+      h->link = keep;
+    }
   }
   if (h->leaf == NULL && !leaf_open(h, MU_PARA, 0)) {
     return;
@@ -134,7 +121,7 @@ static void add_text(H *h, const char *s, size_t n) {
 }
 
 /* s[0..n) into the open <pre>, in the text's colour */
-static void code_add(H *h, const char *s, size_t n) {
+static void code_add(MU_HTML *h, const char *s, size_t n) {
   MU_NODE *c = h->code;
   if (h->css_hue && !c->hues.s) {
     ctui_wm_buf_add(&c->hues, "", 0);
@@ -151,7 +138,7 @@ static void code_add(H *h, const char *s, size_t n) {
 
 /* text between tags: entities decoded; white space collapsed, or kept
  * as it is inside <pre> */
-static void text(H *h, const char *s, size_t n) {
+void ctui_wm_markup_html_text(MU_HTML *h, const char *s, size_t n) {
   size_t i = 0;
   while (i < n) {
     char ent[8];
@@ -169,7 +156,7 @@ static void text(H *h, const char *s, size_t n) {
       continue;
     }
     if (k) {
-      add_text(h, ent, strlen(ent));
+      ctui_wm_markup_html_add(h, ent, strlen(ent));
       i += k;
     } else if (is_ws(s[i])) {
       int lines = 0;
@@ -185,14 +172,14 @@ static void text(H *h, const char *s, size_t n) {
         continue;
       }
       if (!h->space && h->leaf) {
-        add_text(h, " ", 1);
+        ctui_wm_markup_html_add(h, " ", 1);
       }
     } else {
       size_t e = i + 1; /* at least the '&' that wasn't an entity */
       while (e < n && !is_ws(s[e]) && s[e] != '&') {
         e++;
       }
-      add_text(h, s + i, e - i);
+      ctui_wm_markup_html_add(h, s + i, e - i);
       i = e;
     }
   }
@@ -201,21 +188,21 @@ static void text(H *h, const char *s, size_t n) {
 /* the nearest open node of type from cur up (not past a table when
  * looking for a list, and so on: the first container of another kind
  * that holds blocks stops it), or NULL */
-static MU_NODE *up_to(H *h, int type) {
+static MU_NODE *up_to(MU_HTML *h, int type) {
   for (MU_NODE *n = h->cur; n; n = n->parent) {
     if (n->type == type) {
       return n;
     }
     if ((n->type == MU_CELL && type != MU_CELL && type != MU_ROW &&
          type != MU_TABLE) ||
-        (n->type == MU_TABLE && type != MU_TABLE)) {
+        (n->type == MU_TABLE && type != MU_TABLE) || n->type == MU_DIV) {
       return NULL;
     }
   }
   return NULL;
 }
 
-static void pop_to(H *h, MU_NODE *n) {
+static void pop_to(MU_HTML *h, MU_NODE *n) {
   if (n && n->parent) {
     leaf_close(h);
     for (MU_NODE *k = h->cur; k != n->parent; k = k->parent) {
@@ -225,7 +212,7 @@ static void pop_to(H *h, MU_NODE *n) {
   }
 }
 
-static MU_NODE *push(H *h, int type) {
+static MU_NODE *push(MU_HTML *h, int type) {
   leaf_close(h);
   if (ctui_wm_markup_depth(h->cur) > MU_MAX_DEPTH) {
     return NULL;
@@ -246,7 +233,7 @@ static const char *const blocks[] = {
     "html",     "dl",      "dt",      "dd",         "form",
     "fieldset", "address", "caption", "picture",    NULL};
 
-static void tag(H *h, const MU_TAG *t) {
+static void tag(MU_HTML *h, const MU_TAG *t) {
   const char *nm = t->name;
   if (h->code) {
     if (t->close && strcmp(nm, "pre") == 0) {
@@ -364,19 +351,19 @@ static void tag(H *h, const MU_TAG *t) {
     }
   } else if (strcmp(nm, "img") == 0) {
     if (!h->space && h->leaf) {
-      add_text(h, " ", 1);
+      ctui_wm_markup_html_add(h, " ", 1);
     }
     int saved = h->leaf_role;
     if (h->link < 0) {
       h->leaf_role = CTUI_WM_MARKUP_DIM;
     }
-    add_text(h, "[", 1);
+    ctui_wm_markup_html_add(h, "[", 1);
     if (t->alt_len) {
-      text(h, t->alt, t->alt_len);
+      ctui_wm_markup_html_text(h, t->alt, t->alt_len);
     } else {
-      add_text(h, "image", 5);
+      ctui_wm_markup_html_add(h, "image", 5);
     }
-    add_text(h, "]", 1);
+    ctui_wm_markup_html_add(h, "]", 1);
     h->leaf_role = saved;
   } else if (strcmp(nm, "a") == 0) {
     h->link = !t->close && t->href
@@ -467,7 +454,7 @@ static int is_block(int display) {
   return display == CTUI_WM_CSS_BLOCK || display == CTUI_WM_CSS_LIST_ITEM;
 }
 
-static int walk_mode(const H *h, const CTUI_WM_DOM *d, int e) {
+static int walk_mode(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   const char *nm = ctui_wm_dom_name(d, e);
   if (!h->st) {
     return is(nm, skipped) ? W_SKIP : 0;
@@ -513,195 +500,149 @@ static int walk_mode(const H *h, const CTUI_WM_DOM *d, int e) {
   return mode;
 }
 
-/* s as its own words: a control's or a placeholder's, in role */
-static void word(H *h, const char *s, size_t n, int role) {
-  int keep = h->role;
-  h->role = role;
-  text(h, s, n);
-  h->role = keep;
+/* --- boxes (w2) --- */
+
+/* how an element's box goes into the model */
+enum {
+  BOX_NONE,
+  BOX_AROUND, /* a box node pushed before its own (a div, a paragraph) */
+  BOX_INSIDE, /* pushed inside its own (an item: the marker outside) */
+  BOX_ON,     /* on its own node (a list, a quote) */
+};
+
+static const char *const table_parts[] = {
+    "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", NULL};
+
+static int limits(const CTUI_WM_CSS_SIZE *z) {
+  return z->v >= 0 && !(z->pct && z->v >= 100);
 }
 
-/* an attribute as written (entities and all), NULL if it has none */
-static const char *raw_attr(const CTUI_WM_DOM *d, int e, const char *name,
-                            size_t *len) {
-  const CTUI_WM_DOM_NODE *n = &d->nodes[e];
-  for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
-    if (!strcmp(d->pool.s + d->attrs[a].name, name)) {
-      *len = d->attrs[a].raw_len;
-      return d->src + d->attrs[a].raw;
+/* a box that shows something of its own in the terminal: columns of
+ * padding or margin, a border, a width, a row of flex items */
+static int box_shows(const CTUI_WM_CSS_BOX *b) {
+  return b->pad[CTUI_WM_CSS_LEFT] > 0 || b->pad[CTUI_WM_CSS_RIGHT] > 0 ||
+         b->margin[CTUI_WM_CSS_LEFT] > 0 || b->margin[CTUI_WM_CSS_RIGHT] > 0 ||
+         b->border[0] || b->border[1] || b->border[2] || b->border[3] ||
+         limits(&b->width) || limits(&b->max_width) ||
+         b->flow == CTUI_WM_CSS_FLEX_ROW;
+}
+
+static int flex_item(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  int p = d->nodes[e].parent;
+  return p >= 0 && h->st->box[p].flow == CTUI_WM_CSS_FLEX_ROW;
+}
+
+/* a width that only makes sense beside something else -- a float's, a
+ * percentage outside a flex row -- would only make a narrow column here:
+ * floats and inline blocks are laid out one under another (so far) */
+static void unsized(CTUI_WM_CSS_BOX *b, int item) {
+  CTUI_WM_CSS_SIZE *z[] = {&b->width, &b->max_width};
+  for (int i = 0; i < 2; i++) {
+    if (!item && (b->floated || z[i]->pct)) {
+      *z[i] = (CTUI_WM_CSS_SIZE){.v = -1};
     }
   }
-  return NULL;
 }
 
-/* the first child element named name, -1 if none */
-static int child_named(const CTUI_WM_DOM *d, int e, const char *name) {
-  for (int c = d->nodes[e].first; c >= 0; c = d->nodes[c].next) {
-    if (!strcmp(ctui_wm_dom_name(d, c), name)) {
-      return c;
+/* what the walk draws as a control: brackets stand for its border */
+static const char *const controls[] = {"button", "input", "select", "textarea",
+                                       NULL};
+
+static int box_kind(const MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
+  if (!h->st || (mode & W_NOTAG)) {
+    return BOX_NONE;
+  }
+  const char *nm = ctui_wm_dom_name(d, e);
+  const CTUI_WM_CSS_BOX *b = &h->st->box[e];
+  int item = flex_item(h, d, e);
+  int list = !strcmp(nm, "ul") || !strcmp(nm, "ol");
+  CTUI_WM_CSS_BOX sized = *b;
+  unsized(&sized, item);
+  if (is(nm, table_parts) || !is_block(h->st->el[e].display) ||
+      (!item && !box_shows(&sized) && !(list && b->left_set))) {
+    return BOX_NONE;
+  }
+  return list || !strcmp(nm, "blockquote") ? BOX_ON
+         : !strcmp(nm, "li")               ? BOX_INSIDE
+                                           : BOX_AROUND;
+}
+
+static void box_push(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  MU_NODE *n = push(h, MU_DIV);
+  if (n) {
+    n->boxed = 1;
+    n->box = h->st->box[e];
+    unsized(&n->box, flex_item(h, d, e));
+    if (is(ctui_wm_dom_name(d, e), controls)) {
+      memset(n->box.border, 0, sizeof n->box.border);
+      memset(n->box.pad, 0, sizeof n->box.pad);
+      n->box.width = n->box.max_width = n->box.basis =
+          (CTUI_WM_CSS_SIZE){.v = -1};
+    }
+    h->box[e] = n;
+  }
+}
+
+/* the box on the node e's tag just made (a list's left side as its
+ * indent: the markers stand in it) */
+static void box_on(MU_HTML *h, const CTUI_WM_DOM *d, int e, MU_NODE *n) {
+  CTUI_WM_CSS_BOX b = h->st->box[e];
+  if (n->type == MU_LIST) {
+    int l = b.pad[CTUI_WM_CSS_LEFT] > 0 ? b.pad[CTUI_WM_CSS_LEFT] : 0;
+    l += b.margin[CTUI_WM_CSS_LEFT] > 0 ? b.margin[CTUI_WM_CSS_LEFT] : 0;
+    n->css_indent = b.left_set ? l + 1 : 0;
+    b.pad[CTUI_WM_CSS_LEFT] = b.margin[CTUI_WM_CSS_LEFT] = 0;
+  }
+  unsized(&b, flex_item(h, d, e));
+  n->box = b;
+  n->boxed = box_shows(&b) || flex_item(h, d, e);
+}
+
+/* e's box node popped, if it's still on the way up */
+static void box_pop(MU_HTML *h, int e) {
+  MU_NODE *b = h->box ? h->box[e] : NULL;
+  for (MU_NODE *k = h->cur; b && k; k = k->parent) {
+    if (k == b) {
+      pop_to(h, b);
+      break;
     }
   }
-  return -1;
 }
 
-/* a link line for what can't be shown (a frame, a video): "[label]"
- * linking to url */
-static void media_link(H *h, const char *label, const char *url, size_t len) {
+/* a column of an inline element's padding or margin, as a space (its
+ * right side's before what comes next, unless that's punctuation); not
+ * for a background image's room */
+static void spacer(MU_HTML *h, const CTUI_WM_CSS_BOX *b, int side) {
+  if (b->pad[side] + (b->margin[side] > 0 ? b->margin[side] : 0) <= 0 ||
+      b->icon || !h->leaf || h->space) {
+    return;
+  }
+  if (side == CTUI_WM_CSS_RIGHT) {
+    h->gap = 1;
+    return;
+  }
   int keep = h->link;
-  if (!h->space && h->leaf) {
-    add_text(h, " ", 1);
-  }
-  if (url && len) {
-    h->link = ctui_wm_markup_link(h->m, url, len);
-  }
-  word(h, label, strlen(label), h->link >= 0 ? -1 : CTUI_WM_MARKUP_DIM);
+  h->link = -1;
+  ctui_wm_markup_html_add(h, " ", 1);
   h->link = keep;
 }
 
-/* an element drawn as a whole, its children not walked (a form control,
- * a video, an svg's title): 1 if e is one */
-static int replaced(H *h, const CTUI_WM_DOM *d, int e) {
-  const char *nm = ctui_wm_dom_name(d, e);
-  size_t n;
-  const char *v;
-  CTUI_WM_BUF b = {0};
-  if (!strcmp(nm, "input")) {
-    const char *type = ctui_wm_dom_attr(d, e, "type");
-    type = type ? type : "text";
-    const char *val = ctui_wm_dom_attr(d, e, "value");
-    if (!strcasecmp(type, "hidden")) {
-      return 1;
-    }
-    if (!h->space && h->leaf) {
-      add_text(h, " ", 1);
-    }
-    if (!strcasecmp(type, "checkbox")) {
-      v = ctui_wm_dom_attr(d, e, "checked") ? "☑" : "☐";
-      word(h, v, strlen(v), CTUI_WM_MARKUP_MARK);
-    } else if (!strcasecmp(type, "radio")) {
-      v = ctui_wm_dom_attr(d, e, "checked") ? "(•)" : "( )";
-      word(h, v, strlen(v), CTUI_WM_MARKUP_MARK);
-    } else if (!strcasecmp(type, "submit") || !strcasecmp(type, "button") ||
-               !strcasecmp(type, "reset") || !strcasecmp(type, "image") ||
-               !strcasecmp(type, "file")) {
-      const char *label =
-          val && *val                  ? val
-          : !strcasecmp(type, "reset") ? "Reset"
-          : !strcasecmp(type, "file")  ? "Choose a file"
-          : !strcasecmp(type, "image") && ctui_wm_dom_attr(d, e, "alt")
-              ? ctui_wm_dom_attr(d, e, "alt")
-              : "Submit";
-      ctui_wm_buf_printf(&b, "[ %s ]", label);
-      word(h, b.s, b.len, CTUI_WM_MARKUP_MARK);
-    } else {
-      const char *ph = ctui_wm_dom_attr(d, e, "placeholder");
-      int empty = !val || !*val;
-      int secret = !strcasecmp(type, "password");
-      ctui_wm_buf_printf(&b, "[ %s%s ]",
-                         empty    ? (ph ? ph : "")
-                         : secret ? "••••"
-                                  : val,
-                         empty ? "…" : "");
-      word(h, b.s, b.len, empty ? CTUI_WM_MARKUP_DIM : CTUI_WM_MARKUP_MARK);
-    }
-  } else if (!strcmp(nm, "select")) {
-    /* the chosen option (the first without one) */
-    int pick = -1;
-    for (int c = e; (c = ctui_wm_dom_next(d, c, e, 0)) >= 0;) {
-      if (!strcmp(ctui_wm_dom_name(d, c), "option") &&
-          (pick < 0 || ctui_wm_dom_attr(d, c, "selected"))) {
-        int sel = ctui_wm_dom_attr(d, c, "selected") != NULL;
-        pick = c;
-        if (sel) {
-          break;
-        }
-      }
-    }
-    if (!h->space && h->leaf) {
-      add_text(h, " ", 1);
-    }
-    ctui_wm_buf_add(&b, "[ ", 2);
-    if (pick >= 0) {
-      ctui_wm_dom_text(d, pick, &b, 60);
-    }
-    ctui_wm_buf_add(&b, " ▾ ]", strlen(" ▾ ]"));
-    word(h, b.s, b.len, CTUI_WM_MARKUP_MARK);
-  } else if (!strcmp(nm, "textarea")) {
-    const char *ph = ctui_wm_dom_attr(d, e, "placeholder");
-    ctui_wm_buf_add(&b, "[ ", 2);
-    ctui_wm_dom_text(d, e, &b, 60);
-    int empty = b.len == 2;
-    if (empty && ph) {
-      ctui_wm_buf_printf(&b, "%s…", ph);
-    }
-    ctui_wm_buf_add(&b, " ]", 2);
-    if (!h->space && h->leaf) {
-      add_text(h, " ", 1);
-    }
-    word(h, b.s, b.len, empty ? CTUI_WM_MARKUP_DIM : CTUI_WM_MARKUP_MARK);
-  } else if (!strcmp(nm, "video") || !strcmp(nm, "audio")) {
-    v = raw_attr(d, e, "src", &n);
-    int src = child_named(d, e, "source");
-    if (!v && src >= 0) {
-      v = raw_attr(d, src, "src", &n);
-    }
-    const char *title = ctui_wm_dom_attr(d, e, "title");
-    ctui_wm_buf_printf(&b, "[▶ %s%s%s]", nm, title ? ": " : "",
-                       title ? title : "");
-    media_link(h, b.s, v, v ? n : 0);
-  } else if (!strcmp(nm, "iframe") || !strcmp(nm, "embed") ||
-             !strcmp(nm, "object")) {
-    v = raw_attr(d, e, nm[0] == 'o' ? "data" : "src", &n);
-    if (!v || !n) {
-      free(b.s);
-      return 1;
-    }
-    const char *title = ctui_wm_dom_attr(d, e, "title");
-    /* what it shows: its title, else the host it comes from */
-    const char *host = v;
-    size_t hl = n;
-    const char *sl = memchr(v, '/', n);
-    if (sl && sl + 1 < v + n && sl[1] == '/') {
-      host = sl + 2;
-      hl = (size_t)(v + n - host);
-      const char *end = memchr(host, '/', hl);
-      hl = end ? (size_t)(end - host) : hl;
-    }
-    if (title && *title) {
-      ctui_wm_buf_printf(&b, "[embedded: %s]", title);
-    } else {
-      ctui_wm_buf_printf(&b, "[embedded: %.*s]", (int)hl, host);
-    }
-    media_link(h, b.s, v, n);
-  } else if (!strcmp(nm, "svg")) {
-    /* an icon says what it is by its title, if it says anything */
-    int t = child_named(d, e, "title");
-    const char *hid = ctui_wm_dom_attr(d, e, "aria-hidden");
-    if (t >= 0 && !(hid && !strcasecmp(hid, "true"))) {
-      ctui_wm_buf_add(&b, "[", 1);
-      ctui_wm_dom_text(d, t, &b, 60);
-      ctui_wm_buf_add(&b, "]", 1);
-      if (b.len > 2) {
-        media_link(h, b.s, NULL, 0);
-      }
-    }
-  } else {
-    return 0;
-  }
-  free(b.s);
-  return 1;
-}
-
-static void generated(H *h, uint32_t off) {
+static void generated(MU_HTML *h, uint32_t off) {
   if (off && !h->code) {
-    text(h, h->st->text.s + off, strlen(h->st->text.s + off));
+    ctui_wm_markup_html_text(h, h->st->text.s + off,
+                             strlen(h->st->text.s + off));
   }
 }
 
-static void el_open(H *h, const CTUI_WM_DOM *d, int e, int mode) {
+static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   MU_TAG t;
   if (mode & W_BLOCK) {
     leaf_close(h);
+  }
+  int kind = box_kind(h, d, e, mode);
+  MU_NODE *was = h->cur;
+  if (kind == BOX_AROUND) {
+    box_push(h, d, e);
   }
   if (mode & W_PRE) {
     as_tag(d, e, 0, &t);
@@ -722,12 +663,23 @@ static void el_open(H *h, const CTUI_WM_DOM *d, int e, int mode) {
   if (!h->st) {
     return;
   }
+  if (kind == BOX_INSIDE) {
+    box_push(h, d, e);
+  } else if (kind == BOX_ON && h->cur != was &&
+             (h->cur->type == MU_LIST || h->cur->type == MU_QUOTE)) {
+    box_on(h, d, e, h->cur);
+  }
   const CTUI_WM_CSS_STYLE *st = &h->st->el[e];
   if (!strcmp(ctui_wm_dom_name(d, e), "li") && !(mode & W_NOTAG) &&
       h->cur->type == MU_ITEM) {
     h->cur->mark = st->display == CTUI_WM_CSS_LIST_ITEM
                        ? st->list + 1
                        : CTUI_WM_CSS_LIST_NONE + 1;
+  } else if (!strcmp(ctui_wm_dom_name(d, e), "li") && kind == BOX_INSIDE &&
+             h->cur->parent && h->cur->parent->type == MU_ITEM) {
+    h->cur->parent->mark = st->display == CTUI_WM_CSS_LIST_ITEM
+                               ? st->list + 1
+                               : CTUI_WM_CSS_LIST_NONE + 1;
   }
   h->mono += (mode & W_MONO) != 0;
   const char *nm = ctui_wm_dom_name(d, e);
@@ -739,15 +691,18 @@ static void el_open(H *h, const CTUI_WM_DOM *d, int e, int mode) {
     h->css_hue = st->hue;
     if (!strcmp(nm, "button")) {
       if (!h->space && h->leaf) {
-        add_text(h, " ", 1);
+        ctui_wm_markup_html_add(h, " ", 1);
       }
-      word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
+      ctui_wm_markup_html_word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
+    }
+    if (kind == BOX_NONE && st->display == CTUI_WM_CSS_INLINE) {
+      spacer(h, &h->st->box[e], CTUI_WM_CSS_LEFT);
     }
     generated(h, st->before);
   }
 }
 
-static void el_close(H *h, const CTUI_WM_DOM *d, int e, int mode) {
+static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   MU_TAG t;
   const char *nm = ctui_wm_dom_name(d, e);
   if (h->st && !h->st->el[e].hidden) {
@@ -755,8 +710,16 @@ static void el_close(H *h, const CTUI_WM_DOM *d, int e, int mode) {
     h->css_hue = h->st->el[e].hue;
     generated(h, h->st->el[e].after);
     if (!strcmp(nm, "button")) {
-      word(h, " ]", 2, CTUI_WM_MARKUP_MARK);
+      ctui_wm_markup_html_word(h, " ]", 2, CTUI_WM_MARKUP_MARK);
     }
+    if (!h->box[e] && h->st->el[e].display == CTUI_WM_CSS_INLINE &&
+        !(mode & (W_BLOCK | W_NOTAG))) {
+      spacer(h, &h->st->box[e], CTUI_WM_CSS_RIGHT);
+    }
+  }
+  /* an item's box is inside it: closed before it */
+  if (h->box && h->box[e] && !strcmp(nm, "li")) {
+    box_pop(h, e);
   }
   if (h->st) {
     h->marking -= !strcmp(nm, "mark");
@@ -775,6 +738,7 @@ static void el_close(H *h, const CTUI_WM_DOM *d, int e, int mode) {
     }
   }
   h->mono -= (mode & W_MONO) != 0;
+  box_pop(h, e);
   if (mode & W_BLOCK) {
     leaf_close(h);
   }
@@ -782,7 +746,7 @@ static void el_close(H *h, const CTUI_WM_DOM *d, int e, int mode) {
 
 /* text in <sup> / <sub> as Unicode's super- and subscripts when all of
  * it has them ("x²", "H₂O"): 1 if it did */
-static int script(H *h, const char *s, size_t n) {
+static int script(MU_HTML *h, const char *s, size_t n) {
   static const char from[] = "0123456789+-=()ni";
   static const char *const sup[] = {"⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸",
                                     "⁹", "⁺", "⁻", "⁼", "⁽", "⁾", "ⁿ", "ⁱ"};
@@ -805,16 +769,16 @@ static int script(H *h, const char *s, size_t n) {
   }
   int keep = h->css_attr;
   h->css_attr &= ~CTUI_ATTR_DIM;
-  add_text(h, out, o);
+  ctui_wm_markup_html_add(h, out, o);
   h->css_attr = keep;
   return 1;
 }
 
 /* a text node's text: hidden, transformed, its newlines kept (pre-line) */
-static void el_text(H *h, const CTUI_WM_DOM *d, int e) {
+static void el_text(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   const CTUI_WM_DOM_NODE *n = &d->nodes[e];
   if (!h->st) {
-    text(h, d->src + n->off, n->len);
+    ctui_wm_markup_html_text(h, d->src + n->off, n->len);
     return;
   }
   const CTUI_WM_CSS_STYLE *st = &h->st->el[e];
@@ -841,7 +805,7 @@ static void el_text(H *h, const CTUI_WM_DOM *d, int e) {
     return;
   }
   if (st->transform == CTUI_WM_CSS_TT_NONE) {
-    text(h, d->src + n->off, n->len);
+    ctui_wm_markup_html_text(h, d->src + n->off, n->len);
   } else {
     char *c = malloc(n->len ? n->len : 1);
     if (!c) {
@@ -864,7 +828,7 @@ static void el_text(H *h, const CTUI_WM_DOM *d, int e) {
         word = !isalnum(u) && u != '\'';
       }
     }
-    text(h, c, n->len);
+    ctui_wm_markup_html_text(h, c, n->len);
     free(c);
   }
   h->preline = 0;
@@ -873,7 +837,7 @@ static void el_text(H *h, const CTUI_WM_DOM *d, int e) {
 /* d's nodes under root, in document order, as the tags and text they
  * were (as their computed styles say, with them); span (d's size x 2, or
  * NULL) gets each element's first span and the one after its last */
-static void walk(H *h, const CTUI_WM_DOM *d, int root, int32_t *span) {
+static void walk(MU_HTML *h, const CTUI_WM_DOM *d, int root, int32_t *span) {
   int e = d->nodes[root].first;
   while (e >= 0) {
     const CTUI_WM_DOM_NODE *n = &d->nodes[e];
@@ -889,11 +853,14 @@ static void walk(H *h, const CTUI_WM_DOM *d, int root, int32_t *span) {
         }
         el_open(h, d, e, mode);
         into = n->first >= 0;
-        if (h->st && !h->st->el[e].hidden && replaced(h, d, e)) {
+        if (h->st && !h->st->el[e].hidden &&
+            ctui_wm_markup_html_replaced(h, d, e)) {
           into = 0;
         }
         if (!into && !is_void(d, e)) {
           el_close(h, d, e, mode);
+        } else if (!into) {
+          box_pop(h, e); /* a void one has no end tag to close it */
         }
         if (!into && span) {
           span[e * 2 + 1] = h->m->nspans;
@@ -933,7 +900,7 @@ void ctui_wm_markup_set_viewport(int cols, int rows, int dark) {
 
 static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
                      int32_t *span, const CTUI_WM_CSS_LINKED *linked) {
-  H h = {.m = m, .cur = parent, .link = -1, .space = 1, .role = -1};
+  MU_HTML h = {.m = m, .cur = parent, .link = -1, .space = 1, .role = -1};
   /* its styles: the page's <style>s and linked sheets, style attributes,
    * HTML's own */
   CTUI_WM_CSS_SHEET **sheets = NULL;
@@ -941,12 +908,18 @@ static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
   CTUI_WM_CSS_STYLES st;
   if (ns >= 0 && ctui_wm_css_cascade(d, sheets, ns, &g_media, &st) == 0) {
     h.st = &st;
+    h.box = calloc((size_t)d->nnodes, sizeof *h.box);
+    if (!h.box) {
+      ctui_wm_css_styles_free(&st);
+      h.st = NULL;
+    }
   }
   ctui_wm_css_sheets_free(sheets, ns > 0 ? ns : 0);
   walk(&h, d, 0, span);
   if (h.st) {
     ctui_wm_css_styles_free(&st);
   }
+  free(h.box);
   leaf_close(&h);
   if (h.code) {
     h.code->open = 0;

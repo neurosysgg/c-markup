@@ -1,0 +1,80 @@
+#ifndef CTUI_WM_LAYOUT_INTERNAL_H
+#define CTUI_WM_LAYOUT_INTERNAL_H
+
+/* What layout.c (blocks: paragraphs, lists, quotes, code, tables) and
+ * layout_box.c (CSS boxes and flex rows, w2) share: the lines being made,
+ * the layout's state, and the blocks laid out by either. */
+
+#include "markup/markup_internal.h"
+
+typedef struct {
+  CTUI_WM_BUF text;
+  CTUI_WM_MARKUP_RUN *runs;
+  size_t nruns, runs_cap;
+  CTUI_WM_MARKUP_LINE *lines;
+  int nlines, lines_cap;
+} MU_OUT;
+
+/* the natural widths found (a node's laid out unwrapped): tables and flex
+ * rows measure what they hold, and nested ones would measure the same
+ * nodes again at every level */
+typedef struct {
+  const MU_NODE *n;
+  int w;
+} MU_NAT;
+
+typedef struct {
+  MU_NAT *t;
+  int cap, used; /* cap a power of two */
+} MU_MEMO;
+
+typedef struct {
+  const CTUI_WM_MARKUP *m;
+  MU_MEMO *memo;
+} MU_LAY;
+
+
+/* the width a table lays its cells out at to see how wide they are; what
+ * is laid out wider than half of it is being measured (nothing centred,
+ * no rules drawn across) */
+#define MEASURE (1 << 14)
+#define MEASURING(w) ((w) >= MEASURE / 2)
+
+/* lines and runs (layout.c) */
+void ctui_wm_markup_out_free(MU_OUT *o);
+/* a new line, its rest painted in fill (a role; TEXT none) */
+void ctui_wm_markup_line_new(MU_OUT *o, int fill);
+/* s[0..n) as a run of the last line (the layout's own: no span) */
+void ctui_wm_markup_run_add(MU_OUT *o, const char *s, size_t n, int role,
+                            int attr, int link);
+void ctui_wm_markup_repeat(MU_OUT *o, const char *s, int times, int role);
+/* src's line li appended to dst's last line */
+void ctui_wm_markup_copy_line(MU_OUT *dst, const MU_OUT *src, int li);
+int ctui_wm_markup_line_width(const MU_OUT *o, int li);
+/* 1 if n draws nothing */
+int ctui_wm_markup_empty(const MU_LAY *L, const MU_NODE *n);
+
+/* n at width: its box around what it draws (block), or only that
+ * (content); n's children one after another (blocks; tight: no blank
+ * line between) */
+void ctui_wm_markup_block(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                          int width);
+void ctui_wm_markup_content(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                            int width);
+void ctui_wm_markup_blocks(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                           int width, int tight);
+
+/* layout_box.c */
+/* widths w[0..n) for things nat[] wide in avail columns: all of theirs
+ * if they fit, else the narrow ones keep theirs and the rest share */
+void ctui_wm_markup_share(const int *nat, int n, int avail, int *w);
+/* n's widest line laid out unwrapped (memoized in L) */
+int ctui_wm_markup_natural(const MU_LAY *L, const MU_NODE *n);
+/* n's content in its CSS box (n->boxed) */
+void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                        int width);
+/* n's children as a flex row's items */
+void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                         int width);
+
+#endif

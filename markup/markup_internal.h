@@ -68,6 +68,15 @@ struct MU_NODE {
    * the list's own: bullet by depth, or its number) */
   int mark;
   int talign; /* paragraph, heading: MU_ALIGN_* (text-align) */
+  /* HTML: the element's box by CSS (css.h) when it shows something of
+   * its own -- padding, borders, a width, a flex row -- or is a flex
+   * row's item; laid out around the node's own drawing (a div, a list,
+   * a quote) */
+  int boxed;
+  CTUI_WM_CSS_BOX box;
+  /* list: its left padding + margin by CSS + 1 (the markers stand in it),
+   * 0 unset */
+  int css_indent;
 };
 
 typedef struct {

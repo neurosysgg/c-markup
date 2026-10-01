@@ -883,6 +883,133 @@ static void test_colours(void) {
   ctui_compositor_free(comp);
 }
 
+/* the laid-out lines are want[] (NULL-terminated); the ones that differ
+ * printed */
+static int lines_are(const char *const *want) {
+  int n = 0, ok = 1;
+  for (; want[n]; n++) {
+    if (strcmp(line(n), want[n])) {
+      ok = 0;
+      printf("  line %d: '%s', want '%s'\n", n, line(n), want[n]);
+    }
+  }
+  if (g_l.nlines != n) {
+    printf("  %d lines, want %d\n", g_l.nlines, n);
+    for (int i = n; i < g_l.nlines; i++) {
+      printf("  line %d: '%s'\n", i, line(i));
+    }
+  }
+  return ok && g_l.nlines == n;
+}
+
+/* w2: boxes in cells -- padding, borders, widths, flex rows, list
+ * indents, inline padding as spaces */
+static void test_w2(void) {
+  html("<style>nav ul{display:flex;list-style:none;padding:0;gap:16px}"
+       ".row{display:flex;justify-content:space-between}"
+       ".mid{display:flex;justify-content:center}</style>"
+       "<nav><ul><li><a href=/>Home</a><li><a href=/a>About</a></ul></nav>"
+       "<div class=row><span>Left</span><span>Right</span></div>"
+       "<div class=mid><b>Middle</b></div>",
+       30);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"Home  About", "",
+                                              "Left                     Right",
+                                              "", "            Middle", NULL}),
+                   "flex rows: a nav's items side by side (its gap), "
+                   "space-between, centred");
+  html("<style>.card{border:1px solid;border-radius:4px;padding:0 16px;"
+       "max-width:208px;margin:0 auto}</style>"
+       "<div class=card><p>Some text in a card.</p></div>",
+       40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"       ╭────────────────────────╮",
+                                 "       │  Some text in a card.  │",
+                                 "       ╰────────────────────────╯", NULL}),
+      "a bordered box: rounded, padded, its max-width centred");
+  html("<style>.n{border-left:4px solid;padding-left:8px}"
+       "h2{border-bottom:1px solid}</style>"
+       "<p class=n>A note.</p><h2>Head</h2>",
+       20);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"│ A note.", "", "Head",
+                                              "────────────────────", NULL}),
+                   "a left border a bar; a heading's rule its bottom border");
+  html("<style>.toc ul{list-style:none;padding:0;margin:0}"
+       ".toc ul ul{margin-left:2em} .n{padding-right:.5em}"
+       "h3::before{content:counter(x);padding-right:4px;"
+       "counter-increment:x}</style>"
+       "<div class=toc><ul><li><span class=n>1</span>One<ul><li>"
+       "<span class=n>1.1</span>Sub</ul><li><span class=n>2</span>Two"
+       "</ul></div><ul><li>a<ul style='list-style:none'><li>b</ul></ul>"
+       "<p>see <a class=n href=x>this</a>. <span class=n>x</span>y</p>",
+       40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"1 One", "    1.1 Sub", "2 Two", "", "• a",
+                                 "    b", "", "see this. x y", NULL}),
+      "list indents by margin, a nested list without markers "
+      "indented, inline padding a space (not before a stop)");
+  html("<style>.w{display:flex;flex-wrap:wrap;gap:8px}"
+       ".t{border:1px solid;padding:0 6px}</style>"
+       "<div class=w><span class=t>c</span><span class=t>terminal</span>"
+       "<span class=t>web</span><span class=t>one more</span></div>",
+       30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"┌───┐ ┌──────────┐ ┌─────┐",
+                                 "│ c │ │ terminal │ │ web │",
+                                 "└───┘ └──────────┘ └─────┘", "┌──────────┐",
+                                 "│ one more │", "└──────────┘", NULL}),
+      "flex-wrap: bordered tags as wide as they are, a row "
+      "full, the next");
+  html("<style>.c{display:flex;gap:24px} .s{flex:0 0 96px} .m{flex:1}"
+       "</style><div class=c><div class=s>Side links here</div>"
+       "<div class=m>The main column wraps in what is left.</div></div>",
+       40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"Side links     The main column wraps in",
+                                 "here           what is left.", NULL}),
+      "a sidebar's basis, the main column growing into the "
+      "rest");
+  html("<style>.c{display:flex;flex-wrap:wrap} .c>div{flex:0 0 100%}"
+       ".h{display:flex} .h>div{width:50%}</style>"
+       "<div class=c><div>first</div><div>second</div></div>"
+       "<div class=h><div>left half</div><div>right half</div></div>",
+       40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"first", "second", "",
+                                 "left half            right half", NULL}),
+      "a basis of 100%% a row each; halves side by side");
+  html("<style>.c{display:flex}</style><div class=c><p>"
+       "unbreakablewordnumberone</p><p>unbreakablewordnumbertwo</p></div>",
+       30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"unbreakablewordnumberone", "",
+                                 "unbreakablewordnumbertwo", NULL}),
+      "items whose words can't fit side by side: one under "
+      "another");
+  html("<style>.f{float:left;width:50%} .p{width:40%}"
+       "button{border:1px solid;padding:8px}</style>"
+       "<div class=f>a floated half</div><div class=p>a 40% block</div>"
+       "<p><button>Go</button></p>",
+       40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"a floated half", "", "a 40% block", "",
+                                 "[ Go ]", NULL}),
+      "a float's width and a percentage outside a flex row "
+      "aren't kept; a button's border is its brackets");
+  html("<style>.b{padding:0 16px}</style><ul><li><div class=b>one</div>"
+       "<li><div class=b>two</div></ul>",
+       30);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"•   one", "•   two", NULL}),
+                   "an item's box inside it, the list kept tight");
+  html("<style>.c{display:flex} .c>*{border:1px solid}</style>"
+       "<table><tr><td><div class=c><span>a</span><span>b</span></div>"
+       "</td><td>x</td></tr></table>",
+       40);
+  CTUI_TEST_ASSERT(g_l.nlines == 5 && strstr(line(2), "│ a │ │ b │"),
+                   "a flex row measured in a table's cell: as wide as its "
+                   "items ('%s')",
+                   line(2));
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_blocks();
@@ -897,6 +1024,7 @@ int main(void) {
   test_reader();
   test_css();
   test_w0();
+  test_w2();
   test_fuzzed();
   test_view();
   test_colours();

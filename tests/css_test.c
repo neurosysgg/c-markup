@@ -884,6 +884,99 @@ static void test_counters(void) {
   ctui_wm_css_styles_free(&g_st);
 }
 
+/* w2: the box's values in cells -- padding and margin shorthands, sides,
+ * auto, borders by side, widths, flex and its items */
+static const CTUI_WM_CSS_BOX *boxed(const char *html, const char *css,
+                                    const char *sel) {
+  const CTUI_WM_CSS_STYLE *s = styled(html, css, 640, sel);
+  return &g_st.box[s - g_st.el];
+}
+
+static void test_box(void) {
+  const char *page = "<div id=a><p id=b>x <span id=c>y</span></p></div>";
+  const CTUI_WM_CSS_BOX *b =
+      boxed(page, "#a { padding: 16px 4px 32px 1em; margin: 0 auto }", "#a");
+  CTUI_TEST_ASSERT(b->pad[0] == 1 && b->pad[1] == 0 && b->pad[2] == 2 &&
+                       b->pad[3] == 2,
+                   "padding: lines top and bottom, columns at the sides, 4 px "
+                   "nothing (%d %d %d %d)",
+                   b->pad[0], b->pad[1], b->pad[2], b->pad[3]);
+  CTUI_TEST_ASSERT(b->auto_margin ==
+                       ((1 << CTUI_WM_CSS_RIGHT) | (1 << CTUI_WM_CSS_LEFT)),
+                   "margin: 0 auto centres (%d)", b->auto_margin);
+  CTUI_TEST_ASSERT(b->left_set, "a left side set");
+  b = boxed(page, "#a { padding-left: 24px; padding: 8px }", "#a");
+  CTUI_TEST_ASSERT(b->pad[3] == 1, "a shorthand after a longhand wins");
+  b = boxed(page, "#a { padding: 8px; padding-left: 24px }", "#a");
+  CTUI_TEST_ASSERT(b->pad[3] == 3 && b->pad[1] == 1,
+                   "a longhand after it wins its side");
+  b = boxed(page, "#a { margin-inline-start: 16px; padding-inline: 2em 0 }",
+            "#a");
+  CTUI_TEST_ASSERT(b->margin[3] == 2 && b->pad[3] == 4 && b->pad[1] == 0,
+                   "logical sides: inline start is the left");
+  b = boxed(page, "#a { border: 1px solid #ccc; border-radius: 6px }", "#a");
+  CTUI_TEST_ASSERT(b->border[0] && b->border[1] && b->border[2] &&
+                       b->border[3] && b->round,
+                   "a border all round, rounded");
+  b = boxed(page, "#a { border: 0; border-bottom: 1px solid }", "#a");
+  CTUI_TEST_ASSERT(!b->border[0] && b->border[2] && !b->border[3],
+                   "a bottom border only");
+  b = boxed(page, "#a { border-width: 1px }", "#a");
+  CTUI_TEST_ASSERT(!b->border[0], "a width without a style draws nothing");
+  b = boxed(page, "#a { border: 2px none; border-style: solid none }", "#a");
+  CTUI_TEST_ASSERT(b->border[0] && !b->border[1] && b->border[2],
+                   "border-style by sides");
+  b = boxed(page, "#a { width: 50%; max-width: 300px; min-width: 2em }", "#a");
+  CTUI_TEST_ASSERT(b->width.v == 50 && b->width.pct && b->max_width.v == 37 &&
+                       !b->max_width.pct && b->min_width.v == 4,
+                   "widths: a percentage, px as columns (%d)", b->max_width.v);
+  b = boxed(page, "#a { width: auto }", "#a");
+  CTUI_TEST_ASSERT(b->width.v < 0, "width: auto is none");
+  b = boxed(page,
+            "#a { display: flex; flex-flow: row wrap; gap: 16px 8px;"
+            " justify-content: space-between; align-items: center }",
+            "#a");
+  CTUI_TEST_ASSERT(b->flow == CTUI_WM_CSS_FLEX_ROW && b->wrap &&
+                       b->gap[0] == 1 && b->gap[1] == 1 &&
+                       b->justify == CTUI_WM_CSS_JUSTIFY_BETWEEN &&
+                       b->align == CTUI_WM_CSS_ITEMS_CENTER,
+                   "a flex row: wrap, gaps, justify, align");
+  b = boxed(page, "#a { display: flex; flex-direction: column }", "#a");
+  CTUI_TEST_ASSERT(b->flow == CTUI_WM_CSS_FLEX_COLUMN, "a flex column");
+  b = boxed(page, "#a { display: grid }", "#a");
+  CTUI_TEST_ASSERT(b->flow == CTUI_WM_CSS_FLEX_COLUMN, "a grid stacks (w3)");
+  b = boxed(page, "#a { display: inline-flex }", "#a");
+  CTUI_TEST_ASSERT(b->flow == CTUI_WM_CSS_FLOW,
+                   "inline-flex stays in the line (its children inline)");
+  b = boxed(page, "#b { flex: 1 }", "#b");
+  CTUI_TEST_ASSERT(b->grow == 1 && b->shrink == 1 && b->basis.v == 0 &&
+                       b->basis.pct,
+                   "flex: 1 is 1 1 0%%");
+  b = boxed(page, "#b { flex: 0 0 160px; order: -1 }", "#b");
+  CTUI_TEST_ASSERT(b->grow == 0 && b->shrink == 0 && b->basis.v == 20 &&
+                       b->order == -1,
+                   "flex: 0 0 160px, order -1");
+  b = boxed(page, "#b { flex: none }", "#b");
+  CTUI_TEST_ASSERT(b->grow == 0 && b->shrink == 0, "flex: none");
+  b = boxed(page, "#c { float: left; background: url(i.png) no-repeat }", "#c");
+  CTUI_TEST_ASSERT(b->floated && b->icon, "a float; a background image");
+  const CTUI_WM_CSS_STYLE *s = styled(page, "#b { display: flex }", 640, "#c");
+  CTUI_TEST_ASSERT(s->display == CTUI_WM_CSS_BLOCK,
+                   "a flex container's inline child is a block");
+  s = styled(page,
+             "#c::before { content: '1'; padding-right: .5em }"
+             "#c::after { content: '2'; margin-left: 8px }",
+             640, "#c");
+  CTUI_TEST_ASSERT(!strcmp(before(s), "1 ") && !strcmp(after(s), " 2"),
+                   "a pseudo-element's padding by the text: a space ('%s' "
+                   "'%s')",
+                   before(s), after(s));
+  b = boxed(page, "", "#a");
+  CTUI_TEST_ASSERT(!b->pad[3] && !b->border[0] && b->width.v < 0 &&
+                       b->flow == CTUI_WM_CSS_FLOW && !b->left_set,
+                   "the UA's sheet sets no box");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_tree();
@@ -894,6 +987,7 @@ int main(void) {
   test_cascade();
   test_color();
   test_counters();
+  test_box();
   ctui_wm_dom_free(g_d);
   return ctui_test_summary();
 }
