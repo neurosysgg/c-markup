@@ -281,12 +281,13 @@ static void test_md_html(void) {
   int n = md("<p align=\"center\">\n  <img src=\"logo.png\" alt=\"Logo\">\n"
              "</p>\n<h1 align=\"center\">Project</h1>\n\ntext\n",
              30);
-  CTUI_TEST_ASSERT(strcmp(line(0), "[Logo]") == 0 &&
-                       strcmp(line(2), "Project") == 0 &&
+  CTUI_TEST_ASSERT(strcmp(line(0), "            [Logo]") == 0 &&
+                       strcmp(line(2), "           Project") == 0 &&
                        run_of(2, "Project")->role == CTUI_WM_MARKUP_HEADING &&
                        strcmp(line(5), "text") == 0,
-                   "an HTML block through the HTML side (%d): '%s' '%s'", n,
-                   line(0), line(2));
+                   "an HTML block through the HTML side, centred (%d): '%s' "
+                   "'%s'",
+                   n, line(0), line(2));
 }
 
 static void test_html(void) {
@@ -685,6 +686,136 @@ static void test_view(void) {
   ctui_compositor_free(comp);
 }
 
+/* html.c with the page's CSS: what's hidden, generated text, lists,
+ * white space, case, code, blocks */
+static void test_css(void) {
+  int n = html("<style>.sr{position:absolute;left:-10000px} "
+               ".nav{list-style:none} .row li{display:inline} "
+               "h2::before{content:'# '} .up{text-transform:uppercase} "
+               ".pl{white-space:pre-line} .m{font-family:monospace} "
+               ".blk{display:block} .pre{white-space:pre}</style>"
+               "<div style='display:none'>preheader</div>"
+               "<div style='max-height:0;overflow:hidden'>also hidden</div>"
+               "<p>Read <span class=sr>(opens a new tab)</span>this.</p>"
+               "<ul class=nav><li>Home<li>About</ul>"
+               "<ul class=row><li>a </li><li>b</li></ul>"
+               "<h2>Title</h2><p class=up>shout it</p>"
+               "<p class=pl>one\ntwo</p>"
+               "<p>call <span class=m>f()</span> now</p>"
+               "<p>x <span class=blk>own line</span> y</p>"
+               "<div class=pre>  kept   as is</div>"
+               "<p>zero <span style='font-size:0'>gone</span>size</p>",
+               40);
+  const char *want[] = {"Read this.",
+                        "",
+                        "Home",
+                        "About",
+                        "",
+                        "a b",
+                        "",
+                        "# Title",
+                        "────────────────────────────────────────",
+                        "",
+                        "SHOUT IT",
+                        "",
+                        "one",
+                        "two",
+                        "",
+                        "call f() now",
+                        "",
+                        "x",
+                        "",
+                        "own line",
+                        "",
+                        "y",
+                        "",
+                        "   kept   as is",
+                        "",
+                        "zero size"};
+  int ok = n == (int)(sizeof want / sizeof *want);
+  for (int i = 0; i < n && i < (int)(sizeof want / sizeof *want); i++) {
+    if (strcmp(line(i), want[i])) {
+      ok = 0;
+      printf("  line %d: '%s', want '%s'\n", i, line(i), want[i]);
+    }
+  }
+  CTUI_TEST_ASSERT(ok, "the page's CSS followed (%d lines)", n);
+  int code = 0;
+  for (size_t r = 0; r < g_l.nruns; r++) {
+    if (g_l.runs[r].role == CTUI_WM_MARKUP_CODE &&
+        !strncmp(g_l.text + g_l.runs[r].off, "f()", 3)) {
+      code = 1;
+    }
+  }
+  CTUI_TEST_ASSERT(code, "a monospace span is code");
+  html("<p style='font-weight:bold'>a <b style='font-weight:normal'>b</b></p>",
+       40);
+  int bold_a = 0, bold_b = 1;
+  for (size_t r = 0; r < g_l.nruns; r++) {
+    const char *t = g_l.text + g_l.runs[r].off;
+    if (t[0] == 'a') {
+      bold_a = (g_l.runs[r].attr & CTUI_ATTR_BOLD) != 0;
+    } else if (t[0] == 'b') {
+      bold_b = (g_l.runs[r].attr & CTUI_ATTR_BOLD) != 0;
+    }
+  }
+  CTUI_TEST_ASSERT(bold_a && !bold_b,
+                   "bold by a style attribute, and a <b> made normal");
+}
+
+/* w0: what HTML has beyond text -- form controls, details, sup/sub,
+ * mark, media as link lines, an svg's title */
+static void test_w0(void) {
+  int n =
+      html("<form><input type=search placeholder=Search><input type=hidden "
+           "value=x><input type=checkbox checked><input type=radio>"
+           "<select><option>One<option selected>Two</select><button>Go</button>"
+           "<input type=submit value=Send><input type=password value=pw></form>"
+           "<details><summary>More</summary><p>hidden</p>loose</details>"
+           "<details open><summary>Open</summary><p>shown</p></details>"
+           "<p>mc<sup>2</sup> H<sub>2</sub>O ref<sup>[1]</sup></p>"
+           "<video src=/v.mp4></video><iframe src='https://yt.test/e/1'>x"
+           "</iframe><p><svg><title>Logo</title></svg><svg aria-hidden=true>"
+           "<title>no</title></svg></p>",
+           80);
+  const char *want[] = {"[ Search… ] ☑ ( ) [ Two ▾ ] [ Go ] [ Send ] [ •••• ]",
+                        "",
+                        "▸ More",
+                        "",
+                        "▾ Open",
+                        "",
+                        "shown",
+                        "",
+                        "mc² H₂O ref[1]",
+                        "",
+                        "[▶ video] [embedded: yt.test]",
+                        "",
+                        "[Logo]"};
+  int ok = n == (int)(sizeof want / sizeof *want);
+  for (int i = 0; i < n && i < (int)(sizeof want / sizeof *want); i++) {
+    if (strcmp(line(i), want[i])) {
+      ok = 0;
+      printf("  line %d: '%s', want '%s'\n", i, line(i), want[i]);
+    }
+  }
+  CTUI_TEST_ASSERT(ok, "controls, details, scripts, media (%d lines)", n);
+  int links = 0;
+  for (int i = 0; i < g_l.nlinks; i++) {
+    links += !strcmp(g_l.links[i], "/v.mp4") ||
+             !strcmp(g_l.links[i], "https://yt.test/e/1");
+  }
+  CTUI_TEST_ASSERT(links == 2, "the video and the frame are links (%d)", links);
+  n = html("<p style='text-align:center'>mid</p><p align=right>end</p>"
+           "<table><tr><td align=center>c</td><td>wide cell</td></tr></table>",
+           20);
+  CTUI_TEST_ASSERT(n == 7 && !strcmp(line(0), "        mid") &&
+                       !strcmp(line(2), "                 end") &&
+                       !strcmp(line(5), "│ c │ wide cell │"),
+                   "text-align: centred, right; a cell measured without it "
+                   "(%d): '%s' '%s' '%s'",
+                   n, line(0), line(2), line(5));
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_blocks();
@@ -697,6 +828,8 @@ int main(void) {
   test_html();
   test_anchors();
   test_reader();
+  test_css();
+  test_w0();
   test_fuzzed();
   test_view();
   md("", 10);

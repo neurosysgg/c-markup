@@ -1,6 +1,8 @@
 #ifndef CTUI_WM_MARKUP_H
 #define CTUI_WM_MARKUP_H
 
+#include "markup/dom.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -26,6 +28,11 @@ CTUI_WM_MARKUP *ctui_wm_markup_html(const char *text, size_t len);
  * by level, bare URLs linked, a signature (after "-- ") dimmed */
 CTUI_WM_MARKUP *ctui_wm_markup_text(const char *text, size_t len);
 void ctui_wm_markup_free(CTUI_WM_MARKUP *m);
+
+/* the viewport HTML's CSS is told about (@media): a terminal cols x rows
+ * big (8 x 16 px a cell; 0 = 80 x 25), its paper dark or not. For the
+ * documents parsed from then on (the whole program's: one terminal). */
+void ctui_wm_markup_set_viewport(int cols, int rows, int dark);
 
 /* what a web page says about itself */
 typedef struct {
@@ -97,7 +104,8 @@ typedef struct {
   const char *const *anchors;
   int *anchor_line; /* the line each starts on */
   int nanchors;
-  int width; /* the width it was laid out at */
+  int32_t *line_span; /* each line's highest model span so far */
+  int width;          /* the width it was laid out at */
 } CTUI_WM_MARKUP_LINES;
 
 /* m laid out at width columns (at least 1) into out (its old contents
@@ -110,5 +118,18 @@ void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l);
  * here) starts on, GitHub's "user-content-" prefix tried too; -1 if the
  * document has none */
 int ctui_wm_markup_anchor_line(const CTUI_WM_MARKUP_LINES *l, const char *id);
+
+/* an HTML document's element tree (dom.h: what CSS selectors match,
+ * css.h), NULL for markdown and plain text; the document's */
+const CTUI_WM_DOM *ctui_wm_markup_dom(const CTUI_WM_MARKUP *m);
+/* the model spans [*from, *to) the tree's node shows: 1, or 0 if it shows
+ * nothing (hidden, dropped, empty) */
+int ctui_wm_markup_node_spans(const CTUI_WM_MARKUP *m, int node, int *from,
+                              int *to);
+/* the lines node shows in m laid out as l, first to last: 1, or 0 if it
+ * shows nothing */
+int ctui_wm_markup_node_lines(const CTUI_WM_MARKUP *m,
+                              const CTUI_WM_MARKUP_LINES *l, int node,
+                              int *first, int *last);
 
 #endif

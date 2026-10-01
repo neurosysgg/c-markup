@@ -84,6 +84,9 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
   }
   free(m->anchors);
   free(m->anchor_span);
+  free(m->anchor_set);
+  ctui_wm_dom_free(m->dom);
+  free(m->dom_span);
   free(m);
 }
 
@@ -189,17 +192,50 @@ static char *decoded(const char *s, size_t n) {
   return b.s;
 }
 
-static int anchor_has(const CTUI_WM_MARKUP *m, const char *id) {
-  for (int i = 0; i < m->nanchors; i++) {
-    if (!strcmp(m->anchors[i], id)) {
-      return 1;
+static uint32_t id_hash(const char *s) {
+  uint32_t h = 2166136261u;
+  for (; *s; s++) {
+    h = (h ^ (unsigned char)*s) * 16777619u;
+  }
+  return h;
+}
+
+/* id's slot in the set: where it is, or the free one it would go in */
+static int anchor_slot(const CTUI_WM_MARKUP *m, const char *id) {
+  uint32_t mask = (uint32_t)m->anchor_set_cap - 1;
+  for (uint32_t i = id_hash(id) & mask;; i = (i + 1) & mask) {
+    int a = m->anchor_set[i];
+    if (a == 0 || !strcmp(m->anchors[a - 1], id)) {
+      return (int)i;
     }
+  }
+}
+
+static int anchor_has(const CTUI_WM_MARKUP *m, const char *id) {
+  return m->anchor_set_cap && m->anchor_set[anchor_slot(m, id)] != 0;
+}
+
+/* the set grown to hold one more: 0, or -1 without memory */
+static int anchor_set_grow(CTUI_WM_MARKUP *m) {
+  if ((m->nanchors + 1) * 2 <= m->anchor_set_cap) {
+    return 0;
+  }
+  int cap = m->anchor_set_cap ? m->anchor_set_cap * 2 : 64;
+  int *set = calloc((size_t)cap, sizeof *set);
+  if (!set) {
+    return -1;
+  }
+  free(m->anchor_set);
+  m->anchor_set = set;
+  m->anchor_set_cap = cap;
+  for (int a = 0; a < m->nanchors; a++) {
+    m->anchor_set[anchor_slot(m, m->anchors[a])] = a + 1;
   }
   return 0;
 }
 
 static void anchor_add(CTUI_WM_MARKUP *m, char *id, int span) {
-  if (!id || !id[0] || anchor_has(m, id)) {
+  if (!id || !id[0] || anchor_has(m, id) || anchor_set_grow(m) != 0) {
     free(id);
     return;
   }
@@ -218,6 +254,7 @@ static void anchor_add(CTUI_WM_MARKUP *m, char *id, int span) {
     m->anchors_cap = cap;
   }
   m->anchors[m->nanchors] = id;
+  m->anchor_set[anchor_slot(m, id)] = m->nanchors + 1;
   m->anchor_span[m->nanchors++] = span;
 }
 

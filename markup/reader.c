@@ -18,8 +18,8 @@
  * scoring their parent, half that the grandparent; class/id words and link
  * density weighing in), with its siblings that score close to it. Its
  * HTML is copied out without the chrome inside it (nav, aside, footer,
- * forms and buttons, hidden things, comment sections) and parsed as usual:
- * html.c never sees the rest of the page. */
+ * forms and buttons, hidden things, comment sections) and parsed as usual,
+ * the page's <style>s in front: html.c never sees the rest of the page. */
 
 enum {
   EL_DROP = 1,    /* chrome: left out of the content */
@@ -528,6 +528,16 @@ CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
   }
   CTUI_WM_BUF b = {0};
   ctui_wm_buf_add(&b, "", 0);
+  /* the page's style sheets come along (in a head, out of the way): what
+   * they hide stays hidden */
+  ctui_wm_buf_add(&b, "<head>", 6);
+  for (int i = 0; i < r.nel; i++) {
+    const EL *e = &r.el[i];
+    if (!strcmp(e->name, "style") && e->close > e->open) {
+      ctui_wm_buf_add(&b, r.s + e->open, e->close - e->open);
+    }
+  }
+  ctui_wm_buf_add(&b, "</head>\n", 8);
   int h1 = 0;
   for (int k = 0; k < np; k++) {
     h1 |= (r.el[pick[k]].flags & EL_H1) != 0;

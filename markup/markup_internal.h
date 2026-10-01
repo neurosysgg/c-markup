@@ -8,6 +8,7 @@
  * links, entities, and the HTML tag reader both front ends use for inline tags.
  */
 
+#include "markup/dom.h"
 #include "markup/markup.h"
 
 #include "base/json.h"
@@ -60,6 +61,10 @@ struct MU_NODE {
   unsigned char align[MU_MAX_COLS]; /* table: MU_ALIGN_* per column */
   int header;                       /* row: a header row; cell: a <th> */
   int html;                         /* raw: an HTML block, else a table */
+  /* list item: its marker by CSS (list-style-type + 1: 1 none, ...; 0 =
+   * the list's own: bullet by depth, or its number) */
+  int mark;
+  int talign; /* paragraph, heading: MU_ALIGN_* (text-align) */
 };
 
 typedef struct {
@@ -88,7 +93,16 @@ struct CTUI_WM_MARKUP {
   char **anchors;   /* ids, decoded */
   int *anchor_span; /* the span each is before */
   int nanchors, anchors_cap;
+  /* the anchors by their ids' hash (index + 1, 0 = free; a power of two
+   * big, at most half full): a page has thousands */
+  int *anchor_set;
+  int anchor_set_cap;
   int nojoin; /* the next span starts anew (an anchor is before it) */
+  /* HTML: the element tree it was made from, and each node's first span
+   * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1
+   * for nodes not shown) */
+  CTUI_WM_DOM *dom;
+  int32_t *dom_span;
 };
 
 /* --- markup.c --- */

@@ -1,3 +1,4 @@
+#include "markup/css.h"
 #include "markup/markup_internal.h"
 
 #include "ctui.h"
@@ -110,6 +111,9 @@ static void copy_line(OUT *dst, const OUT *src, int li) {
     dst->lines[dst->nlines - 1].fill = l->fill;
   }
 }
+
+/* the width a table lays its cells out at to see how wide they are */
+#define MEASURE (1 << 14)
 
 static int width_n(const char *s, size_t n) {
   int w = 0;
@@ -364,18 +368,109 @@ static int list_depth(const MU_NODE *n) {
   return d;
 }
 
-static void list(const L *L, OUT *o, const MU_NODE *n, int width) {
+/* v as a roman numeral (1..3999; else in digits) into out */
+static void roman(long v, int upper, char *out, size_t cap) {
+  static const struct {
+    int v;
+    const char *s;
+  } r[] = {{1000, "m"}, {900, "cm"}, {500, "d"}, {400, "cd"}, {100, "c"},
+           {90, "xc"},  {50, "l"},   {40, "xl"}, {10, "x"},   {9, "ix"},
+           {5, "v"},    {4, "iv"},   {1, "i"}};
+  if (v < 1 || v > 3999) {
+    snprintf(out, cap, "%ld", v);
+    return;
+  }
+  size_t n = 0;
+  out[0] = '\0';
+  for (size_t i = 0; i < sizeof r / sizeof *r; i++) {
+    while (v >= r[i].v && n + 3 < cap) {
+      for (const char *c = r[i].s; *c; c++) {
+        out[n++] = upper ? (char)(*c - 'a' + 'A') : *c;
+      }
+      v -= r[i].v;
+    }
+  }
+  out[n] = '\0';
+}
+
+/* item i's marker (without the padding), its role in *role */
+static void marker(const MU_NODE *n, const MU_NODE *item, int i, int digits,
+                   char *mark, size_t cap, int *role) {
   static const char *const bullets[] = {"• ", "◦ ", "▪ "};
+  *role = CTUI_WM_MARKUP_MARK;
+  long v = n->start + i;
+  if (item->type != MU_ITEM) {
+    mark[0] = '\0';
+  } else if (item->task >= 0) {
+    snprintf(mark, cap, "%s ", item->task ? "☑" : "☐");
+    *role = item->task ? CTUI_WM_MARKUP_TIP : CTUI_WM_MARKUP_MARK;
+  } else if (item->mark) {
+    char num[32];
+    switch (item->mark - 1) {
+    case CTUI_WM_CSS_LIST_NONE:
+      mark[0] = '\0';
+      return;
+    case CTUI_WM_CSS_LIST_DISC:
+      snprintf(mark, cap, "%s", bullets[0]);
+      return;
+    case CTUI_WM_CSS_LIST_CIRCLE:
+      snprintf(mark, cap, "%s", bullets[1]);
+      return;
+    case CTUI_WM_CSS_LIST_SQUARE:
+      snprintf(mark, cap, "%s", bullets[2]);
+      return;
+    case CTUI_WM_CSS_LIST_LOWER_ALPHA:
+    case CTUI_WM_CSS_LIST_UPPER_ALPHA: {
+      char a = item->mark - 1 == CTUI_WM_CSS_LIST_LOWER_ALPHA ? 'a' : 'A';
+      size_t k = 0;
+      char rev[16];
+      for (long x = v > 0 ? v : 1; x > 0 && k < sizeof rev; x = (x - 1) / 26) {
+        rev[k++] = (char)(a + (x - 1) % 26);
+      }
+      for (size_t j = 0; j < k; j++) {
+        num[j] = rev[k - 1 - j];
+      }
+      num[k] = '\0';
+      snprintf(mark, cap, "%s. ", num);
+      return;
+    }
+    case CTUI_WM_CSS_LIST_LOWER_ROMAN:
+    case CTUI_WM_CSS_LIST_UPPER_ROMAN:
+      roman(v, item->mark - 1 == CTUI_WM_CSS_LIST_UPPER_ROMAN, num, sizeof num);
+      snprintf(mark, cap, "%s. ", num);
+      return;
+    default:
+      snprintf(mark, cap, "%*ld. ", digits, v);
+      return;
+    }
+  } else if (n->ordered) {
+    snprintf(mark, cap, "%*ld. ", digits, v);
+  } else {
+    snprintf(mark, cap, "%s", bullets[list_depth(n) % 3]);
+  }
+}
+
+static void list(const L *L, OUT *o, const MU_NODE *n, int width) {
   long last = n->start + n->nkids - 1;
   int digits = 1;
   for (long v = last > 0 ? last : 1; v >= 10; v /= 10) {
     digits++;
   }
-  int mw = n->ordered ? digits + 2 : 2;
+  /* the markers' column: the widest one's */
+  int mw = 0;
+  for (int i = 0; i < n->nkids; i++) {
+    char mark[48];
+    int role;
+    marker(n, n->kids[i], i, digits, mark, sizeof mark, &role);
+    int w = width_n(mark, strlen(mark));
+    mw = w > mw ? w : mw;
+  }
+  if (mw == 0 && (n->nkids == 0 || n->kids[0]->mark == 0)) {
+    mw = n->ordered ? digits + 2 : 2;
+  }
   if (mw >= width) {
     mw = width > 1 ? width - 1 : 0;
   }
-  const char *bullet = bullets[list_depth(n) % 3];
   for (int i = 0; i < n->nkids; i++) {
     const MU_NODE *item = n->kids[i];
     if (i > 0 && n->loose) {
@@ -393,17 +488,8 @@ static void list(const L *L, OUT *o, const MU_NODE *n, int width) {
     }
     /* the marker padded to mw (cut to it when there's no room) */
     char mark[48], pad[32];
-    int role = CTUI_WM_MARKUP_MARK;
-    if (item->type != MU_ITEM) {
-      mark[0] = '\0';
-    } else if (item->task >= 0) {
-      snprintf(mark, sizeof mark, "%s ", item->task ? "☑" : "☐");
-      role = item->task ? CTUI_WM_MARKUP_TIP : CTUI_WM_MARKUP_MARK;
-    } else if (n->ordered) {
-      snprintf(mark, sizeof mark, "%*ld. ", digits, n->start + i);
-    } else {
-      snprintf(mark, sizeof mark, "%s", bullet);
-    }
+    int role;
+    marker(n, item, i, digits, mark, sizeof mark, &role);
     int w = width_n(mark, strlen(mark));
     snprintf(pad, sizeof pad, "%*s", mw, "");
     if (w > mw) {
@@ -497,7 +583,7 @@ static void table(const L *L, OUT *o, const MU_NODE *n, int width) {
     const MU_NODE *row = n->kids[r];
     for (int c = 0; c < row->nkids; c++) {
       OUT sub = {0};
-      blocks(L, &sub, row->kids[c], 1 << 14, 0);
+      blocks(L, &sub, row->kids[c], MEASURE, 0);
       for (int i = 0; i < sub.nlines; i++) {
         int lw = line_width(&sub, i);
         nat[c] = lw > nat[c] ? lw : nat[c];
@@ -575,13 +661,35 @@ static void table(const L *L, OUT *o, const MU_NODE *n, int width) {
   border(o, w, ncols, "└", "┴", "┘");
 }
 
+/* a paragraph wrapped, each line centred or put right (text-align); not
+ * while a table measures its cells */
+static void aligned(const L *L, OUT *o, const MU_NODE *n, int width) {
+  if ((n->talign != MU_ALIGN_CENTER && n->talign != MU_ALIGN_RIGHT) ||
+      width >= MEASURE) {
+    wrap(L, o, n, width);
+    return;
+  }
+  OUT sub = {0};
+  wrap(L, &sub, n, width);
+  for (int i = 0; i < sub.nlines; i++) {
+    int pad = width - line_width(&sub, i);
+    pad = n->talign == MU_ALIGN_CENTER ? pad / 2 : pad;
+    line_new(o, 0);
+    for (; pad > 0; pad--) {
+      run_add(o, " ", 1, CTUI_WM_MARKUP_TEXT, 0, -1);
+    }
+    copy_line(o, &sub, i);
+  }
+  out_free(&sub);
+}
+
 static void block(const L *L, OUT *o, const MU_NODE *n, int width) {
   switch (n->type) {
   case MU_PARA:
-    wrap(L, o, n, width);
+    aligned(L, o, n, width);
     break;
   case MU_HEADING:
-    wrap(L, o, n, width);
+    aligned(L, o, n, width);
     if (n->level <= 2) {
       line_new(o, 0);
       repeat(o, n->level == 1 ? "━" : "─", width,
@@ -642,17 +750,16 @@ void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l) {
   free(l->lines);
   free(l->link_line);
   free(l->anchor_line);
+  free(l->line_span);
   memset(l, 0, sizeof *l);
 }
 
-/* each anchor's line: the first whose runs reach its span (a table's
- * cells interleave spans on a line, so by the running highest) */
-static int *anchor_lines(const CTUI_WM_MARKUP *m, const OUT *o) {
-  int *al = malloc(sizeof(int) * (size_t)(m->nanchors ? m->nanchors : 1));
+/* each line's highest span so far (a table's cells interleave spans on
+ * a line, so the running highest): what anchors and elements find their
+ * lines by */
+static int32_t *line_spans(const OUT *o) {
   int32_t *top = malloc(sizeof(int32_t) * (size_t)(o->nlines ? o->nlines : 1));
-  if (!al || !top) {
-    free(al);
-    free(top);
+  if (!top) {
     return NULL;
   }
   int32_t hi = -1;
@@ -665,21 +772,60 @@ static int *anchor_lines(const CTUI_WM_MARKUP *m, const OUT *o) {
     }
     top[li] = hi;
   }
-  for (int a = 0; a < m->nanchors; a++) {
-    int lo = 0, up = o->nlines;
-    while (lo < up) {
-      int mid = lo + (up - lo) / 2;
-      if (top[mid] >= m->anchor_span[a]) {
-        up = mid;
-      } else {
-        lo = mid + 1;
-      }
+  return top;
+}
+
+/* the first line whose runs reach span (the last line if none do) */
+static int span_line(const int32_t *top, int nlines, int32_t span) {
+  int lo = 0, up = nlines;
+  while (lo < up) {
+    int mid = lo + (up - lo) / 2;
+    if (top[mid] >= span) {
+      up = mid;
+    } else {
+      lo = mid + 1;
     }
-    /* nothing after it: the end */
-    al[a] = lo < o->nlines ? lo : o->nlines - 1;
   }
-  free(top);
+  return lo < nlines ? lo : nlines - 1;
+}
+
+static int *anchor_lines(const CTUI_WM_MARKUP *m, const OUT *o,
+                         const int32_t *top) {
+  int *al = malloc(sizeof(int) * (size_t)(m->nanchors ? m->nanchors : 1));
+  if (!al) {
+    return NULL;
+  }
+  for (int a = 0; a < m->nanchors; a++) {
+    al[a] = span_line(top, o->nlines, m->anchor_span[a]);
+  }
   return al;
+}
+
+const CTUI_WM_DOM *ctui_wm_markup_dom(const CTUI_WM_MARKUP *m) {
+  return m ? m->dom : NULL;
+}
+
+int ctui_wm_markup_node_spans(const CTUI_WM_MARKUP *m, int node, int *from,
+                              int *to) {
+  if (!m || !m->dom || !m->dom_span || node < 0 || node >= m->dom->nnodes) {
+    return 0;
+  }
+  *from = m->dom_span[node * 2];
+  *to = m->dom_span[node * 2 + 1];
+  return *from >= 0 && *to > *from;
+}
+
+int ctui_wm_markup_node_lines(const CTUI_WM_MARKUP *m,
+                              const CTUI_WM_MARKUP_LINES *l, int node,
+                              int *first, int *last) {
+  int from, to;
+  if (!ctui_wm_markup_node_spans(m, node, &from, &to) || l->nlines == 0 ||
+      !l->line_span) {
+    return 0;
+  }
+  *first = span_line(l->line_span, l->nlines, from);
+  *last = span_line(l->line_span, l->nlines, to - 1);
+  return 1;
 }
 
 static int hexval(char c) {
@@ -728,10 +874,12 @@ int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
   ctui_wm_buf_add(&o.text, "", 0);
   blocks(&L, &o, m->root, width, 0);
   int *link_line = malloc(sizeof(int) * (size_t)(m->nlinks ? m->nlinks : 1));
-  int *anchor_line = anchor_lines(m, &o);
+  int32_t *line_span = line_spans(&o);
+  int *anchor_line = line_span ? anchor_lines(m, &o, line_span) : NULL;
   if (o.text.s == NULL || link_line == NULL || anchor_line == NULL) {
     free(link_line);
     free(anchor_line);
+    free(line_span);
     out_free(&o);
     return -1;
   }
@@ -758,6 +906,7 @@ int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
       .anchors = (const char *const *)m->anchors,
       .anchor_line = anchor_line,
       .nanchors = m->nanchors,
+      .line_span = line_span,
       .width = width,
   };
   ctui_logf(E_DBG,

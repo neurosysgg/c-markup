@@ -1,0 +1,195 @@
+#ifndef CTUI_WM_CSS_INTERNAL_H
+#define CTUI_WM_CSS_INTERNAL_H
+
+/* What css.c (the tokenizer, stylesheets), select.c (selectors) and
+ * cascade.c (computed styles) share: tokens and the compiled selector. */
+
+#include "markup/css.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* --- css.c: tokens (css-syntax-3's, leniently) --- */
+
+enum {
+  CSS_EOF = 0,
+  CSS_WS,
+  CSS_IDENT,
+  CSS_FUNCTION, /* v: its name, the '(' taken */
+  CSS_AT,       /* v: the name after '@' */
+  CSS_HASH,     /* v: after '#'; id: an identifier (an #id selector) */
+  CSS_STRING,
+  CSS_URL, /* url(unquoted) */
+  CSS_NUMBER,
+  CSS_PERCENT,
+  CSS_DIMENSION, /* num + unit */
+  CSS_COLON,
+  CSS_SEMI,
+  CSS_COMMA,
+  CSS_LBRACK,
+  CSS_RBRACK,
+  CSS_LPAREN,
+  CSS_RPAREN,
+  CSS_LBRACE,
+  CSS_RBRACE,
+  CSS_DELIM, /* delim: the character */
+  CSS_CDO,   /* <!-- and --> */
+};
+
+typedef struct {
+  int type;
+  char v[512]; /* an ident/function/at/hash/string/url's value, escapes
+                * decoded (cut at 511 bytes) */
+  char unit[16];
+  double num;
+  int integer; /* a number without '.' or 'e' */
+  int id;      /* a hash that's an identifier */
+  char delim;
+  size_t start, end; /* in the text */
+} CSS_TOK;
+
+typedef struct {
+  const char *s;
+  size_t n, at;
+} CSS_LEX;
+
+/* the next token from lx (comments skipped): its type */
+int ctui_wm_css_lex(CSS_LEX *lx, CSS_TOK *t);
+/* the next token's type without taking it (t filled anyway) */
+int ctui_wm_css_peek(CSS_LEX *lx, CSS_TOK *t);
+/* white space taken */
+void ctui_wm_css_skip_ws(CSS_LEX *lx);
+/* after an opening '(' / '[' / '{' (or a function's): everything up to
+ * and with its closing one taken, nested blocks and all */
+void ctui_wm_css_skip_block(CSS_LEX *lx, int close);
+
+/* --- select.c: a compiled selector list --- */
+
+enum {
+  SEL_ID,
+  SEL_CLASS,
+  SEL_ATTR,   /* op: SEL_OP_* */
+  SEL_PSEUDO, /* pc: PC_* */
+};
+
+enum {
+  SEL_OP_HAS, /* [x] */
+  SEL_OP_EQ,
+  SEL_OP_WORD,   /* ~= */
+  SEL_OP_DASH,   /* |= */
+  SEL_OP_PREFIX, /* ^= */
+  SEL_OP_SUFFIX, /* $= */
+  SEL_OP_SUB,    /* *= */
+};
+
+/* combinators: to the compound on the left */
+enum { COMB_NONE, COMB_DESC, COMB_CHILD, COMB_NEXT, COMB_LATER };
+
+/* pseudo-elements a rule can be for */
+enum { PE_NONE, PE_BEFORE, PE_AFTER, PE_OTHER };
+
+typedef struct {
+  uint8_t kind, op, icase;
+  int pc;               /* SEL_PSEUDO: which */
+  char *name;           /* id, class, attribute name (lower case) */
+  char *value;          /* attribute value; :contains / :lang's text */
+  int a, b;             /* nth-*: an+b */
+  CTUI_WM_CSS_SEL *sub; /* :not/:is/:where/:has, nth-child's "of S" */
+} SEL_SIMPLE;
+
+typedef struct {
+  char *tag; /* lower case; NULL = any */
+  SEL_SIMPLE *s;
+  int ns;
+  uint8_t comb; /* how the compound to its left relates (COMB_*) */
+} SEL_COMPOUND;
+
+typedef struct {
+  SEL_COMPOUND *c; /* c[0] the rightmost (the subject) */
+  int nc;
+  uint32_t spec; /* specificity: ids << 20 | classes << 10 | types */
+  uint8_t pe;    /* PE_* */
+  uint8_t rel;   /* a relative selector's (:has) leading combinator */
+} SEL_COMPLEX;
+
+struct CTUI_WM_CSS_SEL {
+  SEL_COMPLEX *x;
+  int n;
+};
+
+/* one complex selector of a list, matched on node: 1 if it does */
+int ctui_wm_css_complex_match(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+                              int node);
+/* a selector list parsed from lx up to (not with) a token of type stop
+ * (CSS_EOF, CSS_LBRACE, CSS_RPAREN); relative: :has()'s, each may start
+ * with a combinator. NULL with err filled on a mistake */
+CTUI_WM_CSS_SEL *ctui_wm_css_sel_read(CSS_LEX *lx, int stop, int relative,
+                                      int depth, char *err, size_t cap);
+
+/* --- css.c: stylesheets --- */
+
+/* the properties we read (the rest are dropped when parsed) */
+enum {
+  P_DISPLAY,
+  P_VISIBILITY,
+  P_WHITE_SPACE,
+  P_TEXT_TRANSFORM,
+  P_FONT_WEIGHT,
+  P_FONT_STYLE,
+  P_FONT_SIZE,
+  P_FONT,
+  P_FONT_FAMILY,
+  P_TEXT_DECORATION,
+  P_TEXT_DECORATION_LINE,
+  P_CONTENT,
+  P_LIST_STYLE,
+  P_LIST_STYLE_TYPE,
+  P_POSITION,
+  P_LEFT,
+  P_TOP,
+  P_CLIP,
+  P_CLIP_PATH,
+  P_WIDTH,
+  P_HEIGHT,
+  P_MAX_HEIGHT,
+  P_OVERFLOW,
+  P_OPACITY,
+  P_TEXT_INDENT,
+  P_TEXT_ALIGN,
+  P_CUSTOM, /* --name: a custom property, for var() */
+  P_COUNT
+};
+
+typedef struct {
+  uint16_t prop;
+  uint8_t important;
+  uint32_t name;  /* a custom property's name, in the pool */
+  uint32_t value; /* as written (trimmed, !important gone), in the pool */
+} CSS_DECL;
+
+typedef struct {
+  const SEL_COMPLEX *x;
+  uint32_t order; /* where it is in the sheet */
+  uint32_t decl, ndecl;
+} CSS_RULE;
+
+struct CTUI_WM_CSS_SHEET {
+  CSS_RULE *rules;
+  int nrules, rcap;
+  CSS_DECL *decls;
+  int ndecls, dcap;
+  CTUI_WM_CSS_SEL **sels; /* the selector lists the rules point into */
+  int nsels, scap;
+  CTUI_WM_BUF pool; /* names and values, NUL after each */
+  CTUI_WM_CSS_MEDIA media;
+};
+
+/* a declaration list (a block's inside, a style attribute) into sh's
+ * decls: the first one's index (their count in *n) */
+uint32_t ctui_wm_css_decls(CTUI_WM_CSS_SHEET *sh, const char *s, size_t len,
+                           uint32_t *n);
+/* 1 if a media query list (<style media>'s, @media's) holds for m */
+int ctui_wm_css_media_match(const char *s, size_t n,
+                            const CTUI_WM_CSS_MEDIA *m);
+
+#endif

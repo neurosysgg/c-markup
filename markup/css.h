@@ -1,0 +1,147 @@
+#ifndef CTUI_WM_MARKUP_CSS_H
+#define CTUI_WM_MARKUP_CSS_H
+
+#include "markup/dom.h"
+
+#include <stddef.h>
+
+/* CSS for the terminal (notes/web-subset.md, w1): selectors matched on a
+ * document's element tree (dom.h), stylesheets parsed, and the cascade
+ * that turns both into each element's computed style.
+ *
+ * Selectors: level 4's that mean something without a pointer or a
+ * script -- type, *, #id, .class, [attr] with = ~= |= ^= $= *= (and " i"),
+ * the combinators ' ' > + ~, :root :empty :first-/:last-/:only-child
+ * :nth-child(an+b [of S]) :nth-last-child :*-of-type :not() :is()
+ * :where() :has() :link :any-link :checked :disabled :enabled :required
+ * :optional :lang() :defined :open; :hover, :focus, :visited and the like
+ * parse and never match; ::before/::after (and :before/:after). One
+ * extension for people, not pages: :contains(text) -- the element's text
+ * holds text, any case. */
+
+typedef struct CTUI_WM_CSS_SEL CTUI_WM_CSS_SEL;
+
+/* a selector list parsed; NULL with why in err (cap bytes) */
+CTUI_WM_CSS_SEL *ctui_wm_css_sel_parse(const char *s, char *err, size_t cap);
+void ctui_wm_css_sel_free(CTUI_WM_CSS_SEL *sel);
+
+/* 1 if element node matches one of the list's selectors */
+int ctui_wm_css_sel_match(const CTUI_WM_CSS_SEL *sel, const CTUI_WM_DOM *d,
+                          int node);
+/* every element in root's subtree (root itself too) sel matches, in
+ * document order, into *out (malloc'd; NULL when none): their count, -1
+ * without memory */
+int ctui_wm_css_select(const CTUI_WM_CSS_SEL *sel, const CTUI_WM_DOM *d,
+                       int root, int **out);
+
+/* --- stylesheets --- */
+
+/* what @media asks about: the page's pretend viewport (a terminal's cells
+ * as px: 8 x 16 each, so 80 columns are 640 px -- the mobile side of
+ * most sites' breakpoints, one column, which is what a terminal wants)
+ * and the paper's darkness (prefers-color-scheme). Motion is always
+ * reduced, there's no hover and no fine pointer. */
+typedef struct {
+  int width, height; /* px */
+  int dark;
+} CTUI_WM_CSS_MEDIA;
+
+typedef struct CTUI_WM_CSS_SHEET CTUI_WM_CSS_SHEET;
+
+/* s[0..n) parsed (css-syntax-3's error recovery: what can't be read is
+ * skipped a declaration or a rule at a time), @media / @supports / @layer
+ * evaluated against media (NULL: 640 x 400, light), CSS nesting unfolded;
+ * other at-rules skipped. NULL only without memory. */
+CTUI_WM_CSS_SHEET *ctui_wm_css_sheet_parse(const char *s, size_t n,
+                                           const CTUI_WM_CSS_MEDIA *media);
+void ctui_wm_css_sheet_free(CTUI_WM_CSS_SHEET *sh);
+/* its rules (a selector list counts once per selector) */
+int ctui_wm_css_sheet_rules(const CTUI_WM_CSS_SHEET *sh);
+
+/* --- computed styles: what the terminal honours (notes/web-subset.md,
+ * "has to be honoured" and "cheap and visible") --- */
+
+enum {
+  CTUI_WM_CSS_INLINE = 0, /* inline, inline-block, inline-flex, ... */
+  CTUI_WM_CSS_BLOCK,      /* block, flex, grid, table, flow-root, ... */
+  CTUI_WM_CSS_LIST_ITEM,
+  CTUI_WM_CSS_TABLE_PART, /* table-row, table-cell, ...: the tag decides */
+  CTUI_WM_CSS_CONTENTS,   /* no box of its own, only its children */
+  CTUI_WM_CSS_NONE,
+};
+
+enum { /* white-space */
+       CTUI_WM_CSS_WS_NORMAL = 0,
+       CTUI_WM_CSS_WS_NOWRAP,
+       CTUI_WM_CSS_WS_PRE, /* pre, pre-wrap, break-spaces: kept as written */
+       CTUI_WM_CSS_WS_PRE_LINE,
+};
+
+enum { /* text-transform */
+       CTUI_WM_CSS_TT_NONE = 0,
+       CTUI_WM_CSS_TT_UPPER,
+       CTUI_WM_CSS_TT_LOWER,
+       CTUI_WM_CSS_TT_CAPITALIZE,
+};
+
+enum { /* list-style-type */
+       CTUI_WM_CSS_LIST_DISC = 0,
+       CTUI_WM_CSS_LIST_NONE,
+       CTUI_WM_CSS_LIST_CIRCLE,
+       CTUI_WM_CSS_LIST_SQUARE,
+       CTUI_WM_CSS_LIST_DECIMAL,
+       CTUI_WM_CSS_LIST_LOWER_ALPHA,
+       CTUI_WM_CSS_LIST_UPPER_ALPHA,
+       CTUI_WM_CSS_LIST_LOWER_ROMAN,
+       CTUI_WM_CSS_LIST_UPPER_ROMAN,
+};
+
+enum { /* text-align */
+       CTUI_WM_CSS_ALIGN_START = 0,
+       CTUI_WM_CSS_ALIGN_CENTER,
+       CTUI_WM_CSS_ALIGN_END,
+};
+
+typedef struct {
+  uint8_t display;   /* CTUI_WM_CSS_* above */
+  uint8_t gone;      /* not shown at all: display none, or hidden the ways
+                      * pages hide things from sight but not from screen
+                      * readers (off-screen, clipped to nothing, 1 px or no
+                      * height with overflow hidden), opacity 0 */
+  uint8_t hidden;    /* visibility: hidden / collapse (inherited) */
+  uint8_t ws;        /* white-space (inherited) */
+  uint8_t transform; /* text-transform (inherited) */
+  uint8_t list;      /* list-style-type (inherited) */
+  uint8_t attr;      /* CTUI_ATTR_* from font-weight, -style, -size,
+                      * text-decoration (inherited) */
+  uint8_t mono;      /* font-family ends in monospace (inherited) */
+  uint8_t align;     /* text-align: CTUI_WM_CSS_ALIGN_* (inherited) */
+  float size;        /* font-size in px (inherited; the root's 16); text
+                      * under half a px isn't shown */
+  /* ::before / ::after's content as text, offsets into the styles' text
+   * (0 = none) */
+  uint32_t before, after;
+} CTUI_WM_CSS_STYLE;
+
+typedef struct {
+  CTUI_WM_CSS_STYLE *el; /* per node of the tree (text nodes: their
+                          * parent's) */
+  int n;
+  CTUI_WM_BUF text; /* generated contents, NUL after each; offset 0 = "" */
+} CTUI_WM_CSS_STYLES;
+
+/* the tree's computed styles from the user agent's sheet (HTML's own
+ * look: display, bold, italic, ... per element), sheets (the page's, in
+ * order) and each element's style attribute: 0, or -1 without memory
+ * (out empty) */
+int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
+                        int nsheets, const CTUI_WM_CSS_MEDIA *media,
+                        CTUI_WM_CSS_STYLES *out);
+void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st);
+
+/* the page's own sheet: every <style> in d (media="..." honoured) as one;
+ * NULL if it has none (or without memory) */
+CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
+                                          const CTUI_WM_CSS_MEDIA *media);
+
+#endif
