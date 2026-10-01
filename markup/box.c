@@ -160,9 +160,9 @@ static void inline_sides(const CX *c, const char *s, int16_t *out,
   }
 }
 
-static const char *const styles[] = {"solid", "double", "dashed", "dotted",
-                                     "groove", "ridge", "inset", "outset",
-                                     NULL};
+static const char *const styles[] = {"solid",  "double", "dashed",
+                                     "dotted", "groove", "ridge",
+                                     "inset",  "outset", NULL};
 
 static int is_style(const char *w, int *drawn) {
   for (const char *const *k = styles; *k; k++) {
@@ -456,14 +456,14 @@ void ctui_wm_css_box(const char *const *v, float font,
   }
   if (v[P_JUSTIFY_CONTENT]) {
     const char *j = v[P_JUSTIFY_CONTENT];
-    b->justify = has_word(j, "center")          ? CTUI_WM_CSS_JUSTIFY_CENTER
-                 : has_word(j, "flex-end") || has_word(j, "end") ||
-                         has_word(j, "right")
-                     ? CTUI_WM_CSS_JUSTIFY_END
-                 : has_word(j, "space-between") ? CTUI_WM_CSS_JUSTIFY_BETWEEN
-                 : has_word(j, "space-around") || has_word(j, "space-evenly")
-                     ? CTUI_WM_CSS_JUSTIFY_AROUND
-                     : CTUI_WM_CSS_JUSTIFY_START;
+    b->justify =
+        has_word(j, "center") ? CTUI_WM_CSS_JUSTIFY_CENTER
+        : has_word(j, "flex-end") || has_word(j, "end") || has_word(j, "right")
+            ? CTUI_WM_CSS_JUSTIFY_END
+        : has_word(j, "space-between") ? CTUI_WM_CSS_JUSTIFY_BETWEEN
+        : has_word(j, "space-around") || has_word(j, "space-evenly")
+            ? CTUI_WM_CSS_JUSTIFY_AROUND
+            : CTUI_WM_CSS_JUSTIFY_START;
   }
   if (v[P_ALIGN_ITEMS]) {
     const char *a = v[P_ALIGN_ITEMS];

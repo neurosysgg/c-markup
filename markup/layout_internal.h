@@ -33,7 +33,6 @@ typedef struct {
   MU_MEMO *memo;
 } MU_LAY;
 
-
 /* the width a table lays its cells out at to see how wide they are; what
  * is laid out wider than half of it is being measured (nothing centred,
  * no rules drawn across) */

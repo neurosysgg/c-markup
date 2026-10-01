@@ -183,7 +183,8 @@ static void edge(MU_OUT *o, int lead, const char *l, int mid, const char *r) {
  * their paddings up -- and a box too narrow for its sides draws its
  * content alone. Vertical margins aren't drawn (the blank line between
  * blocks stands for them), vertical padding only inside a border. */
-void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
+void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                        int width) {
   const CTUI_WM_CSS_BOX *b = &n->box;
   int measuring = MEASURING(width);
   int cap = measuring ? 64 : width / 10 > 2 ? width / 10 : 2;
@@ -230,7 +231,8 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width)
   int pl = side[0][2], pr = side[1][2];
   int inner = w - bl - br - pl - pr;
   /* too narrow for its sides, unless all of it fits (a tag, a badge) */
-  if (inner < 8 && (inner < 1 || (!measuring && ctui_wm_markup_natural(L, n) > w))) {
+  if (inner < 8 &&
+      (inner < 1 || (!measuring && ctui_wm_markup_natural(L, n) > w))) {
     bl = br = bt = bb = pl = pr = 0;
     inner = w;
   }
@@ -265,7 +267,8 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width)
   const char *dl = b->round ? "╰" : "└", *dr = b->round ? "╯" : "┘";
   int mid = pl + inner + pr;
   if (bt) {
-    edge(o, lead, bl ? (full ? tl : "─") : NULL, mid, br ? (full ? tr : "─") : NULL);
+    edge(o, lead, bl ? (full ? tl : "─") : NULL, mid,
+         br ? (full ? tr : "─") : NULL);
   }
   for (int i = -pt; i < sub.nlines + pb; i++) {
     int has = i >= 0 && i < sub.nlines;
@@ -304,7 +307,8 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width)
     }
   }
   if (bb) {
-    edge(o, lead, bl ? (full ? dl : "─") : NULL, mid, br ? (full ? dr : "─") : NULL);
+    edge(o, lead, bl ? (full ? dl : "─") : NULL, mid,
+         br ? (full ? dr : "─") : NULL);
   }
   ctui_wm_markup_out_free(&sub);
 }
@@ -364,8 +368,9 @@ static int item_cmp(const void *a, const void *b) {
 /* items[0..k) laid out at their widths side by side, gap columns between
  * (and lead before) -- their lines zipped like a table's cells, each
  * item's aligned in the row (align-items) */
-static void flex_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, const ITEM *it,
-                     int k, int lead, const int *gaps, int measure) {
+static void flex_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                     const ITEM *it, int k, int lead, const int *gaps,
+                     int measure) {
   MU_OUT *sub = k > 0 ? calloc((size_t)k, sizeof *sub) : NULL;
   if (!sub) {
     return;
@@ -379,9 +384,10 @@ static void flex_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, const ITEM *i
     ctui_wm_markup_line_new(o, 0);
     spaces(o, lead, CTUI_WM_MARKUP_TEXT);
     for (int i = 0; i < k; i++) {
-      int top = n->box.align == CTUI_WM_CSS_ITEMS_CENTER ? (h - sub[i].nlines) / 2
-                : n->box.align == CTUI_WM_CSS_ITEMS_END  ? h - sub[i].nlines
-                                                         : 0;
+      int top = n->box.align == CTUI_WM_CSS_ITEMS_CENTER
+                    ? (h - sub[i].nlines) / 2
+                : n->box.align == CTUI_WM_CSS_ITEMS_END ? h - sub[i].nlines
+                                                        : 0;
       int at = li - top, lw = 0;
       if (at >= 0 && at < sub[i].nlines) {
         ctui_wm_markup_copy_line(o, &sub[i], at);
@@ -412,7 +418,8 @@ static void flex_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, const ITEM *i
  * is under a column here more often than not. No item gets less than its
  * widest word (a flex item's automatic minimum); when those don't fit
  * side by side, they go one under another. */
-void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
+void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                         int width) {
   int k = 0;
   ITEM *it = malloc(sizeof *it * (size_t)(n->nkids ? n->nkids : 1));
   int *gaps = malloc(sizeof *gaps * (size_t)(n->nkids ? n->nkids : 1));
@@ -490,8 +497,8 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width
           int give = -1;
           for (int j = 0; j < m; j++) {
             if (nat[j] > it[a + j].nat &&
-                (give < 0 || nat[j] - it[a + j].nat >
-                                 nat[give] - it[a + give].nat)) {
+                (give < 0 ||
+                 nat[j] - it[a + j].nat > nat[give] - it[a + give].nat)) {
               give = j;
             }
           }
