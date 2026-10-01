@@ -355,6 +355,12 @@ static const char *const props[P_COUNT] = {
     [P_TEXT_INDENT] = "text-indent",
     [P_TEXT_ALIGN] = "text-align",
     [P_QUOTES] = "quotes",
+    [P_COLOR] = "color",
+    [P_BACKGROUND_COLOR] = "background-color",
+    [P_BACKGROUND] = "background",
+    [P_COUNTER_RESET] = "counter-reset",
+    [P_COUNTER_INCREMENT] = "counter-increment",
+    [P_COUNTER_SET] = "counter-set",
 };
 
 /* nesting and at-rules deeper than this are skipped */

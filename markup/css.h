@@ -102,6 +102,20 @@ enum { /* text-align */
        CTUI_WM_CSS_ALIGN_END,
 };
 
+/* what an author's colour says once the page is drawn in the terminal's
+ * own colours (notes/web-subset.md: close to the system theme): nothing,
+ * fainter than the page's text, or a hue the theme has a colour for */
+enum {
+  CTUI_WM_CSS_HUE_NONE = 0,
+  CTUI_WM_CSS_HUE_DIM,
+  CTUI_WM_CSS_HUE_RED,
+  CTUI_WM_CSS_HUE_YELLOW, /* orange too */
+  CTUI_WM_CSS_HUE_GREEN,
+  CTUI_WM_CSS_HUE_CYAN,
+  CTUI_WM_CSS_HUE_BLUE,
+  CTUI_WM_CSS_HUE_MAGENTA, /* purple too */
+};
+
 typedef struct {
   uint8_t display;   /* CTUI_WM_CSS_* above */
   uint8_t gone;      /* not shown at all: display none, or hidden the ways
@@ -118,6 +132,13 @@ typedef struct {
   uint8_t align;     /* text-align: CTUI_WM_CSS_ALIGN_* (inherited) */
   float size;        /* font-size in px (inherited; the root's 16); text
                       * under half a px isn't shown */
+  uint32_t color;    /* color as 0xRRGGBB (inherited; black at the root) */
+  /* the paper behind it: the nearest background-color, those over it
+   * blended in (0xRRGGBB; white at the root) */
+  uint32_t bg;
+  /* what its colour says (CTUI_WM_CSS_HUE_*), the page's own ink -- the
+   * colour most of its text has, code aside -- saying nothing */
+  uint8_t hue;
   /* ::before / ::after's content as text, offsets into the styles' text
    * (0 = none) */
   uint32_t before, after;
@@ -138,6 +159,24 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
                         int nsheets, const CTUI_WM_CSS_MEDIA *media,
                         CTUI_WM_CSS_STYLES *out);
 void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st);
+
+/* --- colours (color.c) --- */
+
+/* a CSS colour in v -- a name, #rgb[a] / #rrggbb[aa], rgb[a](), hsl[a](),
+ * hwb(), oklab(), oklch(), light-dark() (by dark), transparent,
+ * currentcolor (cur), Canvas / CanvasText; HTML's hex without '#' too
+ * (bgcolor="FFFFFF") -- into *rgb (0xRRGGBB) and *alpha (0-255): 1, or 0
+ * if v isn't one read. any: the first colour among other words (the
+ * background shorthand's, a gradient's first), else v has to start with
+ * it. */
+int ctui_wm_css_color(const char *v, int any, uint32_t cur, int dark,
+                      uint32_t *rgb, int *alpha);
+/* over (alpha 0-255) blended onto under */
+uint32_t ctui_wm_css_blend(uint32_t over, int alpha, uint32_t under);
+/* what text in rgb on the paper bg says, body being the page's own text
+ * colour (that one says nothing): a grey fainter than body's on bg is
+ * CTUI_WM_CSS_HUE_DIM, another grey nothing, a colour its hue */
+int ctui_wm_css_hue(uint32_t rgb, uint32_t bg, uint32_t body);
 
 /* the page's own sheet: every <style> in d (media="..." honoured) as one;
  * NULL if it has none (or without memory) */

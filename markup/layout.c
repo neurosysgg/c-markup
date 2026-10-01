@@ -47,7 +47,7 @@ static void line_new(OUT *o, int fill) {
 
 /* a run of the model's span (its index; -1 = the layout's own marks) */
 static void run_span(OUT *o, const char *s, size_t n, int role, int attr,
-                     int link, int32_t span) {
+                     int hue, int link, int32_t span) {
   if (n == 0) {
     return;
   }
@@ -60,8 +60,8 @@ static void run_span(OUT *o, const char *s, size_t n, int role, int attr,
   CTUI_WM_MARKUP_LINE *line = &o->lines[o->nlines - 1];
   CTUI_WM_MARKUP_RUN *last = line->nrun ? &o->runs[o->nruns - 1] : NULL;
   ctui_wm_buf_add(&o->text, s, n);
-  if (last && last->role == role && last->attr == attr && last->link == link &&
-      last->off + last->len == o->text.len - n) {
+  if (last && last->role == role && last->attr == attr && last->hue == hue &&
+      last->link == link && last->off + last->len == o->text.len - n) {
     last->len += (uint32_t)n;
     if (span >= 0) {
       last->span = span;
@@ -82,6 +82,7 @@ static void run_span(OUT *o, const char *s, size_t n, int role, int attr,
       .len = (uint32_t)n,
       .role = (uint8_t)role,
       .attr = (uint8_t)attr,
+      .hue = (uint8_t)hue,
       .link = (int16_t)link,
       .span = span,
   };
@@ -90,7 +91,7 @@ static void run_span(OUT *o, const char *s, size_t n, int role, int attr,
 
 static void run_add(OUT *o, const char *s, size_t n, int role, int attr,
                     int link) {
-  run_span(o, s, n, role, attr, link, -1);
+  run_span(o, s, n, role, attr, 0, link, -1);
 }
 
 static void repeat(OUT *o, const char *s, int times, int role) {
@@ -104,8 +105,8 @@ static void copy_line(OUT *dst, const OUT *src, int li) {
   const CTUI_WM_MARKUP_LINE *l = &src->lines[li];
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
     const CTUI_WM_MARKUP_RUN *x = &src->runs[r];
-    run_span(dst, src->text.s + x->off, x->len, x->role, x->attr, x->link,
-             x->span);
+    run_span(dst, src->text.s + x->off, x->len, x->role, x->attr, x->hue,
+             x->link, x->span);
   }
   if (dst->nlines && l->fill) {
     dst->lines[dst->nlines - 1].fill = l->fill;
@@ -184,7 +185,8 @@ typedef struct {
 static void seg_emit(WRAP *w, const SEG *g) {
   int32_t span = (int32_t)(g->sp - w->spans);
   if (w->col + g->w <= w->width) {
-    run_span(w->o, g->s, g->n, g->sp->role, g->sp->attr, g->sp->link, span);
+    run_span(w->o, g->s, g->n, g->sp->role, g->sp->attr, g->sp->hue,
+             g->sp->link, span);
     w->col += g->w;
     return;
   }
@@ -200,7 +202,8 @@ static void seg_emit(WRAP *w, const SEG *g) {
       line_new(w->o, 0);
       w->col = 0;
     }
-    run_span(w->o, g->s + i, k, g->sp->role, g->sp->attr, g->sp->link, span);
+    run_span(w->o, g->s + i, k, g->sp->role, g->sp->attr, g->sp->hue,
+             g->sp->link, span);
     w->col += cw;
     i += k;
   }
@@ -214,8 +217,8 @@ static void word_flush(WRAP *w) {
     int sp = w->space != NULL;
     if (w->col + sp + w->word_w <= w->width) {
       if (sp) {
-        run_span(w->o, " ", 1, w->space->role, w->space->attr, w->space->link,
-                 (int32_t)(w->space - w->spans));
+        run_span(w->o, " ", 1, w->space->role, w->space->attr, w->space->hue,
+                 w->space->link, (int32_t)(w->space - w->spans));
         w->col++;
       }
     } else if (sp || w->word_w <= w->width) {
@@ -321,9 +324,11 @@ static void prefixed(OUT *o, const OUT *sub, const char *first,
 static void code(OUT *o, const MU_NODE *n, int width) {
   const char *s = n->text.s ? n->text.s : "";
   size_t len = n->text.s ? n->text.len : 0;
+  size_t skip = 0; /* bytes of n->text before s (for its hues) */
   if (len && s[0] == '\n' && !n->fence) {
     s++; /* <pre>'s first line break isn't its */
     len--;
+    skip = 1;
   }
   while (len && (s[len - 1] == '\n' || s[len - 1] == ' ')) {
     len--;
@@ -352,7 +357,9 @@ static void code(OUT *o, const MU_NODE *n, int width) {
         run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
         col = 0;
       }
-      run_add(o, s + i, k, CTUI_WM_MARKUP_CODE, 0, -1);
+      size_t at = skip + i;
+      int hue = at < n->hues.len ? (unsigned char)n->hues.s[at] : 0;
+      run_span(o, s + i, k, CTUI_WM_MARKUP_CODE, 0, hue, -1, -1);
       col += cw;
       i += k;
     }
@@ -799,6 +806,13 @@ static int *anchor_lines(const CTUI_WM_MARKUP *m, const OUT *o,
     al[a] = span_line(top, o->nlines, m->anchor_span[a]);
   }
   return al;
+}
+
+int ctui_wm_markup_hue_role(int hue) {
+  return hue == CTUI_WM_CSS_HUE_DIM ? CTUI_WM_MARKUP_DIM
+         : hue >= CTUI_WM_CSS_HUE_RED && hue <= CTUI_WM_CSS_HUE_MAGENTA
+             ? CTUI_WM_MARKUP_RED + hue - CTUI_WM_CSS_HUE_RED
+             : CTUI_WM_MARKUP_TEXT;
 }
 
 const CTUI_WM_DOM *ctui_wm_markup_dom(const CTUI_WM_MARKUP *m) {

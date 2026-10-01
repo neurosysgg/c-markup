@@ -33,6 +33,7 @@ typedef struct {
    * and whether newlines break (white-space: pre-line) */
   const CTUI_WM_CSS_STYLES *st;
   int css_attr;
+  int css_hue; /* the text's colour, CTUI_WM_CSS_HUE_* */
   int mono;
   int preline;
   int role;     /* a role the next text takes over all (-1 none) */
@@ -128,8 +129,24 @@ static void add_text(H *h, const char *s, size_t n) {
              : h->link >= 0   ? CTUI_WM_MARKUP_LINK
              : h->marking > 0 ? CTUI_WM_MARKUP_MARK
                               : h->leaf_role;
-  ctui_wm_markup_span(h->m, s, n, role, attr, h->link);
+  ctui_wm_markup_span_hue(h->m, s, n, role, attr, h->link, h->css_hue);
   h->space = s[n - 1] == ' ';
+}
+
+/* s[0..n) into the open <pre>, in the text's colour */
+static void code_add(H *h, const char *s, size_t n) {
+  MU_NODE *c = h->code;
+  if (h->css_hue && !c->hues.s) {
+    ctui_wm_buf_add(&c->hues, "", 0);
+    for (size_t k = 0; k < c->text.len; k++) {
+      ctui_wm_buf_add(&c->hues, "", 1);
+    }
+  }
+  ctui_wm_buf_add(&c->text, s, n);
+  for (size_t k = 0; c->hues.s && k < n; k++) {
+    char hue = (char)h->css_hue;
+    ctui_wm_buf_add(&c->hues, &hue, 1);
+  }
 }
 
 /* text between tags: entities decoded; white space collapsed, or kept
@@ -141,10 +158,10 @@ static void text(H *h, const char *s, size_t n) {
     size_t k = s[i] == '&' ? ctui_wm_markup_entity(s + i, n - i, ent) : 0;
     if (h->code) {
       if (k) {
-        ctui_wm_buf_add(&h->code->text, ent, strlen(ent));
+        code_add(h, ent, strlen(ent));
         i += k;
       } else if (s[i] != '\r') {
-        ctui_wm_buf_add(&h->code->text, s + i, 1);
+        code_add(h, s + i, 1);
         i++;
       } else {
         i++;
@@ -719,6 +736,7 @@ static void el_open(H *h, const CTUI_WM_DOM *d, int e, int mode) {
   h->sub += !strcmp(nm, "sub");
   if (!st->hidden) {
     h->css_attr = st->attr;
+    h->css_hue = st->hue;
     if (!strcmp(nm, "button")) {
       if (!h->space && h->leaf) {
         add_text(h, " ", 1);
@@ -734,6 +752,7 @@ static void el_close(H *h, const CTUI_WM_DOM *d, int e, int mode) {
   const char *nm = ctui_wm_dom_name(d, e);
   if (h->st && !h->st->el[e].hidden) {
     h->css_attr = h->st->el[e].attr;
+    h->css_hue = h->st->el[e].hue;
     generated(h, h->st->el[e].after);
     if (!strcmp(nm, "button")) {
       word(h, " ]", 2, CTUI_WM_MARKUP_MARK);
@@ -808,6 +827,7 @@ static void el_text(H *h, const CTUI_WM_DOM *d, int e) {
     return;
   }
   h->css_attr = st->attr;
+  h->css_hue = st->hue;
   h->align = st->align;
   if (h->leaf && h->leaf->nsp == 0 && h->m->nspans == h->leaf->sp) {
     /* a leaf opened empty (a heading's tag) takes its text's alignment */

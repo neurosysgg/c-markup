@@ -816,6 +816,73 @@ static void test_w0(void) {
                    n, line(0), line(2), line(5));
 }
 
+static void test_colours(void) {
+  html("<style>body{color:#222} .e{color:#c00} .m{color:#888}</style>"
+       "<p>ok <span class=e>bad</span> <span class=m>aside</span> "
+       "<a class=e href=x>link</a> and the rest of the text</p>"
+       "<pre><span style=\"color:#008000\">green</span> code</pre>",
+       60);
+  CTUI_TEST_ASSERT(run_of(0, "ok")->hue == 0 &&
+                       run_of(0, "bad")->hue == CTUI_WM_CSS_HUE_RED &&
+                       run_of(0, "aside")->hue == CTUI_WM_CSS_HUE_DIM &&
+                       run_of(0, "link")->role == CTUI_WM_MARKUP_LINK,
+                   "runs carry their hue: %d %d %d", run_of(0, "ok")->hue,
+                   run_of(0, "bad")->hue, run_of(0, "aside")->hue);
+  CTUI_TEST_ASSERT(run_of(2, "green")->hue == CTUI_WM_CSS_HUE_GREEN &&
+                       run_of(2, "green")->role == CTUI_WM_MARKUP_CODE &&
+                       run_of(2, "code")->hue == 0,
+                   "code keeps its role, coloured (%d %d %d, %d lines: [%s])",
+                   run_of(2, "green")->hue, run_of(2, "green")->role,
+                   run_of(2, "code")->hue, g_l.nlines, line(2));
+  CTUI_TEST_ASSERT(
+      ctui_wm_markup_hue_role(CTUI_WM_CSS_HUE_DIM) == CTUI_WM_MARKUP_DIM &&
+          ctui_wm_markup_hue_role(CTUI_WM_CSS_HUE_RED) == CTUI_WM_MARKUP_RED &&
+          ctui_wm_markup_hue_role(CTUI_WM_CSS_HUE_MAGENTA) ==
+              CTUI_WM_MARKUP_MAGENTA &&
+          ctui_wm_markup_hue_role(0) == CTUI_WM_MARKUP_TEXT,
+      "hues to roles");
+  md("# Hi\n\nplain *text*\n", 40);
+  CTUI_TEST_ASSERT(run_of(2, "plain")->hue == 0, "markdown has none");
+
+  /* drawn: the theme's colour for text, a link keeps its own */
+  CTUI_COMPOSITOR *comp = ctui_compositor_create(2, 30);
+  CTUI_WM_MARKUP_VIEW v = {0};
+  CTUI_WIDGET w =
+      ctui_widget_make(0, 0, 30, 2, &v, ctui_wm_markup_view_render, NULL);
+  ctui_widget_init(&w, comp);
+  const char *s = "<style>.e{color:red}</style><p>a <b class=e>b</b> "
+                  "<a class=e href=u>c</a> <code class=e>d</code> plain</p>";
+  ctui_wm_markup_view_set(&v, ctui_wm_markup_html(s, strlen(s)));
+  ctui_compositor_clear(comp);
+  ctui_wm_markup_view_render(&w, comp);
+  CTUI_TEST_ASSERT(comp->cells[0].fg != CTUI_COLOR_RED &&
+                       comp->cells[2].fg == CTUI_COLOR_RED &&
+                       comp->cells[2].attr & CTUI_ATTR_BOLD &&
+                       comp->cells[4].fg == CTUI_COLOR_BLUE &&
+                       comp->cells[6].color_mode == CTUI_COLOR_MODE_256 &&
+                       comp->cells[6].fg == 1 && comp->cells[6].bg == 236,
+                   "drawn: text red, the link blue, code red on its panel "
+                   "(%d %d %d/%d)",
+                   comp->cells[2].fg, comp->cells[4].fg, comp->cells[6].fg,
+                   comp->cells[6].bg);
+  CTUI_CELL roles[CTUI_WM_MARKUP_ROLES];
+  for (int r = 0; r < CTUI_WM_MARKUP_ROLES; r++) {
+    roles[r] =
+        (CTUI_CELL){.color_mode = CTUI_COLOR_MODE_RGB, .fg_r = 200, .bg_r = 10};
+  }
+  roles[CTUI_WM_MARKUP_RED].fg_r = 230;
+  roles[CTUI_WM_MARKUP_RED].fg_g = 120;
+  roles[CTUI_WM_MARKUP_RED].bg_r = 99; /* only its foreground counts */
+  v.roles = roles;
+  ctui_compositor_clear(comp);
+  ctui_wm_markup_view_render(&w, comp);
+  CTUI_TEST_ASSERT(comp->cells[2].fg_r == 230 && comp->cells[2].fg_g == 120 &&
+                       comp->cells[2].bg_r == 10 && comp->cells[0].fg_r == 200,
+                   "a look's roles: the hue's ink on the page's paper");
+  ctui_wm_markup_view_free(&v);
+  ctui_compositor_free(comp);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_blocks();
@@ -832,6 +899,7 @@ int main(void) {
   test_w0();
   test_fuzzed();
   test_view();
+  test_colours();
   md("", 10);
   CTUI_TEST_ASSERT(g_l.nlines == 0, "an empty text, no lines");
   ctui_wm_markup_lines_free(&g_l);

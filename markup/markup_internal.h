@@ -45,16 +45,19 @@ struct MU_NODE {
   int nkids, cap;
   int open;
   CTUI_WM_BUF text; /* code: its lines; md, while parsing: a leaf's */
-  int sp, nsp;      /* a leaf's spans in the document's */
-  int level;        /* heading: 1-6; quote (text.c): its depth, coloured */
-  int ordered;      /* list */
-  long start;       /* ordered list: the first number */
-  char marker;      /* md list: '-', '+', '*', or '.' / ')' after a number */
-  int loose;        /* list: blank lines between its items */
-  int indent;       /* md item: its content's column */
-  int task;         /* item: -1 none, 0 [ ], 1 [x] */
-  int alert;        /* quote: 0, or a CTUI_WM_MARKUP_NOTE.. role */
-  char fence;       /* md code: '`' / '~', 0 = indented */
+  /* HTML code: a CTUI_WM_CSS_HUE_* per byte of text, once one isn't 0
+   * (those before it 0) */
+  CTUI_WM_BUF hues;
+  int sp, nsp; /* a leaf's spans in the document's */
+  int level;   /* heading: 1-6; quote (text.c): its depth, coloured */
+  int ordered; /* list */
+  long start;  /* ordered list: the first number */
+  char marker; /* md list: '-', '+', '*', or '.' / ')' after a number */
+  int loose;   /* list: blank lines between its items */
+  int indent;  /* md item: its content's column */
+  int task;    /* item: -1 none, 0 [ ], 1 [x] */
+  int alert;   /* quote: 0, or a CTUI_WM_MARKUP_NOTE.. role */
+  char fence;  /* md code: '`' / '~', 0 = indented */
   int fence_len, fence_indent;
   char info[32];                    /* code: its language */
   int ncols;                        /* table */
@@ -72,6 +75,7 @@ typedef struct {
   uint8_t role, attr;
   int16_t link; /* -1 none */
   uint8_t brk;  /* a hard line break (no text) */
+  uint8_t hue;  /* CTUI_WM_CSS_HUE_* (html.c's) */
 } MU_SPAN;
 
 typedef struct {
@@ -119,6 +123,9 @@ int ctui_wm_markup_leaf(CTUI_WM_MARKUP *m);
  * matches) */
 void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n, int role,
                          int attr, int link);
+/* the same in a CSS colour's hue (CTUI_WM_CSS_HUE_*) */
+void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
+                             int role, int attr, int link, int hue);
 void ctui_wm_markup_break(CTUI_WM_MARKUP *m);
 /* a link's index (URL s[0..n)), -1 without memory or past INT16_MAX */
 int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n);

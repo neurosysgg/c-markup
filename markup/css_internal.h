@@ -157,6 +157,12 @@ enum {
   P_TEXT_INDENT,
   P_TEXT_ALIGN,
   P_QUOTES,
+  P_COLOR,
+  P_BACKGROUND_COLOR,
+  P_BACKGROUND,
+  P_COUNTER_RESET,
+  P_COUNTER_INCREMENT,
+  P_COUNTER_SET,
   P_CUSTOM, /* --name: a custom property, for var() */
   P_COUNT
 };
@@ -195,5 +201,38 @@ uint32_t ctui_wm_css_decls(CTUI_WM_CSS_SHEET *sh, const char *s, size_t len,
 /* 1 if a media query list (<style media>'s, @media's) holds for m */
 int ctui_wm_css_media_match(const char *s, size_t n,
                             const CTUI_WM_CSS_MEDIA *m);
+
+/* --- content.c: generated content, CSS counters along the cascade's walk
+ * --- */
+
+typedef struct {
+  char name[64];
+  long v;
+  int scope; /* the node whose subtree it covers */
+} CSS_COUNTER;
+
+typedef struct {
+  CSS_COUNTER *c; /* in scope, outermost first */
+  int n, cap;
+} CSS_COUNTERS;
+
+/* element e reached in document order: the counters out of its scope gone */
+void ctui_wm_css_counters_enter(CSS_COUNTERS *k, const CTUI_WM_DOM *d, int e);
+/* counter-reset, -increment, -set's values (NULL: not set) applied, new
+ * instances covering scope's subtree */
+void ctui_wm_css_counters_apply(CSS_COUNTERS *k, int scope, const char *reset,
+                                const char *incr, const char *set);
+/* counter(name, style) (sep NULL) or counters(name, sep, style) as text,
+ * appended to out; style NULL: decimal */
+void ctui_wm_css_counter_text(const CSS_COUNTERS *k, const char *name,
+                              const char *sep, const char *style,
+                              CTUI_WM_BUF *out);
+/* ::before / ::after's content value v as text into out (appended): 1 if
+ * there is some. node: the element (attr()); quotes: its quotes value,
+ * depth: quotes open around it; *opened: 1 if it opens a quote; k: the
+ * counters in scope */
+int ctui_wm_css_content(const char *v, const CTUI_WM_DOM *d, int node,
+                        const char *quotes, int depth, int *opened,
+                        const CSS_COUNTERS *k, CTUI_WM_BUF *out);
 
 #endif

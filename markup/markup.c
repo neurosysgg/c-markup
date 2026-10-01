@@ -52,6 +52,7 @@ void ctui_wm_markup_node_free(MU_NODE *n) {
   }
   free(n->kids);
   free(n->text.s);
+  free(n->hues.s);
   free(n);
 }
 
@@ -110,12 +111,17 @@ int ctui_wm_markup_leaf(CTUI_WM_MARKUP *m) {
 
 void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n, int role,
                          int attr, int link) {
+  ctui_wm_markup_span_hue(m, s, n, role, attr, link, 0);
+}
+
+void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
+                             int role, int attr, int link, int hue) {
   if (n == 0) {
     return;
   }
   MU_SPAN *last = m->nspans > m->leaf ? &m->spans[m->nspans - 1] : NULL;
   int join = last && !last->brk && !m->nojoin && last->role == role &&
-             last->attr == attr && last->link == link &&
+             last->attr == attr && last->link == link && last->hue == hue &&
              last->off + last->len == m->text.len;
   m->nojoin = 0;
   ctui_wm_buf_add(&m->text, s, n);
@@ -129,7 +135,8 @@ void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n, int role,
                     .len = (uint32_t)n,
                     .role = (uint8_t)role,
                     .attr = (uint8_t)attr,
-                    .link = (int16_t)link};
+                    .link = (int16_t)link,
+                    .hue = (uint8_t)hue};
   }
 }
 

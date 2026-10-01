@@ -88,7 +88,8 @@ typedef struct {
   int npool, cpool; /* in the current block */
   VAR **blocks;
   int nblocks;
-  float base; /* body's font size */
+  float base;       /* body's font size */
+  CSS_COUNTERS cnt; /* in scope where the walk is */
   int failed;
 } CX;
 
@@ -400,104 +401,6 @@ static float font_size(const char *v, float parent,
   return length(&t, parent, m, &px) ? px : parent;
 }
 
-/* the open (or close) quote at depth from a quotes value (NULL / "auto":
- * the typographic ones, the inner pair from the second level on) into buf */
-static const char *quote_at(const char *quotes, int depth, int close, char *buf,
-                            size_t cap) {
-  static const char *const dflt[2][2] = {{"“", "”"}, {"‘", "’"}};
-  if (!quotes || !*quotes) {
-    return dflt[depth > 0][close];
-  }
-  CSS_LEX lx = {.s = quotes, .n = strlen(quotes)};
-  CSS_TOK t;
-  int n = 0, want = -1;
-  /* the strings in pairs; past the last pair, the last again */
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
-    if (t.type == CSS_IDENT) {
-      return kw(quotes, "none") ? "" : dflt[depth > 0][close];
-    }
-    if (t.type != CSS_STRING) {
-      continue;
-    }
-    if (n / 2 <= depth && n % 2 == close) {
-      snprintf(buf, cap, "%s", t.v);
-      want = n;
-    }
-    n++;
-  }
-  return want >= 0 && n % 2 == 0 ? buf : "";
-}
-
-/* ::before / ::after's content as text into out (appended): 1 if there
- * is some. quotes: the element's quotes value, depth: quotes open around
- * it; *opened: 1 if it opens a quote */
-static int content(const char *v, const CTUI_WM_DOM *d, int node,
-                   const char *quotes, int depth, int *opened,
-                   CTUI_WM_BUF *out) {
-  CSS_LEX lx = {.s = v, .n = strlen(v)};
-  CSS_TOK t;
-  size_t start = out->len;
-  char q[sizeof t.v];
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
-    const char *add = NULL;
-    if (t.type == CSS_STRING) {
-      add = t.v;
-    } else if (t.type == CSS_IDENT) {
-      if (!strcasecmp(t.v, "none") || !strcasecmp(t.v, "normal")) {
-        out->len = start;
-        return 0;
-      }
-      int open = !strcasecmp(t.v, "open-quote");
-      int close = !strcasecmp(t.v, "close-quote");
-      if (open || close) {
-        add =
-            quote_at(quotes, depth > 0 ? depth - close : 0, close, q, sizeof q);
-      }
-      *opened |= open || !strcasecmp(t.v, "no-open-quote");
-    } else if (t.type == CSS_FUNCTION) {
-      if (!strcasecmp(t.v, "attr")) {
-        CSS_TOK a;
-        ctui_wm_css_skip_ws(&lx);
-        if (ctui_wm_css_lex(&lx, &a) == CSS_IDENT) {
-          for (char *c = a.v; *c; c++) {
-            *c = (char)tolower((unsigned char)*c);
-          }
-          add = ctui_wm_dom_attr(d, node, a.v);
-        }
-      }
-      ctui_wm_css_skip_block(&lx, CSS_RPAREN);
-    } else if (t.type == CSS_DELIM && t.delim == '/') {
-      break; /* the alternative text after it: not shown */
-    }
-    if (!add) {
-      continue;
-    }
-    /* icon fonts' private-use glyphs mean nothing here */
-    for (const char *c = add; *c;) {
-      uint32_t cp;
-      int k = ctui_utf8_decode(c, &cp);
-      if (k <= 0) {
-        break;
-      }
-      if (!((cp >= 0xe000 && cp <= 0xf8ff) || cp >= 0xf0000)) {
-        ctui_wm_buf_add(out, c, (size_t)k);
-      }
-      c += k;
-    }
-  }
-  int any = 0;
-  for (size_t i = start; i < out->len; i++) {
-    any |= out->s[i] != ' ' && out->s[i] != '\n' && out->s[i] != '\t';
-  }
-  if (!any) {
-    out->len = start;
-    if (out->s) {
-      out->s[start] = '\0';
-    }
-  }
-  return any;
-}
-
 /* the words for one target of an element (the element or a
  * pseudo-element) put into their cascade order and applied */
 typedef struct {
@@ -522,10 +425,22 @@ static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
     return;
   }
   const char *v = sh->pool.s + dl->value;
+  /* a shorthand sets its longhands: those before it lose */
+  static const int longhands[][6] = {
+      {P_LIST_STYLE, P_LIST_STYLE_TYPE, -1},
+      {P_FONT, P_FONT_WEIGHT, P_FONT_STYLE, P_FONT_SIZE, P_FONT_FAMILY, -1},
+      {P_TEXT_DECORATION, P_TEXT_DECORATION_LINE, -1},
+      {P_BACKGROUND, P_BACKGROUND_COLOR, -1}};
   if (dl->prop == P_CUSTOM) {
     *vars = var_new(c, sh->pool.s + dl->name, v, *vars);
-  } else {
-    w->win[dl->prop] = v;
+    return;
+  }
+  w->win[dl->prop] = v;
+  for (size_t i = 0; i < sizeof longhands / sizeof *longhands; i++) {
+    for (int k = 1; longhands[i][0] == (int)dl->prop && longhands[i][k] >= 0;
+         k++) {
+      w->win[longhands[i][k]] = NULL;
+    }
   }
 }
 
@@ -548,6 +463,25 @@ static void quotes_set(CX *c, int e, const char *v, const VAR *vars) {
     c->quotes[e] = c->qtext.s ? (uint32_t)at : 0;
   }
   free(sub.s);
+}
+
+/* counter-reset, -increment, -set from w applied, new ones covering
+ * scope's subtree */
+static void counters(CX *c, const WORDS *w, const VAR *vars, int scope) {
+  CTUI_WM_BUF sub[3] = {{0}, {0}, {0}};
+  const char *v[3];
+  for (int i = 0; i < 3; i++) {
+    v[i] = w->win[P_COUNTER_RESET + i];
+    if (v[i] && strstr(v[i], "var(")) {
+      v[i] = subst(v[i], vars, &sub[i], 0) == 0 ? sub[i].s : NULL;
+    }
+  }
+  if (v[0] || v[1] || v[2]) {
+    ctui_wm_css_counters_apply(&c->cnt, scope, v[0], v[1], v[2]);
+  }
+  for (int i = 0; i < 3; i++) {
+    free(sub[i].s);
+  }
 }
 
 /* --- per element --- */
@@ -696,6 +630,20 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
       }
     }
   }
+  /* the paper first (a translucent one over its parent's), then the ink
+   * on it; the longhand over the shorthand */
+  uint32_t rgb;
+  int alpha;
+  const char *bg =
+      v[P_BACKGROUND_COLOR] ? v[P_BACKGROUND_COLOR] : v[P_BACKGROUND];
+  if (bg && ctui_wm_css_color(bg, bg == v[P_BACKGROUND], parent->color, m->dark,
+                              &rgb, &alpha)) {
+    st->bg = ctui_wm_css_blend(rgb, alpha, parent->bg);
+  }
+  if (v[P_COLOR] &&
+      ctui_wm_css_color(v[P_COLOR], 0, parent->color, m->dark, &rgb, &alpha)) {
+    st->color = ctui_wm_css_blend(rgb, alpha, st->bg);
+  }
   if (!strcmp(ctui_wm_dom_name(c->d, e), "body") && c->base == 0) {
     c->base = st->size > 0 ? st->size : 16;
   }
@@ -815,6 +763,69 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   }
 }
 
+/* each element's hue (what its colour says) against the page's own ink:
+ * the colour most of its shown text has, code aside (wrapper elements set
+ * it as often as body does) */
+static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
+  enum { MAX_INKS = 64 };
+  uint32_t ink[MAX_INKS];
+  size_t bytes[MAX_INKS];
+  int n = 0, most = -1;
+  for (int e = 1; e < d->nnodes; e++) {
+    const CTUI_WM_CSS_STYLE *st = &out->el[e];
+    if (d->nodes[e].type != CTUI_WM_DOM_TEXT || st->gone || st->hidden ||
+        st->mono) {
+      continue;
+    }
+    int k = 0;
+    while (k < n && ink[k] != st->color) {
+      k++;
+    }
+    if (k == n && n == MAX_INKS) {
+      continue;
+    }
+    if (k == n) {
+      ink[n] = st->color;
+      bytes[n++] = 0;
+    }
+    bytes[k] += d->nodes[e].len;
+    most = most < 0 || bytes[k] > bytes[most] ? k : most;
+  }
+  uint32_t page = most >= 0 ? ink[most] : 0;
+  for (int e = 0; e < d->nnodes; e++) {
+    CTUI_WM_CSS_STYLE *st = &out->el[e];
+    st->hue = (uint8_t)ctui_wm_css_hue(st->color, st->bg, page);
+  }
+}
+
+/* HTML's presentational attributes, under any rule of the page's: align=
+ * on blocks and cells, <font color>, <body text>, bgcolor= (mails are
+ * made of them) */
+static void hints(const CTUI_WM_DOM *d, int e, WORDS *w) {
+  static const char *const aligns[] = {"p",  "div", "h1", "h2", "h3", "h4",
+                                       "h5", "h6",  "td", "th", "tr", NULL};
+  static const char *const papers[] = {"body", "table", "tr", "td", "th", NULL};
+  const char *nm = ctui_wm_dom_name(d, e);
+  const char *al = ctui_wm_dom_attr(d, e, "align");
+  const char *bg = ctui_wm_dom_attr(d, e, "bgcolor");
+  const char *ink = !strcmp(nm, "font")   ? ctui_wm_dom_attr(d, e, "color")
+                    : !strcmp(nm, "body") ? ctui_wm_dom_attr(d, e, "text")
+                                          : NULL;
+  for (const char *const *k = aligns; al && *k; k++) {
+    if (!strcmp(nm, *k)) {
+      w->win[P_TEXT_ALIGN] = al;
+    }
+  }
+  for (const char *const *k = papers; bg && *k; k++) {
+    if (!strcmp(nm, *k)) {
+      w->win[P_BACKGROUND_COLOR] = bg;
+    }
+  }
+  if (ink) {
+    w->win[P_COLOR] = ink;
+  }
+}
+
 static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
                     const CTUI_WM_CSS_SHEET *attr_sheet, uint32_t attr_decl,
                     uint32_t attr_n, uint8_t *bold, uint8_t *pbold) {
@@ -892,19 +903,12 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
   int parent = d->nodes[e].parent;
   VAR *vars = parent >= 0 ? c->vars[parent] : NULL;
   VAR *pvars[3] = {vars, NULL, NULL};
-  /* HTML's align= on blocks and cells: under any rule's text-align */
-  const char *al = ctui_wm_dom_attr(d, e, "align");
-  static const char *const aligns[] = {"p",  "div", "h1", "h2", "h3", "h4",
-                                       "h5", "h6",  "td", "th", "tr", NULL};
-  int aligned = 0;
-  for (const char *const *k = aligns; al && *k && !aligned; k++) {
-    aligned = !strcmp(ctui_wm_dom_name(d, e), *k);
-  }
+  int hinted = 0;
   for (int imp = 0; imp < 2; imp++) {
     for (int i = 0; i < nm; i++) {
-      if (!imp && aligned && mt[i].ir->origin == 1) {
-        w[0].win[P_TEXT_ALIGN] = al;
-        aligned = 0;
+      if (!imp && !hinted && mt[i].ir->origin == 1) {
+        hints(d, e, &w[0]);
+        hinted = 1;
       }
       const CSS_RULE *r = mt[i].ir->r;
       for (int k = 0; k < 3; k++) {
@@ -917,9 +921,9 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
         }
       }
     }
-    if (!imp && aligned) {
-      w[0].win[P_TEXT_ALIGN] = al;
-      aligned = 0;
+    if (!imp && !hinted) {
+      hints(d, e, &w[0]);
+      hinted = 1;
     }
     for (uint32_t dl = attr_decl; dl < attr_decl + attr_n; dl++) {
       apply(c, &attr_sheet->decls[dl], attr_sheet, &w[0], &vars, imp);
@@ -936,8 +940,15 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
   c->quotes[e] = c->quotes[pq];
   quotes_set(c, e, w[0].win[P_QUOTES], vars);
   const char *quotes = c->quotes[e] ? c->qtext.s + c->quotes[e] : NULL;
+  /* counters: the element's own (scope: its parent's subtree), then its
+   * pseudo-elements' (the element's) as their content is made */
+  int shown = !st->gone && (parent < 0 || !out->el[parent].gone);
+  if (shown) {
+    ctui_wm_css_counters_enter(&c->cnt, d, e);
+    counters(c, &w[0], vars, parent >= 0 ? parent : 0);
+  }
   int depth = c->qdepth[pq], opened = 0;
-  for (int k = 1; k < 3 && !st->gone; k++) {
+  for (int k = 1; k < 3 && shown; k++) {
     const char *cv = w[k].win[P_CONTENT];
     if (!cv) {
       continue;
@@ -948,8 +959,9 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     }
     size_t at = out->text.len;
     /* ::after closes what ::before opened */
-    if (content(cv, d, e, quotes, k == 1 ? depth : depth + opened, &opened,
-                &out->text)) {
+    counters(c, &w[k], vars, e);
+    if (ctui_wm_css_content(cv, d, e, quotes, k == 1 ? depth : depth + opened,
+                            &opened, &c->cnt, &out->text)) {
       ctui_wm_buf_add(&out->text, "", 1);
       if (k == 1) {
         st->before = (uint32_t)at;
@@ -979,6 +991,7 @@ static void cx_free(CX *c) {
   free(c->quotes);
   free(c->qdepth);
   free(c->qtext.s);
+  free(c->cnt.c);
   for (int i = 0; i < c->nblocks; i++) {
     free(c->blocks[i]);
   }
@@ -1023,7 +1036,8 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   ctui_wm_buf_add(&attrs->pool, "", 1);
   ctui_wm_buf_add(&out->text, "", 1);
   out->n = d->nnodes;
-  out->el[0] = (CTUI_WM_CSS_STYLE){.display = CTUI_WM_CSS_BLOCK, .size = 16};
+  out->el[0] = (CTUI_WM_CSS_STYLE){
+      .display = CTUI_WM_CSS_BLOCK, .size = 16, .bg = 0xffffff};
   for (int e = 1; e < d->nnodes; e++) {
     const CTUI_WM_DOM_NODE *x = &d->nodes[e];
     if (x->type != CTUI_WM_DOM_ELEM) {
@@ -1045,6 +1059,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
       out->el[e].gone = 1;
     }
   }
+  hues(d, out);
   ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - cascade: %d nodes, %d rules @ tick %d\n",
             d->nnodes, c.nir, ctui_tick_advance());
   free(all);
@@ -1057,226 +1072,4 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     return -1;
   }
   return 0;
-}
-
-/* word one of v's blank-separated words (any case) */
-static int word_in(const char *v, const char *word) {
-  size_t k = strlen(word);
-  while (*v) {
-    v += strspn(v, " \t\n\r\f");
-    size_t n = strcspn(v, " \t\n\r\f");
-    if (n == k && !strncasecmp(v, word, k)) {
-      return 1;
-    }
-    v += n;
-  }
-  return 0;
-}
-
-/* a <style> or <link> d's page takes its sheet from: 1 = a <style>, 2 = a
- * linked sheet, 0 = neither (another type, media that doesn't match, an
- * alternate or disabled sheet) */
-static int sheet_el(const CTUI_WM_DOM *d, int e, const CTUI_WM_CSS_MEDIA *m) {
-  if (d->nodes[e].type != CTUI_WM_DOM_ELEM) {
-    return 0;
-  }
-  const char *nm = ctui_wm_dom_name(d, e);
-  int kind = !strcmp(nm, "style") ? 1 : !strcmp(nm, "link") ? 2 : 0;
-  if (kind == 2) {
-    const char *rel = ctui_wm_dom_attr(d, e, "rel");
-    const char *href = ctui_wm_dom_attr(d, e, "href");
-    if (!rel || !href || !*href || !word_in(rel, "stylesheet") ||
-        word_in(rel, "alternate") || ctui_wm_dom_attr(d, e, "disabled")) {
-      return 0;
-    }
-  }
-  const char *type = ctui_wm_dom_attr(d, e, "type");
-  const char *med = ctui_wm_dom_attr(d, e, "media");
-  if (!kind || (type && *type && strcasecmp(type, "text/css")) ||
-      (med && !ctui_wm_css_media_match(med, strlen(med), m))) {
-    return 0;
-  }
-  return kind;
-}
-
-/* a <style>'s text onto b */
-static void style_text(const CTUI_WM_DOM *d, int e, CTUI_WM_BUF *b) {
-  for (int t = d->nodes[e].first; t >= 0; t = d->nodes[t].next) {
-    if (d->nodes[t].type == CTUI_WM_DOM_TEXT) {
-      ctui_wm_buf_add(b, d->src + d->nodes[t].off, d->nodes[t].len);
-    }
-  }
-  ctui_wm_buf_add(b, "\n", 1);
-}
-
-CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
-                                          const CTUI_WM_CSS_MEDIA *media) {
-  CTUI_WM_CSS_MEDIA m =
-      media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
-  CTUI_WM_BUF all = {0};
-  for (int e = 1; e < d->nnodes; e++) {
-    if (sheet_el(d, e, &m) == 1) {
-      style_text(d, e, &all);
-    }
-  }
-  if (!all.s) {
-    return NULL;
-  }
-  CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(all.s, all.len, media);
-  free(all.s);
-  return sh;
-}
-
-/* @import chains followed this deep, this many imported sheets a page */
-#define IMPORT_DEPTH 8
-#define IMPORT_MAX 64
-
-/* the page's sheets as they're gathered */
-typedef struct {
-  CTUI_WM_CSS_SHEET **list;
-  int n, cap;
-  int imported;
-  const CTUI_WM_CSS_MEDIA *media;
-  const CTUI_WM_CSS_LINKED *linked;
-  const char *chain[IMPORT_DEPTH]; /* the importing sheets' URLs */
-} GATHER;
-
-/* sh onto the list (NULL: nothing); -1 without memory (sh freed) */
-static int sheets_add(GATHER *g, CTUI_WM_CSS_SHEET *sh) {
-  if (!sh) {
-    return 0;
-  }
-  if (g->n == g->cap) {
-    int c = g->cap ? g->cap * 2 : 8;
-    CTUI_WM_CSS_SHEET **l = realloc(g->list, sizeof *l * (size_t)c);
-    if (!l) {
-      ctui_wm_css_sheet_free(sh);
-      return -1;
-    }
-    g->list = l;
-    g->cap = c;
-  }
-  g->list[g->n++] = sh;
-  return 0;
-}
-
-static int sheet_gather(GATHER *g, const char *text, size_t len,
-                        const char *from, int depth);
-
-/* sh's imports (sh got from from; NULL = the page), then sh, onto the
- * list: what an @import brings comes before the rules after it */
-static int imports_then(GATHER *g, CTUI_WM_CSS_SHEET *sh, const char *from,
-                        int depth) {
-  if (depth < IMPORT_DEPTH) {
-    g->chain[depth] = from;
-  }
-  for (int i = 0; i < sh->nimports && g->linked && depth < IMPORT_DEPTH &&
-                  g->imported < IMPORT_MAX;
-       i++) {
-    size_t len = 0;
-    const char *url = NULL;
-    const char *text = g->linked->get(g->linked->ctx, from,
-                                      sh->pool.s + sh->imports[i], &len, &url);
-    /* a sheet importing itself, or one that imports it */
-    for (int k = 0; text && url && k <= depth; k++) {
-      text = g->chain[k] && !strcmp(g->chain[k], url) ? NULL : text;
-    }
-    if (text) {
-      g->imported++;
-      if (sheet_gather(g, text, len, url, depth + 1) != 0) {
-        ctui_wm_css_sheet_free(sh);
-        return -1;
-      }
-    }
-  }
-  return sheets_add(g, sh);
-}
-
-/* text's sheet, imports first, onto the list */
-static int sheet_gather(GATHER *g, const char *text, size_t len,
-                        const char *from, int depth) {
-  CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(text, len, g->media);
-  return sh ? imports_then(g, sh, from, depth) : -1;
-}
-
-/* the <style>s gathered so far as one sheet onto the list */
-static int styles_flush(GATHER *g, CTUI_WM_BUF *b) {
-  if (!b->s) {
-    return 0;
-  }
-  int rc = sheet_gather(g, b->s, b->len, NULL, 0);
-  free(b->s);
-  *b = (CTUI_WM_BUF){0};
-  return rc;
-}
-
-/* an @import in s[0..n), any case */
-static int has_import(const char *s, size_t n) {
-  for (size_t i = 0; i + 7 <= n; i++) {
-    if (s[i] == '@' && !strncasecmp(s + i + 1, "import", 6)) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
-                            const CTUI_WM_CSS_MEDIA *media,
-                            const CTUI_WM_CSS_LINKED *linked,
-                            CTUI_WM_CSS_SHEET ***out) {
-  CTUI_WM_CSS_MEDIA m =
-      media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
-  GATHER g = {.media = &m, .linked = linked};
-  int rc = 0;
-  CTUI_WM_BUF styles = {0};
-  for (int e = 1; e < d->nnodes && rc == 0; e++) {
-    int kind = sheet_el(d, e, &m);
-    if (kind == 1) {
-      /* <style>s in a row are one sheet, but one with an @import starts
-       * its own (an @import only counts at a sheet's top) */
-      CTUI_WM_BUF one = {0};
-      style_text(d, e, &one);
-      if (one.s && has_import(one.s, one.len)) {
-        rc = styles_flush(&g, &styles);
-      }
-      if (one.s) {
-        ctui_wm_buf_add(&styles, one.s, one.len);
-      }
-      free(one.s);
-      continue;
-    }
-    size_t len = 0;
-    const char *url = NULL;
-    const char *text =
-        kind == 2 && linked
-            ? linked->get(linked->ctx, NULL, ctui_wm_dom_attr(d, e, "href"),
-                          &len, &url)
-            : NULL;
-    if (!text) {
-      continue;
-    }
-    /* each sheet its own: one cut short can't swallow the next */
-    rc = styles_flush(&g, &styles);
-    if (rc == 0) {
-      rc = sheet_gather(&g, text, len, url, 0);
-    }
-  }
-  if (rc == 0) {
-    rc = styles_flush(&g, &styles);
-  }
-  free(styles.s);
-  if (rc != 0) {
-    ctui_wm_css_sheets_free(g.list, g.n);
-    *out = NULL;
-    return -1;
-  }
-  *out = g.list;
-  return g.n;
-}
-
-void ctui_wm_css_sheets_free(CTUI_WM_CSS_SHEET **sheets, int n) {
-  for (int i = 0; i < n; i++) {
-    ctui_wm_css_sheet_free(sheets[i]);
-  }
-  free(sheets);
 }

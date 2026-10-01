@@ -74,6 +74,14 @@ enum {
   CTUI_WM_MARKUP_QUOTE2,
   CTUI_WM_MARKUP_QUOTE3, /* and every third level after */
   CTUI_WM_MARKUP_SEL,    /* the view's selected link */
+  /* an author's colours (a run's hue, CTUI_WM_CSS_HUE_*), in the theme's
+   * own: only their foregrounds count */
+  CTUI_WM_MARKUP_RED,
+  CTUI_WM_MARKUP_YELLOW,
+  CTUI_WM_MARKUP_GREEN,
+  CTUI_WM_MARKUP_CYAN,
+  CTUI_WM_MARKUP_BLUE,
+  CTUI_WM_MARKUP_MAGENTA,
   CTUI_WM_MARKUP_ROLES
 };
 
@@ -81,9 +89,12 @@ typedef struct {
   uint32_t off, len; /* bytes of the lines' text */
   uint8_t role;      /* CTUI_WM_MARKUP_* */
   uint8_t attr;      /* CTUI_ATTR_* */
-  int16_t link;      /* index into links, -1 = none */
-  int32_t span;      /* the last of the model's spans it shows (anchors
-                      * find their line by it), -1 = drawn by the layout */
+  /* what the page's CSS colour says (CTUI_WM_CSS_HUE_*, 0 none): the
+   * view draws text and code in its role's colour (HUE_DIM: DIM's) */
+  uint8_t hue;
+  int16_t link; /* index into links, -1 = none */
+  int32_t span; /* the last of the model's spans it shows (anchors
+                 * find their line by it), -1 = drawn by the layout */
 } CTUI_WM_MARKUP_RUN;
 
 typedef struct {
@@ -126,6 +137,8 @@ int ctui_wm_markup_anchor_line(const CTUI_WM_MARKUP_LINES *l, const char *id);
 /* an HTML document's element tree (dom.h: what CSS selectors match,
  * css.h), NULL for markdown and plain text; the document's */
 const CTUI_WM_DOM *ctui_wm_markup_dom(const CTUI_WM_MARKUP *m);
+/* the role a run's hue (CTUI_WM_CSS_HUE_*) is drawn in; TEXT for none */
+int ctui_wm_markup_hue_role(int hue);
 /* the model spans [*from, *to) the tree's node shows: 1, or 0 if it shows
  * nothing (hidden, dropped, empty) */
 int ctui_wm_markup_node_spans(const CTUI_WM_MARKUP *m, int node, int *from,

@@ -361,8 +361,8 @@ static void test_sheet(void) {
                     "@font-face { font-family: x; src: url(x) }"
                     "garbage { ; } }} q { font-weight: bold !important; }";
   CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(css, strlen(css), NULL);
-  CTUI_TEST_ASSERT(sh && ctui_wm_css_sheet_rules(sh) == 3,
-                   "rules: color is not ours (no declarations left), a list "
+  CTUI_TEST_ASSERT(sh && ctui_wm_css_sheet_rules(sh) == 4,
+                   "rules: color, a list "
                    "counts twice, print and @font-face skipped, garbage's "
                    "empty (%d)",
                    ctui_wm_css_sheet_rules(sh));
@@ -648,6 +648,239 @@ static void test_cascade(void) {
   s = styled("<table align=center><tr><td>x</td></tr></table>", "", 640, "td");
   CTUI_TEST_ASSERT(s->align == CTUI_WM_CSS_ALIGN_START,
                    "a table's align= places the table, not its text");
+  s = styled("<ol class=x><li>a</ol>", ".x { list-style: none }", 640, "li");
+  CTUI_TEST_ASSERT(s->list == CTUI_WM_CSS_LIST_NONE,
+                   "a shorthand over the UA's longhand (list-style)");
+  s = styled("<b class=x>a</b>", ".x { font: 12px serif }", 640, "b");
+  CTUI_TEST_ASSERT(!(s->attr & CTUI_ATTR_BOLD),
+                   "the font shorthand resets the UA's bold");
+  s = styled("<b class=x>a</b>", ".x { font: 12px serif; font-weight: 700 }",
+             640, "b");
+  CTUI_TEST_ASSERT(s->attr & CTUI_ATTR_BOLD, "a longhand after it counts");
+  s = styled("<p class=x>a</p>",
+             "p { background-color: #000 } .x { background: none }", 640, "p");
+  CTUI_TEST_ASSERT(s->bg == 0xffffff, "background: none clears the colour");
+  ctui_wm_css_styles_free(&g_st);
+}
+
+/* v read as a colour: 0xRRGGBB, or -1; *a its alpha */
+static long col(const char *v, int any, int dark, int *a) {
+  uint32_t rgb;
+  int alpha = -1;
+  long out =
+      ctui_wm_css_color(v, any, 0x123456, dark, &rgb, &alpha) ? (long)rgb : -1;
+  if (a) {
+    *a = alpha;
+  }
+  return out;
+}
+
+static void test_color(void) {
+  int a;
+  CTUI_TEST_ASSERT(col("red", 0, 0, &a) == 0xff0000 && a == 255, "a name");
+  CTUI_TEST_ASSERT(col("RebeccaPurple", 0, 0, NULL) == 0x663399 &&
+                       col("grey", 0, 0, NULL) == 0x808080 &&
+                       col("green", 0, 0, NULL) == 0x008000 &&
+                       col("yellowgreen", 0, 0, NULL) == 0x9acd32 &&
+                       col("aliceblue", 0, 0, NULL) == 0xf0f8ff,
+                   "CSS's names, any case, CSS's own values (not X11's)");
+  CTUI_TEST_ASSERT(col("#abc", 0, 0, &a) == 0xaabbcc && a == 255 &&
+                       col("#11223380", 0, 0, &a) == 0x112233 && a == 0x80 &&
+                       col("#a1b2c3", 0, 0, NULL) == 0xa1b2c3 &&
+                       col("#abcd", 0, 0, &a) == 0xaabbcc && a == 0xdd &&
+                       col("#abcde", 0, 0, NULL) == -1,
+                   "hex: 3, 4, 6, 8 digits");
+  CTUI_TEST_ASSERT(col("rgb(255, 0, 128)", 0, 0, NULL) == 0xff0080 &&
+                       col("rgba(0,0,0,.5)", 0, 0, &a) == 0 && a == 128 &&
+                       col("rgb(100% 50% 0% / 25%)", 0, 0, &a) == 0xff8000 &&
+                       a == 64 &&
+                       col("rgb(none 255 0)", 0, 0, NULL) == 0x00ff00,
+                   "rgb(): commas, spaces, percentages, / alpha, none");
+  CTUI_TEST_ASSERT(col("hsl(120, 100%, 50%)", 0, 0, NULL) == 0x00ff00 &&
+                       col("hsl(0.5turn 100% 25%)", 0, 0, NULL) == 0x008080 &&
+                       col("hsla(240deg 100% 50% / 1)", 0, 0, NULL) ==
+                           0x0000ff &&
+                       col("hwb(0 0% 0%)", 0, 0, NULL) == 0xff0000 &&
+                       col("hwb(0 50% 50%)", 0, 0, NULL) == 0x808080,
+                   "hsl(), hwb()");
+  long ok = col("oklch(62.8% 0.2577 29.23)", 0, 0, NULL);
+  long ol = col("oklab(0.452 -0.032 -0.185)", 0, 0, NULL);
+  CTUI_TEST_ASSERT((ok >> 16) >= 0xfc && (ok >> 8 & 0xff) <= 4 &&
+                       (ok & 0xff) <= 4 && (ol & 0xff) > 0xa0 &&
+                       (ol >> 16) < 0x30,
+                   "oklch() red, oklab() blue: %06lx %06lx", ok, ol);
+  CTUI_TEST_ASSERT(col("light-dark(#fff, #000)", 0, 0, NULL) == 0xffffff &&
+                       col("light-dark(#fff, #000)", 0, 1, NULL) == 0,
+                   "light-dark() by the paper");
+  CTUI_TEST_ASSERT(col("currentColor", 0, 0, NULL) == 0x123456 &&
+                       col("transparent", 0, 0, &a) == 0 && a == 0 &&
+                       col("Canvas", 0, 0, NULL) == 0xffffff,
+                   "currentcolor, transparent, system colours");
+  CTUI_TEST_ASSERT(col("FFcc00", 0, 0, NULL) == 0xffcc00 &&
+                       col("336699", 0, 0, NULL) == 0x336699,
+                   "HTML's hex without '#'");
+  CTUI_TEST_ASSERT(col("nonsense", 0, 0, NULL) == -1 &&
+                       col("color-mix(in srgb, red, blue)", 0, 0, NULL) == -1 &&
+                       col("rgb(calc(1 + 2) 0 0)", 0, 0, NULL) == -1 &&
+                       col("rgb(1 2", 0, 0, NULL) == -1 &&
+                       col("", 0, 0, NULL) == -1,
+                   "what isn't read");
+  CTUI_TEST_ASSERT(col("url(x.png) no-repeat #eee", 1, 0, NULL) == 0xeeeeee &&
+                       col("linear-gradient(to right, #f00 0%, blue)", 1, 0,
+                           NULL) == 0xff0000 &&
+                       col("none", 1, 0, NULL) == -1 &&
+                       col("url(x.png) #eee", 0, 0, NULL) == -1,
+                   "the background shorthand's colour");
+  CTUI_TEST_ASSERT(ctui_wm_css_blend(0x000000, 128, 0xffffff) == 0x7f7f7f,
+                   "blended");
+
+  /* what a colour says, on white with black text */
+  CTUI_TEST_ASSERT(
+      ctui_wm_css_hue(0x000000, 0xffffff, 0) == CTUI_WM_CSS_HUE_NONE &&
+          ctui_wm_css_hue(0x333333, 0xffffff, 0) == CTUI_WM_CSS_HUE_NONE &&
+          ctui_wm_css_hue(0x777777, 0xffffff, 0) == CTUI_WM_CSS_HUE_DIM &&
+          ctui_wm_css_hue(0x59636e, 0xffffff, 0x1f2328) == CTUI_WM_CSS_HUE_DIM,
+      "greys: as dark as text = nothing, fainter = dim");
+  CTUI_TEST_ASSERT(
+      ctui_wm_css_hue(0xcc0000, 0xffffff, 0) == CTUI_WM_CSS_HUE_RED &&
+          ctui_wm_css_hue(0xe36209, 0xffffff, 0) == CTUI_WM_CSS_HUE_YELLOW &&
+          ctui_wm_css_hue(0x22863a, 0xffffff, 0) == CTUI_WM_CSS_HUE_GREEN &&
+          ctui_wm_css_hue(0x008b8b, 0xffffff, 0) == CTUI_WM_CSS_HUE_CYAN &&
+          ctui_wm_css_hue(0x0645ad, 0xffffff, 0) == CTUI_WM_CSS_HUE_BLUE &&
+          ctui_wm_css_hue(0x6f42c1, 0xffffff, 0) == CTUI_WM_CSS_HUE_MAGENTA,
+      "colours by hue");
+  CTUI_TEST_ASSERT(
+      ctui_wm_css_hue(0x2a7ae2, 0xffffff, 0x2a7ae2) == CTUI_WM_CSS_HUE_NONE &&
+          ctui_wm_css_hue(0x8b949e, 0x0d1117, 0xe6edf3) ==
+              CTUI_WM_CSS_HUE_DIM &&
+          ctui_wm_css_hue(0xc9d1d9, 0x0d1117, 0xe6edf3) == CTUI_WM_CSS_HUE_NONE,
+      "the page's own ink says nothing; a dark page's greys");
+
+  /* through the cascade */
+  const CTUI_WM_CSS_STYLE *s =
+      styled("<body><p>a <span class=e>b</span> <i>c</i></p></body>",
+             "body { color: #24292f } .e { color: #cf222e } "
+             "i { color: #6e7781 }",
+             640, ".e");
+  CTUI_TEST_ASSERT(s->color == 0xcf222e && s->hue == CTUI_WM_CSS_HUE_RED,
+                   "a red span: %06x %d", s->color, s->hue);
+  s = styled("<body><p>a <span class=e>b</span> <i>c</i></p></body>",
+             "body { color: #24292f } .e { color: #cf222e } "
+             "i { color: #6e7781 }",
+             640, "i");
+  CTUI_TEST_ASSERT(s->hue == CTUI_WM_CSS_HUE_DIM, "a muted one: dim");
+  s = styled("<body><p>a <b>b</b></p></body>", "body { color: #2a7ae2 } ", 640,
+             "b");
+  CTUI_TEST_ASSERT(s->color == 0x2a7ae2 && s->hue == CTUI_WM_CSS_HUE_NONE,
+                   "body's colour inherited: nothing");
+  s = styled("<div class=d><p>x</p><div>plain text</div></div>",
+             ".d { background: #0d1117 url(a.png) } p { color: #8b949e }", 640,
+             "p");
+  CTUI_TEST_ASSERT(s->bg == 0x0d1117 && s->hue == CTUI_WM_CSS_HUE_DIM,
+                   "on a dark paper: %06x %d", s->bg, s->hue);
+  s = styled("<div class=d><p>x</p></div>",
+             ".d { background-color: rgb(0 0 0 / 50%) }", 640, "p");
+  CTUI_TEST_ASSERT(s->bg == 0x7f7f7f, "a translucent paper, blended: %06x",
+                   s->bg);
+  s = styled("<p>a <span class=c>b</span></p>",
+             "p { color: green } .c { color: currentcolor }", 640, ".c");
+  CTUI_TEST_ASSERT(s->color == 0x008000, "currentcolor");
+  s = styled("<p>a <font color=red>b</font></p>", "", 640, "font");
+  CTUI_TEST_ASSERT(s->hue == CTUI_WM_CSS_HUE_RED, "<font color>");
+  s = styled("<p>a <font color=red class=k>b</font></p>", ".k { color: black }",
+             640, "font");
+  CTUI_TEST_ASSERT(s->hue == CTUI_WM_CSS_HUE_NONE, "a rule over <font color>");
+  s = styled("<body text=\"#0000cc\"><table bgcolor=000000><tr><td>"
+             "<p>x</p></td></tr></table></body>",
+             "", 640, "p");
+  CTUI_TEST_ASSERT(s->bg == 0 && s->color == 0x0000cc &&
+                       s->hue == CTUI_WM_CSS_HUE_NONE,
+                   "<body text>, bgcolor= without '#': %06x %06x %d", s->bg,
+                   s->color, s->hue);
+  s = styled("<p class=x>a</p><p>more text</p>",
+             ":root { --warn: #b35900 } .x { color: var(--warn) }", 640, "p");
+  CTUI_TEST_ASSERT(s->hue == CTUI_WM_CSS_HUE_YELLOW, "through var()");
+  s = styled("<body><main><p>most of the text</p><p class=r>red</p>"
+             "</main></body>",
+             "main { color: #003366 } .r { color: #c00 }", 640, "p");
+  CTUI_TEST_ASSERT(s->hue == CTUI_WM_CSS_HUE_NONE,
+                   "the page's ink set on a wrapper: still nothing");
+  s = styled("<body><main><p>most of the text</p><p class=r>red</p>"
+             "</main></body>",
+             "main { color: #003366 } .r { color: #c00 }", 640, ".r");
+  CTUI_TEST_ASSERT(s->hue == CTUI_WM_CSS_HUE_RED, "and a red beside it");
+  s = styled("<p>a</p><pre>long long long long code</pre>",
+             "pre { color: #c00 }", 640, "pre");
+  CTUI_TEST_ASSERT(s->hue == CTUI_WM_CSS_HUE_RED,
+                   "code doesn't count toward the page's ink");
+  ctui_wm_css_styles_free(&g_st);
+}
+
+/* every ::before of what sel picks, joined by '|' */
+static const char *befores(const char *html, const char *css, const char *sel) {
+  static char out[512];
+  styled(html, css, 640, sel);
+  char err[100];
+  CTUI_WM_CSS_SEL *x = ctui_wm_css_sel_parse(sel, err, sizeof err);
+  int *mm;
+  int n = x ? ctui_wm_css_select(x, g_d, 0, &mm) : 0;
+  out[0] = '\0';
+  for (int i = 0; i < n; i++) {
+    size_t k = strlen(out);
+    snprintf(out + k, sizeof out - k, "%s%s", i ? "|" : "",
+             g_st.text.s + g_st.el[mm[i]].before);
+  }
+  if (n > 0) {
+    free(mm);
+  }
+  ctui_wm_css_sel_free(x);
+  return out;
+}
+
+static void test_counters(void) {
+  const char *got =
+      befores("<h2>a</h2><p>x</p><h2>b</h2><h2>c</h2>",
+              "h2::before { counter-increment: sec; content: counter(sec) "
+              "'. ' }",
+              "h2");
+  CTUI_TEST_ASSERT(!strcmp(got, "1. |2. |3. "),
+                   "an increment alone numbers on: %s", got);
+  got = befores("<body><h1>A</h1><h2>a</h2><h2>b</h2><h1>B</h1><h2>c</h2>"
+                "</body>",
+                "body { counter-reset: h1 } h1 { counter-reset: h2 }"
+                "h1::before { counter-increment: h1; content: counter(h1) "
+                "' ' } h2::before { counter-increment: h2; content: "
+                "counter(h1) '.' counter(h2) ' ' }",
+                "h1, h2");
+  CTUI_TEST_ASSERT(!strcmp(got, "1 |1.1 |1.2 |2 |2.1 "),
+                   "sections: a sibling's reset takes the place: %s", got);
+  got = befores("<ol><li>a<ol><li>b</li><li>c<ol><li>d</li></ol></li></ol>"
+                "</li><li>e</li></ol>",
+                "ol { counter-reset: item; list-style: none }"
+                "li::before { counter-increment: item; content: "
+                "counters(item, '.') ' ' }",
+                "li");
+  CTUI_TEST_ASSERT(!strcmp(got, "1 |1.1 |1.2 |1.2.1 |2 "),
+                   "nested counters(): %s", got);
+  got = befores("<div class=r><p>a</p><p>b</p><p class=s>c</p><p>d</p></div>",
+                ".r { counter-reset: n 9 } p { counter-increment: n -1 }"
+                ".s { counter-set: n 100 } p::before { content: counter(n, "
+                "upper-roman) ':' counter(n, lower-alpha) ' ' }",
+                "p");
+  CTUI_TEST_ASSERT(!strcmp(got, "VIII:h |VII:g |C:cv |XCIX:cu "),
+                   "reset to, by, set, styles: %s", got);
+  got = befores("<p class=a>x</p><p class=b hidden>y</p><p class=c>z</p>",
+                "p { counter-increment: q } p::before { content: counter(q, "
+                "decimal-leading-zero) }",
+                "p");
+  CTUI_TEST_ASSERT(!strcmp(got, "01||02"), "a hidden one doesn't count: %s",
+                   got);
+  got = befores("<p>x</p>",
+                ":root { --c: k 5 } p { counter-reset: var(--c) } "
+                "p::before { content: counter(k) counter(none-such) }",
+                "p");
+  CTUI_TEST_ASSERT(!strcmp(got, "50"), "through var(); none in scope: 0 (%s)",
+                   got);
   ctui_wm_css_styles_free(&g_st);
 }
 
@@ -659,6 +892,8 @@ int main(void) {
   test_sheet();
   test_import();
   test_cascade();
+  test_color();
+  test_counters();
   ctui_wm_dom_free(g_d);
   return ctui_test_summary();
 }
