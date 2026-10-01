@@ -128,6 +128,39 @@ typedef struct {
                        * block's background); TEXT = none */
 } CTUI_WM_MARKUP_LINE;
 
+/* what a frame is drawn as: CSS's border styles (CTUI_WM_CSS_BORDER_*,
+ * the same numbers), then the layout's own */
+enum {
+  CTUI_WM_MARKUP_FRAME_FIELD = CTUI_WM_CSS_BORDER_OUTSET +
+                               1, /* a code
+                                   * block: sunken, the field's colour inside */
+  CTUI_WM_MARKUP_FRAME_INFO,      /* a message box's icon (2 rows high): an
+                                   * alert's (note, tip, important) */
+  CTUI_WM_MARKUP_FRAME_WARNING,   /* (warning) */
+  CTUI_WM_MARKUP_FRAME_ERROR,     /* (caution) */
+};
+
+/* something drawn under the text over more than a cell where controls
+ * are drawn (CTUI_WM_MARKUP_LAYOUT_FRAMES): a box's border, a table and
+ * its cells, a code block's field, a rule, an alert's box and icon --
+ * where the text tier draws box drawing, which the layout leaves blank */
+enum { CTUI_WM_MARKUP_FLUSH_ROWS = 1, CTUI_WM_MARKUP_FLUSH_COLS = 2 };
+
+typedef struct {
+  int32_t first, last; /* its lines */
+  int16_t col, cols;
+  uint8_t style; /* CTUI_WM_CSS_BORDER_* / CTUI_WM_MARKUP_FRAME_* */
+  uint8_t sides; /* the edges drawn: 1 << CTUI_WM_CSS_TOP, ... */
+  uint8_t px;    /* the edges' width: 1 (thin) or 2 px and up */
+  /* where its edges run: along its cells' outer side -- top and bottom
+   * (CTUI_WM_MARKUP_FLUSH_ROWS), left and right (_COLS): a code block, a
+   * table's cell -- else through the middle of its first and last line /
+   * column, where box drawing's lines run (a bordered box, the table
+   * round its cells, a rule) */
+  uint8_t flush;
+  uint8_t depth; /* how many frames it is in: drawn over those */
+} CTUI_WM_MARKUP_FRAME;
+
 typedef struct {
   char *text; /* every run's bytes */
   CTUI_WM_MARKUP_RUN *runs;
@@ -146,6 +179,10 @@ typedef struct {
   int nanchors;
   int32_t *line_span; /* each line's highest model span so far */
   int width;          /* the width it was laid out at */
+  /* with CTUI_WM_MARKUP_LAYOUT_FRAMES: what is drawn under the text, by
+   * their first line */
+  CTUI_WM_MARKUP_FRAME *frames;
+  int nframes;
 } CTUI_WM_MARKUP_LINES;
 
 /* m laid out at width columns (at least 1) into out (its old contents
@@ -161,6 +198,10 @@ enum {
    * CTUI_WM_MARKUP_CTL_EDGE), its runs a CTUI_WM_MARKUP_CTL_CHIP, the
    * frame drawn under it; without, three lines of box drawing */
   CTUI_WM_MARKUP_LAYOUT_CHIPS = 1,
+  /* the same for what spans lines: borders, tables, code blocks, rules
+   * and alerts are blank where the text tier draws them, and listed as
+   * frames (CTUI_WM_MARKUP_LINES.frames) to be drawn under the text */
+  CTUI_WM_MARKUP_LAYOUT_FRAMES = 2,
 };
 
 /* ctui_wm_markup_layout() with flags (CTUI_WM_MARKUP_LAYOUT_*) */

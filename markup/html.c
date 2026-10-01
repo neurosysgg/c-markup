@@ -701,12 +701,61 @@ static void generated(MU_HTML *h, uint32_t off) {
   }
 }
 
+/* a button's drawn kind (CTUI_WM_MARKUP_CTL_BUTTON, | OFF), 0 when its
+ * label is too long (a card someone made a button of: plain brackets) */
+static int button_kind(const CTUI_WM_DOM *d, int e) {
+  CTUI_WM_BUF b = {0};
+  ctui_wm_dom_text(d, e, &b, BUTTON_LABEL + 2); /* past a trimmed space */
+  int kind = b.len <= BUTTON_LABEL ? CTUI_WM_MARKUP_CTL_BUTTON : 0;
+  free(b.s);
+  if (kind && ctui_wm_dom_attr(d, e, "disabled")) {
+    kind |= CTUI_WM_MARKUP_CTL_OFF;
+  }
+  return kind;
+}
+
+/* GitHub's alert (div.markdown-alert-note, ...): its role, 0 if e isn't
+ * one */
+static int alert_of(const CTUI_WM_DOM *d, int e) {
+  static const char *const kinds[] = {
+      "markdown-alert-note", "markdown-alert-tip", "markdown-alert-important",
+      "markdown-alert-warning", "markdown-alert-caution"};
+  if (strcmp(ctui_wm_dom_name(d, e), "div") != 0) {
+    return 0;
+  }
+  for (int k = 0; k < 5; k++) {
+    if (ctui_wm_dom_has_class(d, e, kinds[k])) {
+      return CTUI_WM_MARKUP_NOTE + k;
+    }
+  }
+  return 0;
+}
+
+/* 1 if the page styles hr element e (a border, a background of its own):
+ * a flat line, not 95's etched one */
+static int hr_styled(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  const CTUI_WM_CSS_BOX *b = &h->st->box[e];
+  int p = d->nodes[e].parent;
+  return b->border[CTUI_WM_CSS_TOP] || b->border[CTUI_WM_CSS_BOTTOM] ||
+         (p >= 0 && h->st->el[e].bg != h->st->el[p].bg);
+}
+
 static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   MU_TAG t;
   if (mode & W_BLOCK) {
     leaf_close(h);
   }
-  int kind = box_kind(h, d, e, mode);
+  int alert = h->st && !(mode & W_NOTAG) ? alert_of(d, e) : 0;
+  int kind = alert ? BOX_NONE : box_kind(h, d, e, mode);
+  if (alert) {
+    /* a quote of that kind (its own title in it), not a box */
+    MU_NODE *q = push(h, MU_QUOTE);
+    if (q) {
+      q->alert = alert;
+      q->titled = 1;
+      h->box[e] = q;
+    }
+  }
   MU_NODE *was = h->cur;
   if (kind == BOX_AROUND) {
     box_push(h, d, e);
@@ -729,6 +778,13 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   }
   if (!h->st) {
     return;
+  }
+  const char *el = ctui_wm_dom_name(d, e);
+  MU_NODE *last = h->cur->nkids ? h->cur->kids[h->cur->nkids - 1] : NULL;
+  if (!strcmp(el, "table") && h->cur->type == MU_TABLE) {
+    h->cur->box.collapse = h->st->box[e].collapse;
+  } else if (!strcmp(el, "hr") && last && last->type == MU_HR) {
+    last->level = hr_styled(h, d, e);
   }
   if (kind == BOX_INSIDE) {
     box_push(h, d, e);
@@ -760,14 +816,7 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       if (!h->space && h->leaf) {
         ctui_wm_markup_html_add(h, " ", 1);
       }
-      /* a label, not a card someone made a button of */
-      CTUI_WM_BUF b = {0};
-      ctui_wm_dom_text(d, e, &b, BUTTON_LABEL + 2); /* past a trimmed space */
-      int kind = b.len <= BUTTON_LABEL ? CTUI_WM_MARKUP_CTL_BUTTON : 0;
-      free(b.s);
-      if (kind && ctui_wm_dom_attr(d, e, "disabled")) {
-        kind |= CTUI_WM_MARKUP_CTL_OFF;
-      }
+      int kind = button_kind(d, e);
       ctui_wm_markup_html_ctl(h, kind ? kind | CTUI_WM_MARKUP_CTL_EDGE : 0);
       ctui_wm_markup_html_word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
       h->m->ctl = kind;

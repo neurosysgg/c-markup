@@ -31,6 +31,17 @@ static void check(const CTUI_WM_MARKUP_LINES *l) {
   for (int i = 0; i < l->nlinks; i++) {
     FUZZ_CHECK(l->links[i] && l->link_line[i] < l->nlines, "link %d's line", i);
   }
+  for (int i = 0; i < l->nframes; i++) {
+    const CTUI_WM_MARKUP_FRAME *f = &l->frames[i];
+    FUZZ_CHECK(f->first >= 0 && f->first <= f->last && f->last < l->nlines &&
+                   f->col >= 0 && f->cols >= 1 &&
+                   f->col + f->cols <= (l->width > 2 ? l->width : 2) + 2 &&
+                   f->style >= 1 && f->style <= CTUI_WM_MARKUP_FRAME_ERROR &&
+                   f->sides <= 0xf && f->px >= 1 && f->px <= 2 &&
+                   (i == 0 || f[-1].first <= f->first),
+               "frame %d: lines %d-%d, cols %d+%d of %d, style %d", i, f->first,
+               f->last, f->col, f->cols, l->width, f->style);
+  }
   for (int i = 0; i < l->nanchors; i++) {
     FUZZ_CHECK(l->anchors[i] && l->anchor_line[i] >= -1 &&
                    l->anchor_line[i] < l->nlines &&
@@ -75,9 +86,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (ctui_wm_markup_layout(m, 1, &l) == 0) {
       check(&l);
     }
-    /* as where controls are drawn: one-line bordered boxes as chips */
+    /* as where controls are drawn: one-line bordered boxes as chips,
+     * what spans lines as frames */
     if (ctui_wm_markup_layout_as(m, width, CTUI_WM_MARKUP_LAYOUT_CHIPS, &l) ==
         0) {
+      check(&l);
+    }
+    if (ctui_wm_markup_layout_as(m, width,
+                                 CTUI_WM_MARKUP_LAYOUT_CHIPS |
+                                     CTUI_WM_MARKUP_LAYOUT_FRAMES,
+                                 &l) == 0) {
       check(&l);
     }
     ctui_wm_markup_lines_free(&l);

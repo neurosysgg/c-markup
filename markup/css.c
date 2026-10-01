@@ -386,6 +386,7 @@ static const char *const props[P_COUNT] = {
     [P_BORDER_WIDTH] = "border-width",
     [P_BORDER_STYLE] = "border-style",
     [P_BORDER_RADIUS] = "border-radius",
+    [P_BORDER_COLLAPSE] = "border-collapse",
     [P_MIN_WIDTH] = "min-width",
     [P_MAX_WIDTH] = "max-width",
     [P_FLEX_DIRECTION] = "flex-direction",

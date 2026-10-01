@@ -185,8 +185,8 @@ static int chip_fits(const MU_OUT *sub) {
 /* sub's one line as a chip: its edges a column each (blank where the
  * frame is drawn), the padding and the rest of the inner width the
  * chip's too, so the frame takes in all of it */
-static void chip(const MU_LAY *L, MU_OUT *o, const MU_OUT *sub, int lead,
-                 int pl, int inner, int pr, int after) {
+static void chip(const MU_LAY *L, MU_OUT *o, MU_OUT *sub, int lead, int pl,
+                 int inner, int pr, int after) {
   *L->chip_id = *L->chip_id % 255 + 1;
   int ctl = CTUI_WM_MARKUP_CTL_CHIP | *L->chip_id << 8;
   int edge = ctl | CTUI_WM_MARKUP_CTL_EDGE;
@@ -201,17 +201,46 @@ static void chip(const MU_LAY *L, MU_OUT *o, const MU_OUT *sub, int lead,
   spaces(o, after, CTUI_WM_MARKUP_TEXT);
 }
 
-/* one of a box's border lines: a top (corners l, r) or bottom one */
-static void edge(MU_OUT *o, int lead, const char *l, int mid, const char *r) {
+/* a border's lines in box drawing, by its style: across (0) and down
+ * (1) */
+static const char *line_of(int style, int down) {
+  switch (style) {
+  case CTUI_WM_CSS_BORDER_DOUBLE:
+    return down ? "║" : "═";
+  case CTUI_WM_CSS_BORDER_DASHED:
+    return down ? "┆" : "┄";
+  case CTUI_WM_CSS_BORDER_DOTTED:
+    return down ? "┊" : "┈";
+  default:
+    return down ? "│" : "─";
+  }
+}
+
+/* one of a box's border lines: a top (corners l, r) or bottom one, its
+ * line by style (blank where frames are drawn: L->frames) */
+static void edge(const MU_LAY *L, MU_OUT *o, int lead, const char *l, int mid,
+                 const char *r, int style) {
   ctui_wm_markup_line_new(o, 0);
   spaces(o, lead, CTUI_WM_MARKUP_TEXT);
+  if (L->frames) {
+    spaces(o, (l ? 1 : 0) + mid + (r ? 1 : 0), CTUI_WM_MARKUP_TEXT);
+    return;
+  }
   if (l) {
     ctui_wm_markup_run_add(o, l, strlen(l), CTUI_WM_MARKUP_DIM, 0, -1);
   }
-  ctui_wm_markup_repeat(o, "─", mid, CTUI_WM_MARKUP_DIM);
+  ctui_wm_markup_repeat(o, line_of(style, 0), mid, CTUI_WM_MARKUP_DIM);
   if (r) {
     ctui_wm_markup_run_add(o, r, strlen(r), CTUI_WM_MARKUP_DIM, 0, -1);
   }
+}
+
+/* a box's side line (blank where frames are drawn) */
+static void side_line(const MU_LAY *L, MU_OUT *o, int style) {
+  const char *s = L->frames ? " " : line_of(style, 1);
+  ctui_wm_markup_run_add(o, s, strlen(s),
+                         L->frames ? CTUI_WM_MARKUP_TEXT : CTUI_WM_MARKUP_DIM,
+                         0, -1);
 }
 
 /* n's content in its box: margins and padding as columns, borders as
@@ -301,17 +330,44 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   int pt = framed && b->pad[CTUI_WM_CSS_TOP] > 0;
   int pb = framed && b->pad[CTUI_WM_CSS_BOTTOM] > 0;
   int full = bl && br && bt && bb;
-  if (L->chips && full && chip_fits(&sub)) {
+  if (L->chips && full && chip_fits(&sub) && (!L->frames || measuring)) {
     chip(L, o, &sub, lead, pl, inner, pr, measuring ? side[1][0] : 0);
     ctui_wm_markup_out_free(&sub);
     return;
   }
-  const char *tl = b->round ? "╭" : "┌", *tr = b->round ? "╮" : "┐";
-  const char *dl = b->round ? "╰" : "└", *dr = b->round ? "╯" : "┘";
+  if (L->frames && full && chip_fits(&sub)) {
+    /* a chip drawn as a frame in its own style: edges a column each */
+    int first = o->nlines, mark = o->nframes;
+    ctui_wm_markup_line_new(o, 0);
+    spaces(o, lead + 1 + pl, CTUI_WM_MARKUP_TEXT);
+    ctui_wm_markup_copy_line(o, &sub, 0);
+    int rest = inner - ctui_wm_markup_line_width(&sub, 0);
+    spaces(o, (rest > 0 ? rest : 0) + pr + 1, CTUI_WM_MARKUP_TEXT);
+    int px = 1;
+    for (int k = 0; k < 4; k++) {
+      px = b->border_px[k] >= 2 ? 2 : px;
+    }
+    ctui_wm_markup_frames_in(o, mark);
+    ctui_wm_markup_frame(o, first, first, lead, pl + inner + pr + 2,
+                         b->border_style[CTUI_WM_CSS_TOP], 0xf, px,
+                         CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
+    ctui_wm_markup_out_free(&sub);
+    return;
+  }
+  const uint8_t *bs = b->border_style;
+  int st = bs[CTUI_WM_CSS_TOP], sb = bs[CTUI_WM_CSS_BOTTOM];
+  int sl = bs[CTUI_WM_CSS_LEFT], sr = bs[CTUI_WM_CSS_RIGHT];
+  int dbl = full && st == CTUI_WM_CSS_BORDER_DOUBLE &&
+            sl == CTUI_WM_CSS_BORDER_DOUBLE;
+  const char *tl = dbl ? "╔" : b->round ? "╭" : "┌";
+  const char *tr = dbl ? "╗" : b->round ? "╮" : "┐";
+  const char *dl = dbl ? "╚" : b->round ? "╰" : "└";
+  const char *dr = dbl ? "╝" : b->round ? "╯" : "┘";
   int mid = pl + inner + pr;
+  int first = o->nlines, mark = o->nframes;
   if (bt) {
-    edge(o, lead, bl ? (full ? tl : "─") : NULL, mid,
-         br ? (full ? tr : "─") : NULL);
+    edge(L, o, lead, bl ? (full ? tl : line_of(st, 0)) : NULL, mid,
+         br ? (full ? tr : line_of(st, 0)) : NULL, st);
   }
   for (int i = -pt; i < sub.nlines + pb; i++) {
     int has = i >= 0 && i < sub.nlines;
@@ -323,17 +379,17 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
         spaces(o, lead, CTUI_WM_MARKUP_TEXT);
       }
       if (bl) {
-        ctui_wm_markup_run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_DIM, 0, -1);
+        side_line(L, o, sl);
       }
       if (br) {
         spaces(o, mid, CTUI_WM_MARKUP_TEXT);
-        ctui_wm_markup_run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_DIM, 0, -1);
+        side_line(L, o, sr);
       }
       continue;
     }
     spaces(o, lead, CTUI_WM_MARKUP_TEXT);
     if (bl) {
-      ctui_wm_markup_run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_DIM, 0, -1);
+      side_line(L, o, sl);
     }
     spaces(o, pl, fill ? fill : CTUI_WM_MARKUP_TEXT);
     ctui_wm_markup_copy_line(o, &sub, i);
@@ -342,7 +398,7 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       o->lines[o->nlines - 1].fill = 0;
       int rest = inner - ctui_wm_markup_line_width(&sub, i);
       spaces(o, (rest > 0 ? rest : 0) + pr, fill ? fill : CTUI_WM_MARKUP_TEXT);
-      ctui_wm_markup_run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_DIM, 0, -1);
+      side_line(L, o, sr);
     }
     if (measuring) {
       /* measured, the right side counts though nothing's drawn there */
@@ -350,8 +406,28 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     }
   }
   if (bb) {
-    edge(o, lead, bl ? (full ? dl : "─") : NULL, mid,
-         br ? (full ? dr : "─") : NULL);
+    edge(L, o, lead, bl ? (full ? dl : line_of(sb, 0)) : NULL, mid,
+         br ? (full ? dr : line_of(sb, 0)) : NULL, sb);
+  }
+  if (L->frames && framed && !measuring) {
+    /* drawn under the blanks: one style (the first side's), its edges
+     * 2 px from a 2 px border */
+    int sides = 0, style = 0, px = 1;
+    for (int k = 0; k < 4; k++) {
+      int on = k == CTUI_WM_CSS_TOP      ? bt
+               : k == CTUI_WM_CSS_BOTTOM ? bb
+               : k == CTUI_WM_CSS_LEFT   ? bl
+                                         : br;
+      if (on) {
+        sides |= 1 << k;
+        style = style ? style : bs[k];
+        px = b->border_px[k] >= 2 ? 2 : px;
+      }
+    }
+    ctui_wm_markup_frames_in(o, mark);
+    ctui_wm_markup_frame(o, first, o->nlines - 1, lead, mid + bl + br,
+                         style ? style : CTUI_WM_CSS_BORDER_SOLID, sides, px,
+                         0);
   }
   ctui_wm_markup_out_free(&sub);
 }

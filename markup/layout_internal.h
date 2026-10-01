@@ -13,6 +13,10 @@ typedef struct {
   size_t nruns, runs_cap;
   CTUI_WM_MARKUP_LINE *lines;
   int nlines, lines_cap;
+  /* frames (CTUI_WM_MARKUP_LAYOUT_FRAMES); while being copied into
+   * another: sorted by first line, the next one to go */
+  CTUI_WM_MARKUP_FRAME *frames;
+  int nframes, frames_cap, fsorted, fnext;
 } MU_OUT;
 
 /* the natural widths found (a node's laid out unwrapped): tables and flex
@@ -35,6 +39,8 @@ typedef struct {
    * last chip's number (two in a row differ) */
   int chips;
   int *chip_id;
+  /* CTUI_WM_MARKUP_LAYOUT_FRAMES: borders blank, listed as frames */
+  int frames;
 } MU_LAY;
 
 /* the width a table lays its cells out at to see how wide they are; what
@@ -54,11 +60,18 @@ void ctui_wm_markup_run_add(MU_OUT *o, const char *s, size_t n, int role,
 void ctui_wm_markup_run_ctl(MU_OUT *o, const char *s, size_t n, int role,
                             int ctl);
 void ctui_wm_markup_repeat(MU_OUT *o, const char *s, int times, int role);
-/* src's line li appended to dst's last line */
-void ctui_wm_markup_copy_line(MU_OUT *dst, const MU_OUT *src, int li);
+/* src's line li appended to dst's last line; src's frames that start on
+ * it go along (where it lands in dst; src's lines are copied in order,
+ * each onto a line of its own: its frames end as many lines down) */
+void ctui_wm_markup_copy_line(MU_OUT *dst, MU_OUT *src, int li);
 /* the same, its runs made ctl's (bits | number << 8; 0 = as they are) */
-void ctui_wm_markup_copy_line_as(MU_OUT *dst, const MU_OUT *src, int li,
-                                 int ctl);
+void ctui_wm_markup_copy_line_as(MU_OUT *dst, MU_OUT *src, int li, int ctl);
+/* a frame over o's lines first..last from column col (style a
+ * CTUI_WM_CSS_BORDER_* / CTUI_WM_MARKUP_FRAME_*, sides a bit per side) */
+void ctui_wm_markup_frame(MU_OUT *o, int first, int last, int col, int cols,
+                          int style, int sides, int px, int flush);
+/* the frames from index from on one deeper: inside one added after them */
+void ctui_wm_markup_frames_in(MU_OUT *o, int from);
 int ctui_wm_markup_line_width(const MU_OUT *o, int li);
 /* 1 if n draws nothing */
 int ctui_wm_markup_empty(const MU_LAY *L, const MU_NODE *n);

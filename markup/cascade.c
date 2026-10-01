@@ -955,6 +955,15 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     }
     /* ::after closes what ::before opened */
     counters(c, &w[k], vars, e);
+    /* one that's hidden (GitHub's bold label as a ::before, kept for its
+     * width) or not displayed shows nothing */
+    const char *vis = w[k].win[P_VISIBILITY], *dsp = w[k].win[P_DISPLAY];
+    if ((vis && (kw(vis, "hidden") || kw(vis, "collapse"))) ||
+        (dsp && kw(dsp, "none"))) {
+      out->text.len = at;
+      free(sub.s);
+      continue;
+    }
     if (ctui_wm_css_content(cv, d, e, quotes, k == 1 ? depth : depth + opened,
                             &opened, &c->cnt, &out->text)) {
       if (gap && k == 1) {

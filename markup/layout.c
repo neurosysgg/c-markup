@@ -17,7 +17,73 @@ void ctui_wm_markup_out_free(MU_OUT *o) {
   free(o->text.s);
   free(o->runs);
   free(o->lines);
+  free(o->frames);
   memset(o, 0, sizeof *o);
+}
+
+void ctui_wm_markup_frame(MU_OUT *o, int first, int last, int col, int cols,
+                          int style, int sides, int px, int flush) {
+  if (cols < 1 || first < 0 || last < first || col < 0) {
+    return;
+  }
+  if (o->nframes == o->frames_cap) {
+    int cap = o->frames_cap ? o->frames_cap * 2 : 8;
+    CTUI_WM_MARKUP_FRAME *f = realloc(o->frames, (size_t)cap * sizeof *f);
+    if (f == NULL) {
+      return;
+    }
+    o->frames = f;
+    o->frames_cap = cap;
+  }
+  o->frames[o->nframes++] = (CTUI_WM_MARKUP_FRAME){
+      .first = first,
+      .last = last,
+      .col = (int16_t)(col > INT16_MAX ? INT16_MAX : col),
+      .cols = (int16_t)(cols > INT16_MAX ? INT16_MAX : cols),
+      .style = (uint8_t)style,
+      .sides = (uint8_t)sides,
+      .px = (uint8_t)(px < 1   ? 1
+                      : px > 2 ? 2
+                               : px),
+      .flush = (uint8_t)flush,
+  };
+}
+
+void ctui_wm_markup_frames_in(MU_OUT *o, int from) {
+  for (int i = from < 0 ? 0 : from; i < o->nframes; i++) {
+    if (o->frames[i].depth < 32) {
+      o->frames[i].depth++;
+    }
+  }
+}
+
+static int frame_cmp(const void *a, const void *b) {
+  const CTUI_WM_MARKUP_FRAME *x = a, *y = b;
+  return x->first != y->first ? (x->first > y->first) - (x->first < y->first)
+                              : (x->depth > y->depth) - (x->depth < y->depth);
+}
+
+/* src's frames starting on line li put where it lands: dst's last line,
+ * from column col */
+static void frames_move(MU_OUT *dst, MU_OUT *src, int li, int col) {
+  if (!src->fsorted) {
+    qsort(src->frames, (size_t)src->nframes, sizeof *src->frames, frame_cmp);
+    src->fsorted = 1;
+    src->fnext = 0;
+  }
+  while (src->fnext < src->nframes && src->frames[src->fnext].first < li) {
+    src->fnext++; /* its line wasn't copied: dropped */
+  }
+  for (; src->fnext < src->nframes && src->frames[src->fnext].first == li;
+       src->fnext++) {
+    const CTUI_WM_MARKUP_FRAME *f = &src->frames[src->fnext];
+    int at = dst->nlines - 1;
+    ctui_wm_markup_frame(dst, at, at + f->last - f->first, col + f->col,
+                         f->cols, f->style, f->sides, f->px, f->flush);
+    if (dst->nframes) {
+      dst->frames[dst->nframes - 1].depth = f->depth;
+    }
+  }
 }
 
 void ctui_wm_markup_line_new(MU_OUT *o, int fill) {
@@ -99,14 +165,17 @@ void ctui_wm_markup_repeat(MU_OUT *o, const char *s, int times, int role) {
   }
 }
 
-/* src's line li appended to dst's last line */
-void ctui_wm_markup_copy_line(MU_OUT *dst, const MU_OUT *src, int li) {
+static int width_n(const char *s, size_t n);
+
+void ctui_wm_markup_copy_line(MU_OUT *dst, MU_OUT *src, int li) {
   ctui_wm_markup_copy_line_as(dst, src, li, 0);
 }
 
-void ctui_wm_markup_copy_line_as(MU_OUT *dst, const MU_OUT *src, int li,
-                                 int ctl) {
+void ctui_wm_markup_copy_line_as(MU_OUT *dst, MU_OUT *src, int li, int ctl) {
   const CTUI_WM_MARKUP_LINE *l = &src->lines[li];
+  if (src->nframes && dst->nlines) {
+    frames_move(dst, src, li, ctui_wm_markup_line_width(dst, dst->nlines - 1));
+  }
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
     const CTUI_WM_MARKUP_RUN *x = &src->runs[r];
     run_span(dst, src->text.s + x->off, x->len, x->role, x->attr, x->hue,
@@ -342,9 +411,12 @@ static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
 
 /* --- blocks --- */
 
+/* a frame's edges along its cells' outer side, all four */
+#define BOTH (CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS)
+
 /* sub's lines, each after first (the first) or rest; an empty one after
  * blank, so no line ends in white space */
-static void prefixed(MU_OUT *o, const MU_OUT *sub, const char *first,
+static void prefixed(MU_OUT *o, MU_OUT *sub, const char *first,
                      const char *rest, const char *blank, int role) {
   for (int i = 0; i < sub->nlines; i++) {
     ctui_wm_markup_line_new(o, 0);
@@ -354,7 +426,8 @@ static void prefixed(MU_OUT *o, const MU_OUT *sub, const char *first,
   }
 }
 
-static void code(MU_OUT *o, const MU_NODE *n, int width) {
+static void code(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
+  int first = o->nlines;
   const char *s = n->text.s ? n->text.s : "";
   size_t len = n->text.s ? n->text.len : 0;
   size_t skip = 0; /* bytes of n->text before s (for its hues) */
@@ -399,6 +472,10 @@ static void code(MU_OUT *o, const MU_NODE *n, int width) {
     }
     i = e + 1;
   } while (i <= len);
+  if (L->frames && !MEASURING(width)) {
+    ctui_wm_markup_frame(o, first, o->nlines - 1, 0, width,
+                         CTUI_WM_MARKUP_FRAME_FIELD, 0xf, 2, BOTH);
+  }
 }
 
 static int list_depth(const MU_NODE *n) {
@@ -555,6 +632,10 @@ static void list(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   }
 }
 
+/* an alert's columns before its text where it is a message box: a
+ * margin, its icon, a gap */
+#define ALERT_PAD 6
+
 static void quote(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   static const char *const labels[] = {"Note", "Tip", "Important", "Warning",
                                        "Caution"};
@@ -562,7 +643,7 @@ static void quote(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
              : n->level ? CTUI_WM_MARKUP_QUOTE1 + (n->level - 1) % 3
                         : CTUI_WM_MARKUP_MARK;
   MU_OUT sub = {0};
-  if (n->alert) {
+  if (n->alert && !n->titled) {
     const char *label = labels[n->alert - CTUI_WM_MARKUP_NOTE];
     ctui_wm_markup_line_new(&sub, 0);
     ctui_wm_markup_run_add(&sub, label, strlen(label), role, CTUI_ATTR_BOLD,
@@ -570,6 +651,26 @@ static void quote(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
     if (n->nkids) {
       ctui_wm_markup_line_new(&sub, 0);
     }
+  }
+  if (n->alert && L->frames && !MEASURING(width) && width > ALERT_PAD + 8) {
+    /* a message box: raised, its icon at the top left */
+    ctui_wm_markup_blocks(L, &sub, n, width - ALERT_PAD - 1, 0);
+    int first = o->nlines, mark = o->nframes;
+    static const char pad[] = "      ";
+    prefixed(o, &sub, pad, pad, pad, CTUI_WM_MARKUP_TEXT);
+    ctui_wm_markup_frames_in(o, mark);
+    ctui_wm_markup_frame(o, first, o->nlines - 1, 0, width,
+                         CTUI_WM_CSS_BORDER_OUTSET, 0xf, 2, BOTH);
+    static const int icons[] = {
+        CTUI_WM_MARKUP_FRAME_INFO, CTUI_WM_MARKUP_FRAME_INFO,
+        CTUI_WM_MARKUP_FRAME_INFO, CTUI_WM_MARKUP_FRAME_WARNING,
+        CTUI_WM_MARKUP_FRAME_ERROR};
+    int last = o->nlines - 1 > first ? first + 1 : first;
+    ctui_wm_markup_frame(o, first, last, 1, ALERT_PAD - 2,
+                         icons[n->alert - CTUI_WM_MARKUP_NOTE], 0, 1, BOTH);
+    o->frames[o->nframes - 1].depth = 1;
+    ctui_wm_markup_out_free(&sub);
+    return;
   }
   ctui_wm_markup_blocks(L, &sub, n, width > 3 ? width - 2 : 1, 0);
   prefixed(o, &sub, "▎ ", "▎ ", "▎", role);
@@ -605,9 +706,18 @@ static void table_flat(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   }
 }
 
-static void border(MU_OUT *o, const int *w, int ncols, const char *l,
-                   const char *mid, const char *r) {
+static void border(const MU_LAY *L, MU_OUT *o, const int *w, int ncols,
+                   const char *l, const char *mid, const char *r) {
   ctui_wm_markup_line_new(o, 0);
+  if (L->frames) {
+    /* the table's frame runs through it: blank */
+    int tw = 1;
+    for (int c = 0; c < ncols; c++) {
+      tw += w[c] + 3;
+    }
+    ctui_wm_markup_repeat(o, " ", tw, CTUI_WM_MARKUP_TEXT);
+    return;
+  }
   ctui_wm_markup_run_add(o, l, strlen(l), CTUI_WM_MARKUP_MARK, 0, -1);
   for (int c = 0; c < ncols; c++) {
     ctui_wm_markup_repeat(o, "─", w[c] + 2, CTUI_WM_MARKUP_MARK);
@@ -641,19 +751,25 @@ static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
     }
   }
   ctui_wm_markup_share(nat, ncols, avail, w);
-  border(o, w, ncols, "┌", "┬", "┐");
+  /* drawn (frames): the table raised round its cells, each sunken
+   * (Netscape's); collapsed borders a flat line each */
+  int framed = L->frames && !MEASURING(width);
+  const char *bar = framed ? " " : "│";
+  int bar_role = framed ? CTUI_WM_MARKUP_TEXT : CTUI_WM_MARKUP_MARK;
+  int top = o->nlines, mark = o->nframes;
+  border(L, o, w, ncols, "┌", "┬", "┐");
   for (int r = 0; r < n->nkids; r++) {
     const MU_NODE *row = n->kids[r];
     MU_OUT cells[MU_MAX_COLS];
     memset(cells, 0, sizeof(MU_OUT) * (size_t)ncols);
-    int h = 1;
+    int h = 1, first = o->nlines, row_mark = o->nframes;
     for (int c = 0; c < row->nkids; c++) {
       ctui_wm_markup_blocks(L, &cells[c], row->kids[c], w[c], 0);
       h = cells[c].nlines > h ? cells[c].nlines : h;
     }
     for (int li = 0; li < h; li++) {
       ctui_wm_markup_line_new(o, 0);
-      ctui_wm_markup_run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_MARK, 0, -1);
+      ctui_wm_markup_run_add(o, bar, strlen(bar), bar_role, 0, -1);
       for (int c = 0; c < ncols; c++) {
         int lw =
             li < cells[c].nlines ? ctui_wm_markup_line_width(&cells[c], li) : 0;
@@ -668,17 +784,41 @@ static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
           o->lines[o->nlines - 1].fill = 0;
         }
         ctui_wm_markup_repeat(o, " ", gap - before + 1, CTUI_WM_MARKUP_TEXT);
-        ctui_wm_markup_run_add(o, "│", strlen("│"), CTUI_WM_MARKUP_MARK, 0, -1);
+        ctui_wm_markup_run_add(o, bar, strlen(bar), bar_role, 0, -1);
       }
     }
     for (int c = 0; c < ncols; c++) {
       ctui_wm_markup_out_free(&cells[c]);
     }
-    if (row->header && r + 1 < n->nkids) {
-      border(o, w, ncols, "├", "┼", "┤");
+    if (framed) {
+      ctui_wm_markup_frames_in(o, row_mark);
+      for (int c = 0, at = 1; c < row->nkids; at += w[c] + 3, c++) {
+        if (n->box.collapse) {
+          /* a line between cells, shared: through the bars' columns,
+           * the row above's bottom its top */
+          ctui_wm_markup_frame(o, first, o->nlines - 1, at - 1, w[c] + 4,
+                               CTUI_WM_CSS_BORDER_SOLID,
+                               r ? 0xf & ~(1 << CTUI_WM_CSS_TOP) : 0xf, 1,
+                               CTUI_WM_MARKUP_FLUSH_ROWS);
+        } else {
+          ctui_wm_markup_frame(o, first, o->nlines - 1, at, w[c] + 2,
+                               CTUI_WM_CSS_BORDER_INSET, 0xf, 1, BOTH);
+        }
+      }
+    } else if (row->header && r + 1 < n->nkids) {
+      border(L, o, w, ncols, "├", "┼", "┤");
     }
   }
-  border(o, w, ncols, "└", "┴", "┘");
+  border(L, o, w, ncols, "└", "┴", "┘");
+  if (framed && !n->box.collapse) {
+    int tw = 1;
+    for (int c = 0; c < ncols; c++) {
+      tw += w[c] + 3;
+    }
+    ctui_wm_markup_frames_in(o, mark);
+    ctui_wm_markup_frame(o, top, o->nlines - 1, 0, tw,
+                         CTUI_WM_CSS_BORDER_OUTSET, 0xf, 2, 0);
+  }
 }
 
 /* a paragraph wrapped, each line centred or put right (text-align); not
@@ -724,10 +864,19 @@ void ctui_wm_markup_content(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     }
     break;
   case MU_CODE:
-    code(o, n, width);
+    code(L, o, n, width);
     break;
   case MU_HR:
     ctui_wm_markup_line_new(o, 0);
+    if (L->frames && !MEASURING(width)) {
+      /* 95's etched line (a styled one flat) */
+      ctui_wm_markup_repeat(o, " ", width, CTUI_WM_MARKUP_TEXT);
+      ctui_wm_markup_frame(o, o->nlines - 1, o->nlines - 1, 0, width,
+                           n->level ? CTUI_WM_CSS_BORDER_SOLID
+                                    : CTUI_WM_CSS_BORDER_GROOVE,
+                           1 << CTUI_WM_CSS_TOP, n->level ? 1 : 2, 0);
+      break;
+    }
     ctui_wm_markup_repeat(o, "─", MEASURING(width) ? 1 : width,
                           CTUI_WM_MARKUP_DIM);
     break;
@@ -793,6 +942,7 @@ void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l) {
   free(l->link_line);
   free(l->anchor_line);
   free(l->line_span);
+  free(l->frames);
   memset(l, 0, sizeof *l);
 }
 
@@ -928,7 +1078,8 @@ int ctui_wm_markup_layout_as(const CTUI_WM_MARKUP *m, int width, int flags,
   MU_LAY L = {.m = m,
               .memo = &memo,
               .chips = flags & CTUI_WM_MARKUP_LAYOUT_CHIPS,
-              .chip_id = &chip_id};
+              .chip_id = &chip_id,
+              .frames = (flags & CTUI_WM_MARKUP_LAYOUT_FRAMES) != 0};
   MU_OUT o = {0};
   ctui_wm_buf_add(&o.text, "", 0);
   ctui_wm_markup_blocks(&L, &o, m->root, width, 0);
@@ -968,7 +1119,12 @@ int ctui_wm_markup_layout_as(const CTUI_WM_MARKUP *m, int width, int flags,
       .nanchors = m->nanchors,
       .line_span = line_span,
       .width = width,
+      .frames = o.frames,
+      .nframes = o.nframes,
   };
+  if (out->nframes) {
+    qsort(out->frames, (size_t)out->nframes, sizeof *out->frames, frame_cmp);
+  }
   ctui_logf(E_DBG,
             "[CTUI_WM:MARKUP] - laid out at %d: %d lines, %zu runs @ tick %d\n",
             width, o.nlines, o.nruns, ctui_tick_advance());

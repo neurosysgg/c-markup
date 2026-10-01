@@ -57,6 +57,7 @@ struct MU_NODE {
   int indent;  /* md item: its content's column */
   int task;    /* item: -1 none, 0 [ ], 1 [x] */
   int alert;   /* quote: 0, or a CTUI_WM_MARKUP_NOTE.. role */
+  int titled;  /* alert: its title is in its content (GitHub's HTML) */
   char fence;  /* md code: '`' / '~', 0 = indented */
   int fence_len, fence_indent;
   char info[32];                    /* code: its language */

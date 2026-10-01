@@ -156,6 +156,17 @@ enum { /* a box's sides, in CSS's order */
        CTUI_WM_CSS_LEFT,
 };
 
+enum { /* border-style (none and hidden are 0: no border) */
+       CTUI_WM_CSS_BORDER_SOLID = 1,
+       CTUI_WM_CSS_BORDER_DOUBLE,
+       CTUI_WM_CSS_BORDER_DASHED,
+       CTUI_WM_CSS_BORDER_DOTTED,
+       CTUI_WM_CSS_BORDER_GROOVE,
+       CTUI_WM_CSS_BORDER_RIDGE,
+       CTUI_WM_CSS_BORDER_INSET,
+       CTUI_WM_CSS_BORDER_OUTSET,
+};
+
 enum { /* how a container lays out its children */
        CTUI_WM_CSS_FLOW = 0,
        CTUI_WM_CSS_FLEX_ROW,    /* display: flex, a row: side by side */
@@ -187,14 +198,17 @@ typedef struct {
   /* columns left and right, lines top and bottom; margins may be
    * negative (pulled out: taken as 0) */
   int16_t pad[4], margin[4];
-  uint8_t border[4];   /* a line drawn on that side (a style but none and
-                        * hidden, a width over 0) */
-  uint8_t round;       /* border-radius: rounded corners */
-  uint8_t auto_margin; /* margin: auto, a bit per side (1 << side) */
-  uint8_t left_set;    /* padding-left or margin-left set, to anything */
-  uint8_t floated;     /* float: left / right (laid out in place, w2b) */
-  uint8_t icon;        /* a background image: its padding holds a picture
-                        * (an external link's arrow), not a gap */
+  uint8_t border[4];       /* a line drawn on that side (a style but none and
+                            * hidden, a width over 0) */
+  uint8_t border_style[4]; /* its CTUI_WM_CSS_BORDER_* (0 none) */
+  uint8_t border_px[4];    /* its width in px (up to 255) */
+  uint8_t collapse;        /* a table's border-collapse: collapse */
+  uint8_t round;           /* border-radius: rounded corners */
+  uint8_t auto_margin;     /* margin: auto, a bit per side (1 << side) */
+  uint8_t left_set;        /* padding-left or margin-left set, to anything */
+  uint8_t floated;         /* float: left / right (laid out in place, w2b) */
+  uint8_t icon;            /* a background image: its padding holds a picture
+                            * (an external link's arrow), not a gap */
   CTUI_WM_CSS_SIZE width, min_width, max_width, basis;
   uint8_t flow;       /* CTUI_WM_CSS_FLOW / FLEX_* */
   uint8_t reverse;    /* row-reverse, column-reverse */

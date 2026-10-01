@@ -164,10 +164,11 @@ static const char *const styles[] = {"solid",  "double", "dashed",
                                      "dotted", "groove", "ridge",
                                      "inset",  "outset", NULL};
 
+/* w a border style: 1, *drawn its CTUI_WM_CSS_BORDER_* (0: none) */
 static int is_style(const char *w, int *drawn) {
   for (const char *const *k = styles; *k; k++) {
     if (!strcasecmp(w, *k)) {
-      *drawn = 1;
+      *drawn = (int)(k - styles) + 1;
       return 1;
     }
   }
@@ -190,7 +191,7 @@ static int is_width(const CX *c, const CSS_TOK *t, float *px) {
 }
 
 typedef struct {
-  int drawn[4]; /* a style that draws */
+  int drawn[4]; /* a style that draws: its CTUI_WM_CSS_BORDER_* */
   float px[4];  /* its width */
 } BORDER;
 
@@ -244,7 +245,7 @@ static void border_sides(const CX *c, const char *s, int width, BORDER *b) {
     if (width) {
       b->px[i] = v[at[n][i]];
     } else {
-      b->drawn[i] = v[at[n][i]] != 0;
+      b->drawn[i] = (int)v[at[n][i]];
     }
   }
 }
@@ -400,7 +401,15 @@ void ctui_wm_css_box(const char *const *v, float font,
       border_of(&c, v[P_BORDER_TOP + i], 1u << i, &br);
     }
     b->border[i] = br.drawn[i] && br.px[i] > 0;
+    b->border_style[i] = b->border[i] ? (uint8_t)br.drawn[i] : 0;
+    float px = br.px[i] + 0.5f;
+    b->border_px[i] = b->border[i] ? (uint8_t)(px > 255 ? 255
+                                               : px < 1 ? 1
+                                                        : px)
+                                   : 0;
   }
+  b->collapse =
+      v[P_BORDER_COLLAPSE] && has_word(v[P_BORDER_COLLAPSE], "collapse");
   if (v[P_BORDER_RADIUS]) {
     CSS_LEX lx = {.s = v[P_BORDER_RADIUS], .n = strlen(v[P_BORDER_RADIUS])};
     float px;

@@ -49,6 +49,15 @@ static int html_as(const char *s, int width, int flags) {
   return g_l.nlines;
 }
 
+static int md_as(const char *s, int width, int flags) {
+  CTUI_WM_MARKUP *m = ctui_wm_markup_md(s, strlen(s));
+  static CTUI_WM_MARKUP *last;
+  ctui_wm_markup_free(last);
+  last = m;
+  ctui_wm_markup_layout_as(m, width, flags, &g_l);
+  return g_l.nlines;
+}
+
 static int text(const char *s, int width) {
   CTUI_WM_MARKUP *m = ctui_wm_markup_text(s, strlen(s));
   static CTUI_WM_MARKUP *last;
@@ -1157,6 +1166,172 @@ static void test_chips(void) {
                    "a chip wraps whole");
 }
 
+/* the laid-out lines' frame of style (the n-th of it), NULL if none */
+static const CTUI_WM_MARKUP_FRAME *frame_of(int style, int nth) {
+  for (int i = 0; i < g_l.nframes; i++) {
+    if (g_l.frames[i].style == style && nth-- == 0) {
+      return &g_l.frames[i];
+    }
+  }
+  return NULL;
+}
+
+/* 1 if no line has box drawing on it (frames mode leaves it blank) */
+static int no_box_drawing(void) {
+  static const char *const glyphs[] = {"│", "─", "┌", "┐", "└",
+                                       "┘", "═", "║", "▎", NULL};
+  for (int i = 0; i < g_l.nlines; i++) {
+    for (int k = 0; glyphs[k]; k++) {
+      if (strstr(line(i), glyphs[k])) {
+        printf("  line %d: '%s'\n", i, line(i));
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+/* n2: what spans lines drawn under the text as frames
+ * (CTUI_WM_MARKUP_LAYOUT_FRAMES): rules, code blocks, tables, boxes in
+ * their border styles, alerts as message boxes -- and the text tier's
+ * box drawing by style */
+static void test_frames(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const CTUI_WM_MARKUP_FRAME *f, *g;
+  html_as("<p>a</p><hr><p>b</p>", 20, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_GROOVE, 0);
+  CTUI_TEST_ASSERT(g_l.nlines == 5 && f && f->first == 2 && f->last == 2 &&
+                       f->col == 0 && f->cols == 20 &&
+                       f->sides == 1 << CTUI_WM_CSS_TOP && f->px == 2 &&
+                       !f->flush && no_box_drawing(),
+                   "a rule: etched through its line, the line blank");
+  html_as("<style>hr{border:0;height:4px;background:#ddd}</style><hr>", 20, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+  CTUI_TEST_ASSERT(f && f->px == 1 && g_l.nframes == 1,
+                   "a styled rule: a flat line");
+  html_as("<pre>a\nb</pre>", 20, F);
+  f = frame_of(CTUI_WM_MARKUP_FRAME_FIELD, 0);
+  CTUI_TEST_ASSERT(
+      f && f->first == 0 && f->last == 1 && f->cols == 20 &&
+          f->flush == (CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS) &&
+          !strcmp(line(0), " a"),
+      "a code block: its lines on a sunken field");
+
+  const char *tbl = "<table><tr><th>A</th><th>B</th></tr>"
+                    "<tr><td>one</td><td>two</td></tr></table>";
+  html_as(tbl, 30, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_OUTSET, 0);
+  g = frame_of(CTUI_WM_CSS_BORDER_INSET, 1);
+  int insets = 0;
+  for (int i = 0; i < g_l.nframes; i++) {
+    insets += g_l.frames[i].style == CTUI_WM_CSS_BORDER_INSET &&
+              g_l.frames[i].depth == 1 &&
+              g_l.frames[i].first == g_l.frames[i].last;
+  }
+  CTUI_TEST_ASSERT(g_l.nlines == 4 && no_box_drawing() && f && f->first == 0 &&
+                       f->last == 3 && f->cols == 13 && f->depth == 0 &&
+                       f->px == 2 && g && g->first == 1 && g->col == 7 &&
+                       g->cols == 5 && insets == 4,
+                   "a table: raised round its four sunken cells, no rule "
+                   "under its header (%d lines)",
+                   g_l.nlines);
+  html_as("<table style='border-collapse:collapse'><tr><th>A</th><th>B</th>"
+          "</tr><tr><td>one</td><td>two</td></tr></table>",
+          30, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+  g = frame_of(CTUI_WM_CSS_BORDER_SOLID, 2);
+  CTUI_TEST_ASSERT(f && g && g_l.nframes == 4 && f->col == 0 && f->cols == 7 &&
+                       f->sides == 0xf &&
+                       f->flush == CTUI_WM_MARKUP_FLUSH_ROWS && g->first == 2 &&
+                       g->sides == (0xf & ~(1 << CTUI_WM_CSS_TOP)),
+                   "collapsed: a flat line round each cell, shared through "
+                   "the bars' columns, the next row's top its row above's");
+
+  html_as("<div style='border:2px inset;padding:0 8px'>one<br>two</div>", 20,
+          F);
+  f = frame_of(CTUI_WM_CSS_BORDER_INSET, 0);
+  CTUI_TEST_ASSERT(g_l.nlines == 4 && no_box_drawing() && f && f->first == 0 &&
+                       f->last == 3 && f->cols == 20 && f->sides == 0xf &&
+                       f->px == 2 && !strncmp(line(1), "  one ", 6),
+                   "a box: its border style and width, its edges blank "
+                   "('%s')",
+                   line(1));
+  html_as("<div style='border-bottom:1px dotted'>one</div>", 20, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_DOTTED, 0);
+  CTUI_TEST_ASSERT(f && f->sides == 1 << CTUI_WM_CSS_BOTTOM && f->first == 0 &&
+                       f->last == 1,
+                   "a side alone");
+  html_as("<style>.t{display:flex}.t span{border:1px dashed}</style><div "
+          "class=t><span>tag</span></div>",
+          20, F | CTUI_WM_MARKUP_LAYOUT_CHIPS);
+  f = frame_of(CTUI_WM_CSS_BORDER_DASHED, 0);
+  CTUI_TEST_ASSERT(
+      g_l.nlines == 1 && f && f->first == 0 && f->last == 0 && f->cols == 7 &&
+          !strcmp(line(0), "  tag  ") && run_of(0, "tag")->ctl == 0,
+      "a chip: one line, a frame in its own style ('%s')", line(0));
+
+  /* frames go where their block lands: under a list's marker, in a box */
+  html_as("<ul><li><div style='border:1px solid'>in a list</div></li></ul>"
+          "<div style='border:1px solid'><pre>x</pre></div>",
+          30, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+  g = frame_of(CTUI_WM_MARKUP_FRAME_FIELD, 0);
+  const CTUI_WM_MARKUP_FRAME *h = frame_of(CTUI_WM_CSS_BORDER_SOLID, 1);
+  CTUI_TEST_ASSERT(f && g && h && f->col == 2 && f->first == 0 && g->col == 2 &&
+                       g->first == h->first + 1 && g->depth == 1 &&
+                       h->depth == 0,
+                   "nested: under a marker (col %d), inside a box (depth %d)",
+                   f ? f->col : -1, g ? g->depth : -1);
+
+  /* GitHub's alert: a message box with its icon, its title its own */
+  const char *alert =
+      "<div class='markdown-alert markdown-alert-warning'><p "
+      "class=markdown-alert-title><svg></svg>Warning</p><p>Mind it.</p></div>";
+  html(alert, 30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"▎ Warning", "▎", "▎ Mind it.", NULL}),
+      "GitHub's alert: a quote of its kind, its title once");
+  CTUI_TEST_ASSERT(run_of(0, "Warning")->role == CTUI_WM_MARKUP_TEXT &&
+                       run_of(0, "▎")->role == CTUI_WM_MARKUP_WARNING,
+                   "... its bar in the warning's colour");
+  html_as(alert, 30, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_OUTSET, 0);
+  g = frame_of(CTUI_WM_MARKUP_FRAME_WARNING, 0);
+  CTUI_TEST_ASSERT(no_box_drawing() && f && f->first == 0 && f->last == 2 &&
+                       f->cols == 30 && g && g->first == 0 && g->last == 1 &&
+                       g->col == 1 && g->depth > f->depth &&
+                       !strcmp(line(0), "      Warning"),
+                   "drawn: a raised box, the warning's icon two rows high at "
+                   "its top left ('%s')",
+                   line(0));
+  md_as("> [!NOTE]\n> Read it.\n", 30, F);
+  CTUI_TEST_ASSERT(frame_of(CTUI_WM_MARKUP_FRAME_INFO, 0) &&
+                       !strcmp(line(0), "      Note"),
+                   "markdown's alert too");
+
+  /* the text tier: double, dashed and dotted in box drawing */
+  html("<div style='border:3px double'>d</div><div style='border:1px "
+       "dashed'>e</div>",
+       9);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"╔═══════╗", "║ d     ║", "╚═══════╝", "",
+                                 "┌┄┄┄┄┄┄┄┐", "┆ e     ┆", "└┄┄┄┄┄┄┄┘", NULL}),
+      "text: double and dashed borders as such");
+}
+
+/* pieces of GitHub that read wrong: a hidden ::before's text (a label's
+ * bold width kept) */
+static void test_github_bits(void) {
+  html("<style>[data-c]::before{content:attr(data-c);display:block;"
+       "height:0;visibility:hidden}</style><p><span data-c=Issues>Issues"
+       "</span></p>",
+       30);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "Issues"),
+                   "a hidden ::before shows nothing ('%s')", line(0));
+  html("<p><button>Go</button></p>", 30);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "[ Go ]"), "a button still: '%s'", line(0));
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_blocks();
@@ -1174,6 +1349,8 @@ int main(void) {
   test_control_runs();
   test_w2();
   test_chips();
+  test_frames();
+  test_github_bits();
   test_fuzzed();
   test_view();
   test_colours();
