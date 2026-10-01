@@ -139,10 +139,30 @@ typedef struct {
   /* what its colour says (CTUI_WM_CSS_HUE_*), the page's own ink -- the
    * colour most of its text has, code aside -- saying nothing */
   uint8_t hue;
+  /* what its background (bg) says against the page's own paper -- the
+   * one most of its text is on: CTUI_WM_CSS_PANEL_* (NONE: that paper) */
+  uint8_t panel;
   /* ::before / ::after's content as text, offsets into the styles' text
    * (0 = none) */
   uint32_t before, after;
 } CTUI_WM_CSS_STYLE;
+
+/* a background as the look can paint it (where controls are drawn, n4):
+ * the page's paper again (inside a panel of another kind), a light grey,
+ * a grey (95's face), or a hue's pale tint */
+enum {
+  CTUI_WM_CSS_PANEL_NONE = 0,
+  CTUI_WM_CSS_PANEL_PAPER,
+  CTUI_WM_CSS_PANEL_LIGHT,
+  CTUI_WM_CSS_PANEL_FACE,
+  CTUI_WM_CSS_PANEL_RED, /* then a tint per CTUI_WM_CSS_HUE_RED.. */
+  CTUI_WM_CSS_PANEL_YELLOW,
+  CTUI_WM_CSS_PANEL_GREEN,
+  CTUI_WM_CSS_PANEL_CYAN,
+  CTUI_WM_CSS_PANEL_BLUE,
+  CTUI_WM_CSS_PANEL_MAGENTA,
+  CTUI_WM_CSS_PANELS
+};
 
 /* --- the box (w2): only what the page's CSS sets (HTML's own look sets
  * none of it, so markup draws an unstyled page as before), quantised to
@@ -209,6 +229,15 @@ typedef struct {
   uint8_t floated;         /* float: left / right (laid out in place, w2b) */
   uint8_t icon;            /* a background image: its padding holds a picture
                             * (an external link's arrow), not a gap */
+  /* the vertical sides in px (0-999, negative margins 0): margin top,
+   * bottom, padding top, bottom; vset a bit for a margin set (1 top, 2
+   * bottom), to anything */
+  int16_t vpx[4];
+  uint8_t vset;
+  uint8_t shadow;      /* box-shadow: 1 an outer one (raised), 2 inset */
+  uint8_t border_hue;  /* what border-color says (CTUI_WM_CSS_HUE_RED..,
+                        * 0 nothing: a grey, none given) */
+  uint32_t border_rgb; /* the colour given (0xRRGGBB | 1 << 24; 0 none) */
   CTUI_WM_CSS_SIZE width, min_width, max_width, basis;
   uint8_t flow;       /* CTUI_WM_CSS_FLOW / FLEX_* */
   uint8_t reverse;    /* row-reverse, column-reverse */
@@ -254,6 +283,10 @@ uint32_t ctui_wm_css_blend(uint32_t over, int alpha, uint32_t under);
  * colour (that one says nothing): a grey fainter than body's on bg is
  * CTUI_WM_CSS_HUE_DIM, another grey nothing, a colour its hue */
 int ctui_wm_css_hue(uint32_t rgb, uint32_t bg, uint32_t body);
+/* what a background rgb says on the page's paper: CTUI_WM_CSS_PANEL_NONE
+ * (about the paper), LIGHT (a grey near it), FACE (a grey further off,
+ * dark ones too), or a hue's tint (a colour, pale ones too) */
+int ctui_wm_css_panel(uint32_t rgb, uint32_t paper);
 
 /* the page's own sheet: every <style> in d (media="..." honoured) as one;
  * NULL if it has none (or without memory) */

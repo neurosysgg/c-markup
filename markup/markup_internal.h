@@ -73,8 +73,21 @@ struct MU_NODE {
    * its own -- padding, borders, a width, a flex row -- or is a flex
    * row's item; laid out around the node's own drawing (a div, a list,
    * a quote) */
-  int boxed;
+  int boxed; /* 2: only where frames are drawn (CTUI_WM_MARKUP_LAYOUT_
+              * FRAMES: a background, a shadow, a fieldset), else as a div
+              * without a box */
   CTUI_WM_CSS_BOX box;
+  /* HTML, where frames are drawn: the lines its margins (and, unframed,
+   * its padding) leave above and below it (-1: not said; the blank
+   * line between blocks), its own background (CTUI_WM_CSS_PANEL_*: a
+   * box's, a table cell's), and whether it's its fieldset's legend
+   * (put in the frame's top edge) */
+  int8_t space[2];
+  uint8_t panel;
+  uint8_t legend;
+  uint8_t fieldset; /* a box for a <fieldset>: 95's group box (a 2 px
+                     * groove where frames are drawn, unless it has a
+                     * border) */
   /* list: its left padding + margin by CSS + 1 (the markers stand in it),
    * 0 unset */
   int css_indent;
@@ -87,6 +100,7 @@ typedef struct {
   uint8_t brk;         /* a hard line break (no text) */
   uint8_t hue;         /* CTUI_WM_CSS_HUE_* (html.c's) */
   uint8_t ctl, ctl_id; /* a form control's (CTUI_WM_MARKUP_RUN's) */
+  uint8_t bg;          /* CTUI_WM_MARKUP_RUN's */
 } MU_SPAN;
 
 typedef struct {
@@ -116,6 +130,8 @@ struct CTUI_WM_MARKUP {
   /* the form control the spans added now are part of (html.c's):
    * CTUI_WM_MARKUP_CTL_* bits, 0 none, and its number */
   int ctl, ctl_id;
+  /* the background the spans added now have (CTUI_WM_CSS_PANEL_*) */
+  int bg;
   /* HTML: the element tree it was made from, and each node's first span
    * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1
    * for nodes not shown) */

@@ -977,6 +977,74 @@ static void test_box(void) {
                    "the UA's sheet sets no box");
 }
 
+/* n4: what the look draws -- shadows, the vertical sides in px, a
+ * border's colour, a background as a panel */
+static void test_n4(void) {
+  const char *page = "<div id=a><p id=b>x <span id=c>y</span></p></div>";
+  const CTUI_WM_CSS_BOX *b =
+      boxed(page, "#a { box-shadow: 0 1px 3px rgba(0,0,0,.3) }", "#a");
+  CTUI_TEST_ASSERT(b->shadow == 1, "a card's shadow: raised");
+  b = boxed(page, "#a { box-shadow: inset 0 2px 4px #000 }", "#a");
+  CTUI_TEST_ASSERT(b->shadow == 2, "an inset one: sunken");
+  b = boxed(page, "#a { box-shadow: 0 0 0 1px #d0d7de }", "#a");
+  CTUI_TEST_ASSERT(b->shadow == 0, "a 1 px ring (a border's stand-in): none");
+  b = boxed(page, "#a { box-shadow: 0 0 0 1px #ddd, 0 8px 24px #0003 }", "#a");
+  CTUI_TEST_ASSERT(b->shadow == 1, "a list: one that shows will do");
+  b = boxed(page, "#a { box-shadow: none }", "#a");
+  CTUI_TEST_ASSERT(b->shadow == 0, "none");
+  b = boxed(page, "#a { margin: 24px 0 8px; padding: 4px 1em 40px }", "#a");
+  CTUI_TEST_ASSERT(b->vpx[0] == 24 && b->vpx[1] == 8 && b->vpx[2] == 4 &&
+                       b->vpx[3] == 40 && b->vset == 3,
+                   "the vertical sides in px (%d %d %d %d, set %d)", b->vpx[0],
+                   b->vpx[1], b->vpx[2], b->vpx[3], b->vset);
+  b = boxed(page, "#a { margin: 1em; margin-bottom: -20px }", "#a");
+  CTUI_TEST_ASSERT(b->vpx[0] == 16 && b->vpx[1] == 0 && b->vset == 3,
+                   "em as px, a negative margin none");
+  b = boxed(page, "#a { padding-top: 12px }", "#a");
+  CTUI_TEST_ASSERT(b->vpx[2] == 12 && b->vset == 0,
+                   "padding alone: no margin said");
+  b = boxed(page, "#a { border: 2px solid #d00 }", "#a");
+  CTUI_TEST_ASSERT(b->border_hue == CTUI_WM_CSS_HUE_RED &&
+                       (b->border_rgb & 0xffffffu) == 0xdd0000u,
+                   "a red border says red (%d)", b->border_hue);
+  b = boxed(page, "#a { border: 1px solid #d0d7de }", "#a");
+  CTUI_TEST_ASSERT(b->border_hue == 0, "a grey one nothing");
+  b = boxed(page, "#a { border: 1px solid; border-color: #0969da }", "#a");
+  CTUI_TEST_ASSERT(b->border_hue == CTUI_WM_CSS_HUE_BLUE,
+                   "border-color over the shorthand's");
+  b = boxed(page, "#a { border-bottom: 3px dotted green }", "#a");
+  CTUI_TEST_ASSERT(b->border_hue == CTUI_WM_CSS_HUE_GREEN, "a side's colour");
+
+  /* backgrounds against the page's paper (the one most text is on) */
+  CTUI_TEST_ASSERT(
+      ctui_wm_css_panel(0xffffff, 0xffffff) == CTUI_WM_CSS_PANEL_NONE &&
+          ctui_wm_css_panel(0xfcfcfc, 0xffffff) == CTUI_WM_CSS_PANEL_NONE &&
+          ctui_wm_css_panel(0xf6f8fa, 0xffffff) == CTUI_WM_CSS_PANEL_LIGHT &&
+          ctui_wm_css_panel(0xdddddd, 0xffffff) == CTUI_WM_CSS_PANEL_LIGHT &&
+          ctui_wm_css_panel(0xc0c0c0, 0xffffff) == CTUI_WM_CSS_PANEL_FACE &&
+          ctui_wm_css_panel(0x24292f, 0xffffff) == CTUI_WM_CSS_PANEL_FACE &&
+          ctui_wm_css_panel(0xddf4ff, 0xffffff) == CTUI_WM_CSS_PANEL_CYAN &&
+          ctui_wm_css_panel(0xfff8c5, 0xffffff) == CTUI_WM_CSS_PANEL_YELLOW &&
+          ctui_wm_css_panel(0xff6600, 0xf6f6ef) == CTUI_WM_CSS_PANEL_YELLOW &&
+          ctui_wm_css_panel(0xffcccc, 0xffffff) == CTUI_WM_CSS_PANEL_RED &&
+          ctui_wm_css_panel(0x0d1117, 0x0d1117) == CTUI_WM_CSS_PANEL_NONE &&
+          ctui_wm_css_panel(0x161b22, 0x0d1117) == CTUI_WM_CSS_PANEL_LIGHT,
+      "panels: the paper, light and darker greys, pale and strong colours, "
+      "dark pages alike");
+  const char *two = "<div id=a><p id=b>most of the text is here, on white "
+                    "paper</p><p id=d>x <span id=c>y</span></p></div>";
+  const CTUI_WM_CSS_STYLE *st = styled(
+      two, "#d { background: #c0c0c0 } #c { background: #ddf4ff }", 640, "#d");
+  CTUI_TEST_ASSERT(st->panel == CTUI_WM_CSS_PANEL_FACE, "an element's: %d",
+                   st->panel);
+  st = styled(two, "#d { background: #c0c0c0 } #c { background: #ddf4ff }", 640,
+              "#c");
+  CTUI_TEST_ASSERT(st->panel == CTUI_WM_CSS_PANEL_CYAN, "a span's: %d",
+                   st->panel);
+  st = styled(two, "#d { background: #c0c0c0 }", 640, "#b");
+  CTUI_TEST_ASSERT(st->panel == CTUI_WM_CSS_PANEL_NONE, "the paper's: none");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_tree();
@@ -988,6 +1056,7 @@ int main(void) {
   test_color();
   test_counters();
   test_box();
+  test_n4();
   ctui_wm_dom_free(g_d);
   return ctui_test_summary();
 }

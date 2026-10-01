@@ -41,6 +41,15 @@ static void check(const CTUI_WM_MARKUP_LINES *l) {
                    (i == 0 || f[-1].first <= f->first),
                "frame %d: lines %d-%d, cols %d+%d of %d, style %d", i, f->first,
                f->last, f->col, f->cols, l->width, f->style);
+    FUZZ_CHECK(f->fill < CTUI_WM_CSS_PANELS &&
+                   f->ink <= CTUI_WM_CSS_HUE_MAGENTA && f->gap >= 0 &&
+                   f->gap_cols >= 0 && f->gap + f->gap_cols <= f->cols,
+               "frame %d: fill %d, ink %d, gap %d+%d of %d", i, f->fill,
+               f->ink, f->gap, f->gap_cols, f->cols);
+  }
+  for (size_t r = 0; r < l->nruns; r++) {
+    FUZZ_CHECK(l->runs[r].bg < CTUI_WM_CSS_PANELS, "run %zu's background %d",
+               r, l->runs[r].bg);
   }
   for (int i = 0; i < l->nanchors; i++) {
     FUZZ_CHECK(l->anchors[i] && l->anchor_line[i] >= -1 &&

@@ -55,6 +55,19 @@ static void leaf_close(MU_HTML *h) {
   h->gap = 0;
 }
 
+/* a block just made: the lines its elements' margins leave above it,
+ * and whether it's a fieldset's legend */
+static void made(MU_HTML *h, MU_NODE *n) {
+  if (n && h->pend >= 0) {
+    n->space[0] = (int8_t)(n->space[0] > h->pend ? n->space[0] : h->pend);
+  }
+  h->pend = -1;
+  if (n && h->legend && (n->type == MU_PARA || n->type == MU_HEADING)) {
+    n->legend = 1;
+    h->legend = 0;
+  }
+}
+
 static MU_NODE *leaf_open(MU_HTML *h, int type, int level) {
   leaf_close(h);
   MU_NODE *at = h->cur;
@@ -66,12 +79,14 @@ static MU_NODE *leaf_open(MU_HTML *h, int type, int level) {
     if (at == NULL) {
       return NULL;
     }
+    made(h, at);
     h->cur = at;
   }
   MU_NODE *n = ctui_wm_markup_node(at, type);
   if (n == NULL) {
     return NULL;
   }
+  made(h, n);
   n->level = level;
   n->talign = h->align == CTUI_WM_CSS_ALIGN_CENTER ? MU_ALIGN_CENTER
               : h->align == CTUI_WM_CSS_ALIGN_END  ? MU_ALIGN_RIGHT
@@ -219,6 +234,7 @@ static MU_NODE *push(MU_HTML *h, int type) {
   }
   MU_NODE *n = ctui_wm_markup_node(h->cur, type);
   if (n) {
+    made(h, n);
     h->cur = n;
   }
   return n;
@@ -334,12 +350,14 @@ static void tag(MU_HTML *h, const MU_TAG *t) {
     leaf_close(h);
     if (h->cur->type != MU_TABLE && h->cur->type != MU_ROW &&
         (h->code = ctui_wm_markup_node(h->cur, MU_CODE)) != NULL) {
+      made(h, h->code);
       ctui_wm_buf_add(&h->code->text, "", 0);
     }
   } else if (strcmp(nm, "hr") == 0) {
     leaf_close(h);
     if (h->cur->type != MU_TABLE && h->cur->type != MU_ROW) {
       MU_NODE *hr = ctui_wm_markup_node(h->cur, MU_HR);
+      made(h, hr);
       if (hr) {
         hr->open = 0;
       }
@@ -527,6 +545,51 @@ static int box_shows(const CTUI_WM_CSS_BOX *b) {
          b->flow == CTUI_WM_CSS_FLEX_ROW;
 }
 
+/* e's own background as a panel (CTUI_WM_CSS_PANEL_*): one its parent
+ * hasn't -- the page's paper again only inside another (PAPER); not the
+ * page's own (html, body), nor a rule's (its line's colour) */
+static int own_panel(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  int p = d->nodes[e].parent;
+  const char *nm = ctui_wm_dom_name(d, e);
+  if (p < 0 || h->st->el[e].bg == h->st->el[p].bg || !strcmp(nm, "body") ||
+      !strcmp(nm, "html") || !strcmp(nm, "hr")) {
+    return CTUI_WM_CSS_PANEL_NONE;
+  }
+  int c = h->st->el[e].panel;
+  if (c != CTUI_WM_CSS_PANEL_NONE ||
+      h->st->el[p].panel == CTUI_WM_CSS_PANEL_NONE) {
+    return c;
+  }
+  /* back on the paper: only inside a panel that's drawn, not the body's
+   * own background around the page's (Wikipedia's grey margins) */
+  int a = p;
+  while (d->nodes[a].parent >= 0 &&
+         h->st->el[d->nodes[a].parent].bg == h->st->el[a].bg) {
+    a = d->nodes[a].parent;
+  }
+  nm = ctui_wm_dom_name(d, a);
+  return d->nodes[a].parent < 0 || !strcmp(nm, "body") || !strcmp(nm, "html")
+             ? CTUI_WM_CSS_PANEL_NONE
+             : CTUI_WM_CSS_PANEL_PAPER;
+}
+
+/* a box that shows something only where frames are drawn: a background
+ * of its own, a shadow, a fieldset's group box */
+static int box_looks(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  return own_panel(h, d, e) || h->st->box[e].shadow ||
+         !strcmp(ctui_wm_dom_name(d, e), "fieldset");
+}
+
+/* the box node n made for element e: as its CSS says (boxed 1), or only
+ * where frames are drawn (2: a background, a shadow, a fieldset -- 95's
+ * group box, a 2 px groove unless the page draws a border) */
+static void box_mark(const MU_HTML *h, const CTUI_WM_DOM *d, int e, MU_NODE *n,
+                     int shows) {
+  n->boxed = shows ? 1 : 2;
+  n->panel = (uint8_t)own_panel(h, d, e);
+  n->fieldset = !strcmp(ctui_wm_dom_name(d, e), "fieldset");
+}
+
 static int flex_item(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   int p = d->nodes[e].parent;
   return p >= 0 && h->st->box[p].flow == CTUI_WM_CSS_FLEX_ROW;
@@ -562,7 +625,8 @@ static int box_kind(const MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   CTUI_WM_CSS_BOX sized = *b;
   unsized(&sized, item);
   if (is(nm, table_parts) || !is_block(h->st->el[e].display) ||
-      (!item && !box_shows(&sized) && !(list && b->left_set))) {
+      (!item && !box_shows(&sized) && !(list && b->left_set) &&
+       !box_looks(h, d, e))) {
     return BOX_NONE;
   }
   return list || !strcmp(nm, "blockquote") ? BOX_ON
@@ -573,14 +637,18 @@ static int box_kind(const MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
 static void box_push(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   MU_NODE *n = push(h, MU_DIV);
   if (n) {
-    n->boxed = 1;
     n->box = h->st->box[e];
     unsized(&n->box, flex_item(h, d, e));
+    int shows = box_shows(&n->box) || flex_item(h, d, e);
+    box_mark(h, d, e, n, shows);
     if (is(ctui_wm_dom_name(d, e), controls)) {
+      /* its brackets are its border, the drawn control its looks */
       memset(n->box.border, 0, sizeof n->box.border);
       memset(n->box.pad, 0, sizeof n->box.pad);
       n->box.width = n->box.max_width = n->box.basis =
           (CTUI_WM_CSS_SIZE){.v = -1};
+      n->box.shadow = 0;
+      n->panel = 0;
     }
     h->box[e] = n;
   }
@@ -598,7 +666,10 @@ static void box_on(MU_HTML *h, const CTUI_WM_DOM *d, int e, MU_NODE *n) {
   }
   unsized(&b, flex_item(h, d, e));
   n->box = b;
-  n->boxed = box_shows(&b) || flex_item(h, d, e);
+  int shows = box_shows(&b) || flex_item(h, d, e);
+  if (shows || box_looks(h, d, e)) {
+    box_mark(h, d, e, n, shows);
+  }
 }
 
 /* e's box node popped, if it's still on the way up */
@@ -740,10 +811,41 @@ static int hr_styled(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
          (p >= 0 && h->st->el[e].bg != h->st->el[p].bg);
 }
 
+/* the lines a vertical gap of px leaves: none under a few px, then a
+ * line, two for a wide one */
+static int vlines(int px) { return px < 6 ? 0 : px < 40 ? 1 : 2; }
+
+/* 1 if e's margins go into the lines between blocks: a block, not a
+ * table's part (its rows are its own) */
+static int spaced(const MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
+  return h->st && !(mode & W_NOTAG) && is_block(h->st->el[e].display) &&
+         !is(ctui_wm_dom_name(d, e), table_parts);
+}
+
+/* the lines e leaves above it (side 0) or below (1) where frames are
+ * drawn: its margin, and its padding when nothing is drawn round it
+ * (else the padding is inside); -1 when the page says nothing */
+static int vspace(const MU_HTML *h, const CTUI_WM_DOM *d, int e, int side) {
+  const CTUI_WM_CSS_BOX *b = &h->st->box[e];
+  int drawn = b->border[side ? CTUI_WM_CSS_BOTTOM : CTUI_WM_CSS_TOP] ||
+              b->shadow || own_panel(h, d, e) ||
+              !strcmp(ctui_wm_dom_name(d, e), "fieldset");
+  int pad = drawn ? 0 : b->vpx[2 + side];
+  if (!(b->vset & (1u << side)) && pad == 0) {
+    return -1;
+  }
+  return vlines(b->vpx[side] + pad);
+}
+
 static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   MU_TAG t;
   if (mode & W_BLOCK) {
     leaf_close(h);
+  }
+  if (spaced(h, d, e, mode)) {
+    /* margins in a row collapse: the most of them */
+    int top = vspace(h, d, e, 0);
+    h->pend = top > h->pend ? top : h->pend;
   }
   int alert = h->st && !(mode & W_NOTAG) ? alert_of(d, e) : 0;
   int kind = alert ? BOX_NONE : box_kind(h, d, e, mode);
@@ -781,6 +883,13 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   }
   const char *el = ctui_wm_dom_name(d, e);
   MU_NODE *last = h->cur->nkids ? h->cur->kids[h->cur->nkids - 1] : NULL;
+  if ((!strcmp(el, "td") || !strcmp(el, "th")) && h->cur->type == MU_CELL) {
+    h->cur->panel = h->st->el[e].panel; /* its row's and table's too */
+  } else if (!strcmp(el, "legend") && d->nodes[e].parent >= 0 &&
+             h->box[d->nodes[e].parent] &&
+             h->box[d->nodes[e].parent]->fieldset) {
+    h->legend = 1;
+  }
   if (!strcmp(el, "table") && h->cur->type == MU_TABLE) {
     h->cur->box.collapse = h->st->box[e].collapse;
   } else if (!strcmp(el, "hr") && last && last->type == MU_HR) {
@@ -880,6 +989,18 @@ static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   if (mode & W_BLOCK) {
     leaf_close(h);
   }
+  if (spaced(h, d, e, mode)) {
+    /* below the last block it made (or the one before: an empty
+     * element's margins collapse through) */
+    int bottom = vspace(h, d, e, 1);
+    MU_NODE *k = h->cur->nkids ? h->cur->kids[h->cur->nkids - 1] : NULL;
+    if (bottom >= 0 && k && bottom > k->space[1]) {
+      k->space[1] = (int8_t)bottom;
+    }
+    if (!strcmp(nm, "legend")) {
+      h->legend = 0;
+    }
+  }
 }
 
 /* text in <sup> / <sub> as Unicode's super- and subscripts when all of
@@ -938,8 +1059,17 @@ static void el_text(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
                                                            : MU_ALIGN_NONE;
   }
   h->preline = st->ws == CTUI_WM_CSS_WS_PRE_LINE;
+  /* a background an inline element gives it: a highlight, a badge */
+  int b = p;
+  while (b > 0 && h->st->el[b].display == CTUI_WM_CSS_INLINE) {
+    b = d->nodes[b].parent;
+  }
+  h->m->bg = b >= 0 && st->bg != h->st->el[b].bg
+                 ? (st->panel ? st->panel : CTUI_WM_CSS_PANEL_PAPER)
+                 : 0;
   if ((h->sup > 0 || h->sub > 0) && script(h, d->src + n->off, n->len)) {
     h->preline = 0;
+    h->m->bg = 0;
     return;
   }
   if (st->transform == CTUI_WM_CSS_TT_NONE) {
@@ -970,6 +1100,7 @@ static void el_text(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     free(c);
   }
   h->preline = 0;
+  h->m->bg = 0;
 }
 
 /* d's nodes under root, in document order, as the tags and text they
@@ -1038,7 +1169,8 @@ void ctui_wm_markup_set_viewport(int cols, int rows, int dark) {
 
 static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
                      int32_t *span, const CTUI_WM_CSS_LINKED *linked) {
-  MU_HTML h = {.m = m, .cur = parent, .link = -1, .space = 1, .role = -1};
+  MU_HTML h = {
+      .m = m, .cur = parent, .link = -1, .space = 1, .role = -1, .pend = -1};
   /* its styles: the page's <style>s and linked sheets, style attributes,
    * HTML's own */
   CTUI_WM_CSS_SHEET **sheets = NULL;

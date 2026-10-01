@@ -39,9 +39,18 @@ typedef struct {
    * last chip's number (two in a row differ) */
   int chips;
   int *chip_id;
-  /* CTUI_WM_MARKUP_LAYOUT_FRAMES: borders blank, listed as frames */
+  /* CTUI_WM_MARKUP_LAYOUT_FRAMES: borders blank, listed as frames;
+   * the margins said (MU_NODE.space) make the lines between blocks */
   int frames;
+  /* a fieldset's legend its box puts in its top edge: not laid out
+   * again among its blocks */
+  const MU_NODE *skip;
 } MU_LAY;
+
+/* n laid out in a box: its CSS's (boxed 1), or one only frames draw */
+static inline int ctui_wm_markup_boxed(const MU_LAY *L, const MU_NODE *n) {
+  return n->boxed == 1 || (n->boxed == 2 && L->frames);
+}
 
 /* the width a table lays its cells out at to see how wide they are; what
  * is laid out wider than half of it is being measured (nothing centred,

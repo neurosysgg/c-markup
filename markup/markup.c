@@ -30,6 +30,7 @@ MU_NODE *ctui_wm_markup_node(MU_NODE *parent, int type) {
   n->parent = parent;
   n->open = 1;
   n->task = -1;
+  n->space[0] = n->space[1] = -1;
   if (parent) {
     if (parent->nkids == parent->cap) {
       int cap = parent->cap ? parent->cap * 2 : 4;
@@ -123,7 +124,7 @@ void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
   int join = last && !last->brk && !m->nojoin && last->role == role &&
              last->attr == attr && last->link == link && last->hue == hue &&
              last->ctl == m->ctl && last->ctl_id == m->ctl_id &&
-             last->off + last->len == m->text.len;
+             last->bg == m->bg && last->off + last->len == m->text.len;
   m->nojoin = 0;
   ctui_wm_buf_add(&m->text, s, n);
   if (join) {
@@ -139,7 +140,8 @@ void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
                     .link = (int16_t)link,
                     .hue = (uint8_t)hue,
                     .ctl = (uint8_t)m->ctl,
-                    .ctl_id = (uint8_t)m->ctl_id};
+                    .ctl_id = (uint8_t)m->ctl_id,
+                    .bg = (uint8_t)m->bg};
   }
 }
 

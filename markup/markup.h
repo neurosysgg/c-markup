@@ -117,9 +117,12 @@ typedef struct {
   uint8_t hue;
   uint8_t ctl;    /* CTUI_WM_MARKUP_CTL_* bits, 0 = none */
   uint8_t ctl_id; /* which control: two in a row differ */
-  int16_t link;   /* index into links, -1 = none */
-  int32_t span;   /* the last of the model's spans it shows (anchors
-                   * find their line by it), -1 = drawn by the layout */
+  /* its own background (an inline element's: a highlight, a badge) as
+   * CTUI_WM_CSS_PANEL_*, which a view drawing controls paints */
+  uint8_t bg;
+  int16_t link; /* index into links, -1 = none */
+  int32_t span; /* the last of the model's spans it shows (anchors
+                 * find their line by it), -1 = drawn by the layout */
 } CTUI_WM_MARKUP_RUN;
 
 typedef struct {
@@ -144,7 +147,12 @@ enum {
  * are drawn (CTUI_WM_MARKUP_LAYOUT_FRAMES): a box's border, a table and
  * its cells, a code block's field, a rule, an alert's box and icon --
  * where the text tier draws box drawing, which the layout leaves blank */
-enum { CTUI_WM_MARKUP_FLUSH_ROWS = 1, CTUI_WM_MARKUP_FLUSH_COLS = 2 };
+enum {
+  CTUI_WM_MARKUP_FLUSH_ROWS = 1, /* top and bottom */
+  CTUI_WM_MARKUP_FLUSH_COLS = 2,
+  CTUI_WM_MARKUP_FLUSH_TOP = 4, /* the top edge alone (its padding) */
+  CTUI_WM_MARKUP_FLUSH_BOTTOM = 8,
+};
 
 typedef struct {
   int32_t first, last; /* its lines */
@@ -159,6 +167,13 @@ typedef struct {
    * round its cells, a rule) */
   uint8_t flush;
   uint8_t depth; /* how many frames it is in: drawn over those */
+  /* inside its edges: a background (CTUI_WM_CSS_PANEL_*, 0 the paper
+   * as it is); its edges' colour: a hue (CTUI_WM_CSS_HUE_RED..; 0 the
+   * look's) */
+  uint8_t fill, ink;
+  /* its top edge left out over these columns (a fieldset's legend
+   * there: the cells keep their background), 0 none */
+  int16_t gap, gap_cols;
 } CTUI_WM_MARKUP_FRAME;
 
 typedef struct {

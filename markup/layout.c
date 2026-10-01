@@ -77,11 +77,16 @@ static void frames_move(MU_OUT *dst, MU_OUT *src, int li, int col) {
   for (; src->fnext < src->nframes && src->frames[src->fnext].first == li;
        src->fnext++) {
     const CTUI_WM_MARKUP_FRAME *f = &src->frames[src->fnext];
-    int at = dst->nlines - 1;
+    int at = dst->nlines - 1, was = dst->nframes;
     ctui_wm_markup_frame(dst, at, at + f->last - f->first, col + f->col,
                          f->cols, f->style, f->sides, f->px, f->flush);
-    if (dst->nframes) {
-      dst->frames[dst->nframes - 1].depth = f->depth;
+    if (dst->nframes > was) {
+      CTUI_WM_MARKUP_FRAME *g = &dst->frames[dst->nframes - 1];
+      g->depth = f->depth;
+      g->fill = f->fill;
+      g->ink = f->ink;
+      g->gap = f->gap;
+      g->gap_cols = f->gap_cols;
     }
   }
 }
@@ -101,7 +106,7 @@ void ctui_wm_markup_line_new(MU_OUT *o, int fill) {
 }
 
 /* a run of the model's span (its index; -1 = the layout's own marks);
- * ctl a form control's bits | its number << 8 */
+ * ctl a form control's bits | its number << 8 | its background << 16 */
 static void run_span(MU_OUT *o, const char *s, size_t n, int role, int attr,
                      int hue, int link, int32_t span, int ctl) {
   if (n == 0) {
@@ -118,7 +123,7 @@ static void run_span(MU_OUT *o, const char *s, size_t n, int role, int attr,
   ctui_wm_buf_add(&o->text, s, n);
   if (last && last->role == role && last->attr == attr && last->hue == hue &&
       last->link == link && last->ctl == (ctl & 0xff) &&
-      last->ctl_id == (ctl >> 8 & 0xff) &&
+      last->ctl_id == (ctl >> 8 & 0xff) && last->bg == (ctl >> 16 & 0xff) &&
       last->off + last->len == o->text.len - n) {
     last->len += (uint32_t)n;
     if (span >= 0) {
@@ -143,6 +148,7 @@ static void run_span(MU_OUT *o, const char *s, size_t n, int role, int attr,
       .hue = (uint8_t)hue,
       .ctl = (uint8_t)ctl,
       .ctl_id = (uint8_t)(ctl >> 8),
+      .bg = (uint8_t)(ctl >> 16),
       .link = (int16_t)link,
       .span = span,
   };
@@ -179,7 +185,8 @@ void ctui_wm_markup_copy_line_as(MU_OUT *dst, MU_OUT *src, int li, int ctl) {
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
     const CTUI_WM_MARKUP_RUN *x = &src->runs[r];
     run_span(dst, src->text.s + x->off, x->len, x->role, x->attr, x->hue,
-             x->link, x->span, ctl ? ctl : x->ctl | x->ctl_id << 8);
+             x->link, x->span,
+             (ctl ? ctl : x->ctl | x->ctl_id << 8) | x->bg << 16);
   }
   if (dst->nlines && l->fill) {
     dst->lines[dst->nlines - 1].fill = l->fill;
@@ -253,7 +260,7 @@ typedef struct {
   int nseg, seg_cap, word_w;
 } WRAP;
 
-#define CTL(sp) ((sp)->ctl | (sp)->ctl_id << 8)
+#define CTL(sp) ((sp)->ctl | (sp)->ctl_id << 8 | (sp)->bg << 16)
 
 /* a and b are the same inline chip's */
 static int same_chip(const MU_SPAN *a, const MU_SPAN *b) {
@@ -298,7 +305,8 @@ static void word_flush(WRAP *w) {
     if (w->col + sp + w->word_w <= w->width) {
       if (sp) {
         run_span(w->o, " ", 1, w->space->role, w->space->attr, w->space->hue,
-                 w->space->link, (int32_t)(w->space - w->spans), 0);
+                 w->space->link, (int32_t)(w->space - w->spans),
+                 w->space->bg << 16);
         w->col++;
       }
     } else if (sp || w->word_w <= w->width) {
@@ -694,14 +702,25 @@ static void table_flat(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   for (int r = 0; r < n->nkids; r++) {
     const MU_NODE *row = n->kids[r];
     for (int c = 0; c < row->nkids; c++) {
-      if (ctui_wm_markup_empty(L, row->kids[c])) {
+      const MU_NODE *cell = row->kids[c];
+      if (ctui_wm_markup_empty(L, cell)) {
         continue;
       }
       if (!first) {
         ctui_wm_markup_line_new(o, 0);
       }
       first = 0;
-      ctui_wm_markup_blocks(L, o, row->kids[c], width, 0);
+      int from = o->nlines, mark = o->nframes;
+      ctui_wm_markup_blocks(L, o, cell, width, 0);
+      if (L->frames && cell->panel && !MEASURING(width) && o->nlines > from) {
+        /* its background as a panel across the width (HN's bar) */
+        ctui_wm_markup_frames_in(o, mark);
+        ctui_wm_markup_frame(o, from, o->nlines - 1, 0, width,
+                             CTUI_WM_CSS_BORDER_SOLID, 0, 1, BOTH);
+        if (o->nframes > mark) {
+          o->frames[o->nframes - 1].fill = cell->panel;
+        }
+      }
     }
   }
 }
@@ -793,6 +812,7 @@ static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
     if (framed) {
       ctui_wm_markup_frames_in(o, row_mark);
       for (int c = 0, at = 1; c < row->nkids; at += w[c] + 3, c++) {
+        int was = o->nframes;
         if (n->box.collapse) {
           /* a line between cells, shared: through the bars' columns,
            * the row above's bottom its top */
@@ -803,6 +823,9 @@ static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
         } else {
           ctui_wm_markup_frame(o, first, o->nlines - 1, at, w[c] + 2,
                                CTUI_WM_CSS_BORDER_INSET, 0xf, 1, BOTH);
+        }
+        if (o->nframes > was) {
+          o->frames[o->nframes - 1].fill = row->kids[c]->panel;
         }
       }
     } else if (row->header && r + 1 < n->nkids) {
@@ -846,7 +869,7 @@ static void aligned(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
 /* what n draws itself, inside its box */
 void ctui_wm_markup_content(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                             int width) {
-  if (n->boxed && n->box.flow == CTUI_WM_CSS_FLEX_ROW) {
+  if (n->boxed == 1 && n->box.flow == CTUI_WM_CSS_FLEX_ROW) {
     ctui_wm_markup_flex(L, o, n, width);
     return;
   }
@@ -901,38 +924,65 @@ void ctui_wm_markup_content(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
 
 void ctui_wm_markup_block(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                           int width) {
-  if (n->boxed) {
+  if (ctui_wm_markup_boxed(L, n)) {
     ctui_wm_markup_box(L, o, n, width);
   } else {
     ctui_wm_markup_content(L, o, n, width);
   }
 }
 
+/* the lines between two blocks where frames are drawn: the margins
+ * said, collapsed (the more of the two; one not said counts as the
+ * blank line), the blank line when neither is */
+static int gap(int below, int above) {
+  if (below < 0 && above < 0) {
+    return 1;
+  }
+  below = below < 0 ? 1 : below;
+  above = above < 0 ? 1 : above;
+  return below > above ? below : above;
+}
+
 /* n's children one after another, a blank line between (none in a tight
- * list's item); a div's children count as n's own */
+ * list's item; the margins' lines where frames are drawn); a div's
+ * children count as n's own. *below: the last block's bottom margin, or
+ * those of the empty ones after it (-1 none said); -2 before the first */
 static void kids(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width,
-                 int tight, int *first) {
+                 int tight, int *below) {
   for (int i = 0; i < n->nkids; i++) {
     const MU_NODE *k = n->kids[i];
+    if (k == L->skip) {
+      continue;
+    }
     if (ctui_wm_markup_empty(L, k)) {
+      /* its margins collapse through it */
+      if (*below > -2 && k->space[0] > *below) {
+        *below = k->space[0];
+      }
+      if (*below > -2 && k->space[1] > *below) {
+        *below = k->space[1];
+      }
       continue;
     }
-    if (k->type == MU_DIV && !k->boxed) {
-      kids(L, o, k, width, tight, first);
+    if (k->type == MU_DIV && !ctui_wm_markup_boxed(L, k)) {
+      kids(L, o, k, width, tight, below);
       continue;
     }
-    if (!*first && !tight) {
-      ctui_wm_markup_line_new(o, 0);
+    if (*below > -2 && !tight) {
+      int lines = L->frames ? gap(*below, k->space[0]) : 1;
+      for (int g = 0; g < lines; g++) {
+        ctui_wm_markup_line_new(o, 0);
+      }
     }
-    *first = 0;
     ctui_wm_markup_block(L, o, k, width);
+    *below = k->space[1];
   }
 }
 
 void ctui_wm_markup_blocks(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                            int width, int tight) {
-  int first = 1;
-  kids(L, o, n, width < 1 ? 1 : width, tight, &first);
+  int below = -2;
+  kids(L, o, n, width < 1 ? 1 : width, tight, &below);
 }
 
 void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l) {

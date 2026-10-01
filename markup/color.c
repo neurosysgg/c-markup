@@ -455,6 +455,20 @@ static int luma(uint32_t c) {
          1000;
 }
 
+/* a colour's hue (CTUI_WM_CSS_HUE_RED..), chroma over 0 */
+static int hue_of(int r, int g, int b, int max, int chroma) {
+  double h = max == r   ? fmod((double)(g - b) / chroma + 6, 6)
+             : max == g ? (double)(b - r) / chroma + 2
+                        : (double)(r - g) / chroma + 4;
+  h *= 60;
+  return h < 15 || h >= 330 ? CTUI_WM_CSS_HUE_RED
+         : h < 65           ? CTUI_WM_CSS_HUE_YELLOW
+         : h < 170          ? CTUI_WM_CSS_HUE_GREEN
+         : h < 200          ? CTUI_WM_CSS_HUE_CYAN
+         : h < 260          ? CTUI_WM_CSS_HUE_BLUE
+                            : CTUI_WM_CSS_HUE_MAGENTA;
+}
+
 int ctui_wm_css_hue(uint32_t rgb, uint32_t bg, uint32_t body) {
   if (rgb == body) {
     return CTUI_WM_CSS_HUE_NONE; /* the page's own ink says nothing */
@@ -471,14 +485,28 @@ int ctui_wm_css_hue(uint32_t rgb, uint32_t bg, uint32_t body) {
     full = full > 200 ? full : 200;
     return has * 100 < full * 74 ? CTUI_WM_CSS_HUE_DIM : CTUI_WM_CSS_HUE_NONE;
   }
-  double h = max == r   ? fmod((double)(g - b) / chroma + 6, 6)
-             : max == g ? (double)(b - r) / chroma + 2
-                        : (double)(r - g) / chroma + 4;
-  h *= 60;
-  return h < 15 || h >= 330 ? CTUI_WM_CSS_HUE_RED
-         : h < 65           ? CTUI_WM_CSS_HUE_YELLOW
-         : h < 170          ? CTUI_WM_CSS_HUE_GREEN
-         : h < 200          ? CTUI_WM_CSS_HUE_CYAN
-         : h < 260          ? CTUI_WM_CSS_HUE_BLUE
-                            : CTUI_WM_CSS_HUE_MAGENTA;
+  return hue_of(r, g, b, max, chroma);
+}
+
+int ctui_wm_css_panel(uint32_t rgb, uint32_t paper) {
+  int r = (int)(rgb >> 16 & 0xff), g = (int)(rgb >> 8 & 0xff),
+      b = (int)(rgb & 0xff);
+  int off = 0;
+  for (int s = 0; s < 24; s += 8) {
+    int d = abs((int)(rgb >> s & 0xff) - (int)(paper >> s & 0xff));
+    off = d > off ? d : off;
+  }
+  if (off <= 6) {
+    return CTUI_WM_CSS_PANEL_NONE;
+  }
+  int max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+  int min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+  int chroma = max - min;
+  /* a colour by its saturation, so pale ones count (GitHub's #ddf4ff) */
+  if (chroma >= 24 && chroma * 100 >= 35 * (255 - abs(max + min - 255))) {
+    return CTUI_WM_CSS_PANEL_RED + hue_of(r, g, b, max, chroma) -
+           CTUI_WM_CSS_HUE_RED;
+  }
+  return abs(luma(rgb) - luma(paper)) < 48 ? CTUI_WM_CSS_PANEL_LIGHT
+                                           : CTUI_WM_CSS_PANEL_FACE;
 }

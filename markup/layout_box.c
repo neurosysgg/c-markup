@@ -217,9 +217,9 @@ static const char *line_of(int style, int down) {
 }
 
 /* one of a box's border lines: a top (corners l, r) or bottom one, its
- * line by style (blank where frames are drawn: L->frames) */
+ * line by style, in role (blank where frames are drawn: L->frames) */
 static void edge(const MU_LAY *L, MU_OUT *o, int lead, const char *l, int mid,
-                 const char *r, int style) {
+                 const char *r, int style, int role) {
   ctui_wm_markup_line_new(o, 0);
   spaces(o, lead, CTUI_WM_MARKUP_TEXT);
   if (L->frames) {
@@ -227,20 +227,42 @@ static void edge(const MU_LAY *L, MU_OUT *o, int lead, const char *l, int mid,
     return;
   }
   if (l) {
-    ctui_wm_markup_run_add(o, l, strlen(l), CTUI_WM_MARKUP_DIM, 0, -1);
+    ctui_wm_markup_run_add(o, l, strlen(l), role, 0, -1);
   }
-  ctui_wm_markup_repeat(o, line_of(style, 0), mid, CTUI_WM_MARKUP_DIM);
+  ctui_wm_markup_repeat(o, line_of(style, 0), mid, role);
   if (r) {
-    ctui_wm_markup_run_add(o, r, strlen(r), CTUI_WM_MARKUP_DIM, 0, -1);
+    ctui_wm_markup_run_add(o, r, strlen(r), role, 0, -1);
   }
 }
 
 /* a box's side line (blank where frames are drawn) */
-static void side_line(const MU_LAY *L, MU_OUT *o, int style) {
+static void side_line(const MU_LAY *L, MU_OUT *o, int style, int role) {
   const char *s = L->frames ? " " : line_of(style, 1);
   ctui_wm_markup_run_add(o, s, strlen(s),
-                         L->frames ? CTUI_WM_MARKUP_TEXT : CTUI_WM_MARKUP_DIM,
-                         0, -1);
+                         L->frames ? CTUI_WM_MARKUP_TEXT : role, 0, -1);
+}
+
+/* n's first block, if it's a legend (a fieldset's: put in its top edge) */
+static const MU_NODE *legend_of(const MU_LAY *L, const MU_NODE *n) {
+  for (int i = 0; i < n->nkids; i++) {
+    if (!ctui_wm_markup_empty(L, n->kids[i])) {
+      return n->kids[i]->legend ? n->kids[i] : NULL;
+    }
+  }
+  return NULL;
+}
+
+/* where frames are drawn, a box's padding of px over a line drawn
+ * through the middle of its edge row: that row holds a gap of a few px
+ * (the edge then along its outer side, *flush), a wide one a line more;
+ * with no edge there, the lines it takes in the panel */
+static int pad_lines(int px, int edged, int *flush) {
+  if (edged) {
+    *flush = px >= 6;
+    return px >= 40;
+  }
+  *flush = 1;
+  return px < 6 ? 0 : px < 40 ? 1 : 2;
 }
 
 /* n's content in its box: margins and padding as columns, borders as
@@ -249,12 +271,25 @@ static void side_line(const MU_LAY *L, MU_OUT *o, int style) {
  * A side takes at most a tenth of the width -- a mail's nested cells add
  * their paddings up -- and a box too narrow for its sides draws its
  * content alone. Vertical margins aren't drawn (the blank line between
- * blocks stands for them), vertical padding only inside a border. */
+ * blocks stands for them; where frames are drawn, the lines blocks()
+ * leaves), vertical padding only inside a border.
+ * Where frames are drawn (L->frames) a shadow raises the box (edges all
+ * round), a fieldset without a border has 95's groove, a background is
+ * painted inside (n->panel: then padding counts inside it too), a
+ * fieldset's legend sits in the top edge. */
 void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                         int width) {
   const CTUI_WM_CSS_BOX *b = &n->box;
   int measuring = MEASURING(width);
   int cap = measuring ? 64 : width / 10 > 2 ? width / 10 : 2;
+  int shadow = L->frames ? b->shadow : 0;
+  int groove = L->frames && n->fieldset && !b->border[0] && !b->border[1] &&
+               !b->border[2] && !b->border[3];
+  int panel = L->frames ? n->panel : 0;
+  int on[4];
+  for (int k = 0; k < 4; k++) {
+    on[k] = b->border[k] || shadow || groove;
+  }
   int side[2][3]; /* left, right: margin, border, padding */
   for (int k = 0; k < 2; k++) {
     int s = k ? CTUI_WM_CSS_RIGHT : CTUI_WM_CSS_LEFT;
@@ -266,9 +301,10 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     pad = pad > cap ? cap : pad;
     mar = mar > cap - pad ? cap - pad : mar;
     side[k][0] = mar;
-    side[k][1] = b->border[s];
-    /* text against a border reads as part of it: a column at least */
-    side[k][2] = b->border[s] && pad < 1 ? 1 : pad;
+    side[k][1] = on[s];
+    /* text against a border reads as part of it: a column at least (the
+     * same against a panel's edge) */
+    side[k][2] = (on[s] || panel) && pad < 1 ? 1 : pad;
   }
   int avail = width - side[0][0] - side[1][0];
   int w = avail;
@@ -294,7 +330,7 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     lead += left && right ? (avail - w) / 2 : left ? avail - w : 0;
   }
   int bl = side[0][1], br = side[1][1];
-  int bt = b->border[CTUI_WM_CSS_TOP], bb = b->border[CTUI_WM_CSS_BOTTOM];
+  int bt = on[CTUI_WM_CSS_TOP], bb = on[CTUI_WM_CSS_BOTTOM];
   int pl = side[0][2], pr = side[1][2];
   int inner = w - bl - br - pl - pr;
   /* too narrow for its sides, unless all of it fits (a tag, a badge) */
@@ -303,9 +339,14 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     bl = br = bt = bb = pl = pr = 0;
     inner = w;
   }
+  /* a legend in the top edge: laid out on its own, not among the rest */
+  const MU_NODE *lg =
+      L->frames && !measuring && bt && n->fieldset ? legend_of(L, n) : NULL;
+  MU_LAY inside = *L;
+  inside.skip = lg ? lg : L->skip;
   MU_OUT sub = {0};
-  ctui_wm_markup_content(L, &sub, n, inner < 1 ? 1 : inner);
-  if (sub.nlines == 0) {
+  ctui_wm_markup_content(&inside, &sub, n, inner < 1 ? 1 : inner);
+  if (sub.nlines == 0 && !lg) {
     ctui_wm_markup_out_free(&sub);
     return;
   }
@@ -318,7 +359,7 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     }
   }
   /* a heading's own rule at the end stands for a bottom border */
-  if (bb && !bl && !br) {
+  if (bb && !bl && !br && sub.nlines) {
     const CTUI_WM_MARKUP_LINE *ll = &sub.lines[sub.nlines - 1];
     const char *t = ll->nrun ? sub.text.s + sub.runs[ll->run].off : "";
     if (ll->nrun == 1 && sub.runs[ll->run].span < 0 &&
@@ -329,28 +370,50 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   int framed = bl || br || bt || bb;
   int pt = framed && b->pad[CTUI_WM_CSS_TOP] > 0;
   int pb = framed && b->pad[CTUI_WM_CSS_BOTTOM] > 0;
+  int ft = 0, fb = 0; /* top / bottom edge along the rows' outer side */
+  if (L->frames) {
+    /* padding in px: in the edge row, or lines of the panel */
+    pt = bt || panel ? pad_lines(b->vpx[2], bt, &ft) : 0;
+    pb = bb || panel ? pad_lines(b->vpx[3], bb, &fb) : 0;
+  }
   int full = bl && br && bt && bb;
+  int style = 0, px = 1;
+  for (int k = 0; k < 4; k++) {
+    if (b->border[k]) {
+      style = style ? style : b->border_style[k];
+      px = b->border_px[k] >= 2 ? 2 : px;
+    }
+  }
+  if (shadow || groove) {
+    style = shadow == 1   ? CTUI_WM_CSS_BORDER_OUTSET
+            : shadow == 2 ? CTUI_WM_CSS_BORDER_INSET
+                          : CTUI_WM_CSS_BORDER_GROOVE;
+    px = 2;
+  }
+  int role = b->border_hue ? ctui_wm_markup_hue_role(b->border_hue)
+                           : CTUI_WM_MARKUP_DIM;
   if (L->chips && full && chip_fits(&sub) && (!L->frames || measuring)) {
     chip(L, o, &sub, lead, pl, inner, pr, measuring ? side[1][0] : 0);
     ctui_wm_markup_out_free(&sub);
     return;
   }
-  if (L->frames && full && chip_fits(&sub)) {
-    /* a chip drawn as a frame in its own style: edges a column each */
+  if (L->frames && full && !lg && chip_fits(&sub) && !ft && !fb) {
+    /* a chip drawn as a frame in its own style: edges a column each
+     * (with padding above or below, a box in rows of its own) */
     int first = o->nlines, mark = o->nframes;
     ctui_wm_markup_line_new(o, 0);
     spaces(o, lead + 1 + pl, CTUI_WM_MARKUP_TEXT);
     ctui_wm_markup_copy_line(o, &sub, 0);
     int rest = inner - ctui_wm_markup_line_width(&sub, 0);
     spaces(o, (rest > 0 ? rest : 0) + pr + 1, CTUI_WM_MARKUP_TEXT);
-    int px = 1;
-    for (int k = 0; k < 4; k++) {
-      px = b->border_px[k] >= 2 ? 2 : px;
-    }
     ctui_wm_markup_frames_in(o, mark);
     ctui_wm_markup_frame(o, first, first, lead, pl + inner + pr + 2,
-                         b->border_style[CTUI_WM_CSS_TOP], 0xf, px,
+                         style ? style : CTUI_WM_CSS_BORDER_SOLID, 0xf, px,
                          CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
+    if (o->nframes > mark) {
+      o->frames[o->nframes - 1].fill = (uint8_t)panel;
+      o->frames[o->nframes - 1].ink = b->border_hue;
+    }
     ctui_wm_markup_out_free(&sub);
     return;
   }
@@ -365,9 +428,25 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   const char *dr = dbl ? "╝" : b->round ? "╯" : "┘";
   int mid = pl + inner + pr;
   int first = o->nlines, mark = o->nframes;
-  if (bt) {
+  int gap = 0, gap_cols = 0;
+  if (lg) {
+    /* the legend over the top edge, a column clear either side */
+    MU_OUT lo = {0};
+    ctui_wm_markup_block(L, &lo, lg, mid - 4 > 1 ? mid - 4 : 1);
+    ctui_wm_markup_line_new(o, 0);
+    spaces(o, lead + bl + 2, CTUI_WM_MARKUP_TEXT);
+    int lw = 0;
+    if (lo.nlines && mid >= 6) {
+      ctui_wm_markup_copy_line(o, &lo, 0);
+      lw = ctui_wm_markup_line_width(&lo, 0);
+      gap = bl + 1;
+      gap_cols = lw + 2;
+    }
+    spaces(o, mid - 2 - lw + br, CTUI_WM_MARKUP_TEXT);
+    ctui_wm_markup_out_free(&lo);
+  } else if (bt) {
     edge(L, o, lead, bl ? (full ? tl : line_of(st, 0)) : NULL, mid,
-         br ? (full ? tr : line_of(st, 0)) : NULL, st);
+         br ? (full ? tr : line_of(st, 0)) : NULL, st, role);
   }
   for (int i = -pt; i < sub.nlines + pb; i++) {
     int has = i >= 0 && i < sub.nlines;
@@ -379,17 +458,17 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
         spaces(o, lead, CTUI_WM_MARKUP_TEXT);
       }
       if (bl) {
-        side_line(L, o, sl);
+        side_line(L, o, sl, role);
       }
       if (br) {
         spaces(o, mid, CTUI_WM_MARKUP_TEXT);
-        side_line(L, o, sr);
+        side_line(L, o, sr, role);
       }
       continue;
     }
     spaces(o, lead, CTUI_WM_MARKUP_TEXT);
     if (bl) {
-      side_line(L, o, sl);
+      side_line(L, o, sl, role);
     }
     spaces(o, pl, fill ? fill : CTUI_WM_MARKUP_TEXT);
     ctui_wm_markup_copy_line(o, &sub, i);
@@ -398,7 +477,7 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       o->lines[o->nlines - 1].fill = 0;
       int rest = inner - ctui_wm_markup_line_width(&sub, i);
       spaces(o, (rest > 0 ? rest : 0) + pr, fill ? fill : CTUI_WM_MARKUP_TEXT);
-      side_line(L, o, sr);
+      side_line(L, o, sr, role);
     }
     if (measuring) {
       /* measured, the right side counts though nothing's drawn there */
@@ -407,27 +486,29 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   }
   if (bb) {
     edge(L, o, lead, bl ? (full ? dl : line_of(sb, 0)) : NULL, mid,
-         br ? (full ? dr : line_of(sb, 0)) : NULL, sb);
+         br ? (full ? dr : line_of(sb, 0)) : NULL, sb, role);
   }
-  if (L->frames && framed && !measuring) {
+  if (L->frames && (framed || panel) && !measuring && o->nlines > first) {
     /* drawn under the blanks: one style (the first side's), its edges
-     * 2 px from a 2 px border */
-    int sides = 0, style = 0, px = 1;
-    for (int k = 0; k < 4; k++) {
-      int on = k == CTUI_WM_CSS_TOP      ? bt
-               : k == CTUI_WM_CSS_BOTTOM ? bb
-               : k == CTUI_WM_CSS_LEFT   ? bl
-                                         : br;
-      if (on) {
-        sides |= 1 << k;
-        style = style ? style : bs[k];
-        px = b->border_px[k] >= 2 ? 2 : px;
-      }
-    }
+     * 2 px from a 2 px border; the background inside; an edge with no
+     * line there along the rows' or columns' outer side */
+    int sides =
+        (bt ? 1 << CTUI_WM_CSS_TOP : 0) | (br ? 1 << CTUI_WM_CSS_RIGHT : 0) |
+        (bb ? 1 << CTUI_WM_CSS_BOTTOM : 0) | (bl ? 1 << CTUI_WM_CSS_LEFT : 0);
+    int flush = (ft || !bt ? CTUI_WM_MARKUP_FLUSH_TOP : 0) |
+                (fb || !bb ? CTUI_WM_MARKUP_FLUSH_BOTTOM : 0) |
+                (!bl && !br ? CTUI_WM_MARKUP_FLUSH_COLS : 0);
     ctui_wm_markup_frames_in(o, mark);
     ctui_wm_markup_frame(o, first, o->nlines - 1, lead, mid + bl + br,
                          style ? style : CTUI_WM_CSS_BORDER_SOLID, sides, px,
-                         0);
+                         flush);
+    if (o->nframes > mark) {
+      CTUI_WM_MARKUP_FRAME *f = &o->frames[o->nframes - 1];
+      f->fill = (uint8_t)panel;
+      f->ink = b->border_hue;
+      f->gap = (int16_t)gap;
+      f->gap_cols = (int16_t)gap_cols;
+    }
   }
   ctui_wm_markup_out_free(&sub);
 }
@@ -462,7 +543,7 @@ static int longest(const MU_LAY *L, const MU_NODE *n) {
     }
     w += n->type == MU_LIST ? 3 : n->type == MU_QUOTE ? 2 : 0;
   }
-  if (n->boxed) {
+  if (ctui_wm_markup_boxed(L, n)) {
     for (int s = CTUI_WM_CSS_RIGHT; s <= CTUI_WM_CSS_LEFT; s += 2) {
       w += (n->box.pad[s] > 0 ? n->box.pad[s] : 0) + n->box.border[s] +
            (n->box.margin[s] > 0 ? n->box.margin[s] : 0);

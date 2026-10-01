@@ -1319,6 +1319,179 @@ static void test_frames(void) {
       "text: double and dashed borders as such");
 }
 
+/* the laid-out lines, right-trimmed (frames leave blanks), are want */
+static int trimmed_are(const char *const *want) {
+  int n = 0, ok = 1;
+  for (; want[n]; n++) {
+    char buf[4096];
+    snprintf(buf, sizeof buf, "%s", line(n));
+    size_t k = strlen(buf);
+    while (k && buf[k - 1] == ' ') {
+      buf[--k] = '\0';
+    }
+    if (strcmp(buf, want[n])) {
+      ok = 0;
+      printf("  line %d: '%s', want '%s'\n", n, buf, want[n]);
+    }
+  }
+  if (g_l.nlines != n) {
+    printf("  %d lines, want %d\n", g_l.nlines, n);
+  }
+  return ok && g_l.nlines == n;
+}
+
+/* the text tier's lines of s at width, joined (to compare two pages) */
+static char *text_tier(const char *s, int width) {
+  html(s, width);
+  CTUI_WM_BUF b = {0};
+  for (int i = 0; i < g_l.nlines; i++) {
+    ctui_wm_buf_add(&b, line(i), strlen(line(i)));
+    ctui_wm_buf_add(&b, "\n", 1);
+  }
+  ctui_wm_buf_add(&b, "", 0);
+  return b.s;
+}
+
+/* most of these pages' text on the white paper, so a background differs */
+#define PAPER                                                                  \
+  "<p>most of the text of the page is on its paper, which is white</p>"
+
+/* n4: where frames are drawn, the page's vertical margins and padding,
+ * backgrounds as panels, shadows raised, fieldsets as group boxes,
+ * border colours -- and the text tier as it was */
+static void test_n4(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const CTUI_WM_MARKUP_FRAME *f;
+  /* margins */
+  const char *tight = "<style>p{margin:0}</style><p>a</p><p>b</p>";
+  html_as(tight, 20, F);
+  CTUI_TEST_ASSERT(trimmed_are((const char *[]){"a", "b", NULL}),
+                   "margin 0 between paragraphs: no blank line");
+  html(tight, 20);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"a", "", "b", NULL}),
+                   "... the text tier keeps it");
+  html_as("<p>a</p><p style='margin-top:48px'>b</p><p>c</p>", 20, F);
+  CTUI_TEST_ASSERT(
+      trimmed_are((const char *[]){"a", "", "", "b", "", "c", NULL}),
+      "a wide margin two lines, none said one");
+  html_as("<p>a</p><div style='margin-top:48px'></div><p>b</p>", 20, F);
+  CTUI_TEST_ASSERT(trimmed_are((const char *[]){"a", "", "", "b", NULL}),
+                   "an empty element's margin collapses through it");
+  html_as("<p style='margin:0'>a</p><section style='padding-top:40px'><p "
+          "style='margin:0'>b</p></section>",
+          20, F);
+  CTUI_TEST_ASSERT(trimmed_are((const char *[]){"a", "", "", "b", NULL}),
+                   "padding with nothing drawn round it: space too");
+  html_as("<style>p{margin:8px 0}</style><p>a</p><p>b</p>", 20, F);
+  CTUI_TEST_ASSERT(trimmed_are((const char *[]){"a", "", "b", NULL}),
+                   "a few px: a line");
+
+  /* backgrounds */
+  html_as(PAPER "<div style='background:#c0c0c0'><p>grey</p></div>", 80, F);
+  f = g_l.nframes ? &g_l.frames[g_l.nframes - 1] : NULL;
+  CTUI_TEST_ASSERT(f && f->fill == CTUI_WM_CSS_PANEL_FACE && f->sides == 0 &&
+                       f->first == 2 && f->last == 2 &&
+                       (f->flush & CTUI_WM_MARKUP_FLUSH_COLS) &&
+                       (f->flush & CTUI_WM_MARKUP_FLUSH_TOP) &&
+                       (f->flush & CTUI_WM_MARKUP_FLUSH_BOTTOM) &&
+                       !strcmp(line(2), " grey"),
+                   "a grey background: a panel in the face, flush, its text "
+                   "a column in ('%s')",
+                   line(2));
+  html_as(PAPER "<div style='background:#ddf4ff;padding:8px 16px'><p>tip</p>"
+                "</div>",
+          80, F);
+  f = g_l.nframes ? &g_l.frames[g_l.nframes - 1] : NULL;
+  CTUI_TEST_ASSERT(f && f->fill == CTUI_WM_CSS_PANEL_CYAN && f->first == 2 &&
+                       f->last == 4 && strstr(line(3), "tip"),
+                   "a pale blue one: its tint, its padding a line each in it");
+  html_as(PAPER "<div style='background:#ccc'><div style='background:#fff'>"
+                "<p>w</p></div></div>",
+          80, F);
+  CTUI_TEST_ASSERT(g_l.nframes == 2 &&
+                       g_l.frames[1].fill == CTUI_WM_CSS_PANEL_PAPER &&
+                       g_l.frames[1].depth > g_l.frames[0].depth,
+                   "the paper again inside a panel: drawn over it");
+  html_as("<body style='background:#eee'><div style='background:#fff'>" PAPER
+          "</div></body>",
+          80, F);
+  CTUI_TEST_ASSERT(g_l.nframes == 0,
+                   "but not inside the body's own (the page's margins)");
+  html_as(PAPER "<div style='border:1px solid;padding:0 8px'><div "
+                "style='background:#c0c0c0'>x</div></div>",
+          80, F);
+  CTUI_TEST_ASSERT(frame_of(CTUI_WM_CSS_BORDER_SOLID, 1) &&
+                       frame_of(CTUI_WM_CSS_BORDER_SOLID, 1)->fill ==
+                           CTUI_WM_CSS_PANEL_FACE,
+                   "a panel in a box keeps its background when copied out");
+  html_as(PAPER "<p>a <span style='background:#fff3a0'>hi</span> b</p>", 80, F);
+  CTUI_TEST_ASSERT(run_of(2, "hi")->bg == CTUI_WM_CSS_PANEL_YELLOW &&
+                       run_of(2, "a")->bg == 0,
+                   "an inline background on its run (%d)", run_of(2, "hi")->bg);
+  html_as(PAPER "<table><tr><td bgcolor=#ffcccc>r</td><td>p</td></tr><tr><td>"
+                "p</td><td>q</td></tr></table>",
+          80, F);
+  CTUI_TEST_ASSERT(frame_of(CTUI_WM_CSS_BORDER_INSET, 0) &&
+                       frame_of(CTUI_WM_CSS_BORDER_INSET, 0)->fill ==
+                           CTUI_WM_CSS_PANEL_RED &&
+                       frame_of(CTUI_WM_CSS_BORDER_INSET, 1)->fill == 0,
+                   "a cell's bgcolor: its sunken cell's fill");
+
+  /* shadows, padding in the edge rows, border colours */
+  html_as(PAPER "<div style='box-shadow:0 1px 3px #0004;padding:12px 16px'><p>"
+                "card</p></div>",
+          80, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_OUTSET, 0);
+  CTUI_TEST_ASSERT(f && f->px == 2 && f->sides == 0xf && f->first == 2 &&
+                       f->last == 4 && strstr(line(3), "card") &&
+                       (f->flush & CTUI_WM_MARKUP_FLUSH_TOP) &&
+                       (f->flush & CTUI_WM_MARKUP_FLUSH_BOTTOM),
+                   "a shadow: raised all round, 12 px of padding the edge "
+                   "rows' own");
+  html_as(PAPER "<div style='border:1px solid;padding:48px 8px'><p>x</p></div>",
+          80, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+  CTUI_TEST_ASSERT(f && f->last - f->first == 4 && strstr(line(4), "x"),
+                   "a wide padding: a line more each side");
+  html_as(PAPER "<div style='border:2px solid #d00;padding:0 8px'><p>no</p>"
+                "</div>",
+          80, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+  CTUI_TEST_ASSERT(f && f->ink == CTUI_WM_CSS_HUE_RED, "a red border: its ink");
+  html("<div style='border:2px solid #d00;padding:0 8px'><p>no</p></div>", 20);
+  CTUI_TEST_ASSERT(run_of(0, "┌")->role == CTUI_WM_MARKUP_RED &&
+                       run_of(1, "│")->role == CTUI_WM_MARKUP_RED,
+                   "the text tier's box drawing in red too");
+
+  /* a fieldset: 95's group box, its legend in the top edge */
+  const char *fs = PAPER "<fieldset><legend>Group</legend><p>x</p></fieldset>";
+  html_as(fs, 40, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_GROOVE, 0);
+  CTUI_TEST_ASSERT(f && f->px == 2 && f->sides == 0xf && f->gap == 2 &&
+                       f->gap_cols == 7 && strstr(line(f->first), "Group") &&
+                       !strstr(line(f->first + 1), "Group"),
+                   "a fieldset: a groove, its legend over the top edge "
+                   "('%s')",
+                   f ? line(f->first) : "");
+  html(fs, 40);
+  CTUI_TEST_ASSERT(g_l.nframes == 0 && !strcmp(line(3), "Group") &&
+                       !strcmp(line(5), "x"),
+                   "... the text tier: the legend a line as before");
+
+  /* none of it reaches the text tier */
+  char *plain = text_tier(PAPER "<div><p>a</p><p>b</p></div><p>c</p>", 30);
+  char *styled = text_tier(
+      PAPER "<div style='background:#c0c0c0;box-shadow:0 2px 4px #000;"
+            "margin:40px 0;padding:20px 0'><p style='margin:0'>a</p><p>b</p>"
+            "</div><p>c</p>",
+      30);
+  CTUI_TEST_ASSERT(!strcmp(plain, styled),
+                   "backgrounds, shadows, vertical sides: the text tier "
+                   "unchanged");
+  free(plain);
+  free(styled);
+}
+
 /* pieces of GitHub that read wrong: a hidden ::before's text (a label's
  * bold width kept) */
 static void test_github_bits(void) {
@@ -1350,6 +1523,7 @@ int main(void) {
   test_w2();
   test_chips();
   test_frames();
+  test_n4();
   test_github_bits();
   test_fuzzed();
   test_view();

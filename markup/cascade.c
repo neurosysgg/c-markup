@@ -393,7 +393,7 @@ static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
   }
   const char *v = sh->pool.s + dl->value;
   /* a shorthand sets its longhands: those before it lose */
-  static const int longhands[][9] = {
+  static const int longhands[][10] = {
       {P_LIST_STYLE, P_LIST_STYLE_TYPE, -1},
       {P_FONT, P_FONT_WEIGHT, P_FONT_STYLE, P_FONT_SIZE, P_FONT_FAMILY, -1},
       {P_TEXT_DECORATION, P_TEXT_DECORATION_LINE, -1},
@@ -406,7 +406,7 @@ static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
       {P_PADDING_INLINE, P_PADDING_INLINE_START, P_PADDING_INLINE_END, -1},
       {P_MARGIN_INLINE, P_MARGIN_INLINE_START, P_MARGIN_INLINE_END, -1},
       {P_BORDER, P_BORDER_TOP, P_BORDER_RIGHT, P_BORDER_BOTTOM, P_BORDER_LEFT,
-       P_BORDER_WIDTH, P_BORDER_STYLE, -1},
+       P_BORDER_WIDTH, P_BORDER_STYLE, P_BORDER_COLOR, -1},
       {P_FLEX, P_FLEX_GROW, P_FLEX_SHRINK, P_FLEX_BASIS, -1},
       {P_FLEX_FLOW, P_FLEX_DIRECTION, P_FLEX_WRAP, -1},
       {P_GAP, P_ROW_GAP, P_COLUMN_GAP, -1}};
@@ -738,6 +738,17 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   /* the box; a flex or grid container's children are blocks */
   int pe = c->d->nodes[e].parent;
   ctui_wm_css_box(v, st->size, m, &out->box[e]);
+  /* the border's colour: border-color's first, else a drawn side's or
+   * the shorthand's (none given: nothing said) */
+  const char *ink = v[P_BORDER_COLOR];
+  for (int i = 0; !ink && i < 4; i++) {
+    ink = out->box[e].border[i] ? v[P_BORDER_TOP + i] : NULL;
+  }
+  ink = ink ? ink : v[P_BORDER];
+  if (ink && ctui_wm_css_color(ink, 1, st->color, m->dark, &rgb, &alpha) &&
+      alpha > 0) {
+    out->box[e].border_rgb = ctui_wm_css_blend(rgb, alpha, st->bg) | 1u << 24;
+  }
   if (pe >= 0 && out->box[pe].flow != CTUI_WM_CSS_FLOW &&
       st->display == CTUI_WM_CSS_INLINE) {
     st->display = CTUI_WM_CSS_BLOCK;
@@ -755,9 +766,9 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
  * it as often as body does) */
 static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
   enum { MAX_INKS = 64 };
-  uint32_t ink[MAX_INKS];
-  size_t bytes[MAX_INKS];
-  int n = 0, most = -1;
+  uint32_t ink[MAX_INKS], paper[MAX_INKS];
+  size_t bytes[MAX_INKS], on[MAX_INKS];
+  int n = 0, most = -1, np = 0, most_p = -1;
   for (int e = 1; e < d->nnodes; e++) {
     const CTUI_WM_CSS_STYLE *st = &out->el[e];
     if (d->nodes[e].type != CTUI_WM_DOM_TEXT || st->gone || st->hidden ||
@@ -777,11 +788,31 @@ static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
     }
     bytes[k] += d->nodes[e].len;
     most = most < 0 || bytes[k] > bytes[most] ? k : most;
+    /* the paper it is on, the same way */
+    int p = 0;
+    while (p < np && paper[p] != st->bg) {
+      p++;
+    }
+    if (p == np && np < MAX_INKS) {
+      paper[np] = st->bg;
+      on[np++] = 0;
+    }
+    if (p < np) {
+      on[p] += d->nodes[e].len;
+      most_p = most_p < 0 || on[p] > on[most_p] ? p : most_p;
+    }
   }
   uint32_t page = most >= 0 ? ink[most] : 0;
+  uint32_t sheet = most_p >= 0 ? paper[most_p] : 0xffffff;
   for (int e = 0; e < d->nnodes; e++) {
     CTUI_WM_CSS_STYLE *st = &out->el[e];
     st->hue = (uint8_t)ctui_wm_css_hue(st->color, st->bg, page);
+    st->panel = (uint8_t)ctui_wm_css_panel(st->bg, sheet);
+    CTUI_WM_CSS_BOX *b = &out->box[e];
+    int h = b->border_rgb
+                ? ctui_wm_css_hue(b->border_rgb & 0xffffffu, st->bg, page)
+                : 0;
+    b->border_hue = (uint8_t)(h >= CTUI_WM_CSS_HUE_RED ? h : 0);
   }
 }
 

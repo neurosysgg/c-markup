@@ -33,6 +33,10 @@ typedef struct {
   int gap;       /* an inline element's right padding ended: a space before
                   * the next text, unless it's punctuation */
   int chip;      /* the inline element being a chip + 1 (0 none) */
+  /* lines the next block made leaves above it (its elements' margins,
+   * collapsed: the most of them), -1 none said */
+  int pend;
+  int legend; /* a fieldset's legend open, its leaf not made yet */
 } MU_HTML;
 
 /* s[0..n) as text of the open leaf (one made where there's none), in the

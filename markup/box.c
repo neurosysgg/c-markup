@@ -132,6 +132,55 @@ static void side(const CX *c, const char *s, int i, int16_t *out,
   }
 }
 
+/* padding / margin's top and bottom (sides[0], [2] of 1-4 values) into
+ * px[0], px[1] as px (0-999; percentages and negatives 0): 1 if read */
+static int vsides(const CX *c, const char *s, int16_t *px) {
+  CSS_LEX lx = {.s = s, .n = strlen(s)};
+  CSS_TOK t;
+  float v[4];
+  int n = 0;
+  while (n < 4 && ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+    if (t.type == CSS_WS) {
+      continue;
+    }
+    int pct, is_auto;
+    if (!one(c, &t, &v[n], &pct, &is_auto)) {
+      return 0;
+    }
+    v[n] = pct || is_auto || v[n] < 0 ? 0 : v[n] > 999 ? 999 : v[n];
+    n++;
+  }
+  if (n == 0) {
+    return 0;
+  }
+  px[0] = (int16_t)v[0];
+  px[1] = (int16_t)v[n >= 3 ? 2 : 0];
+  return 1;
+}
+
+/* box-shadow: 1 for a shadow that shows (an offset or a blur of 2 px or
+ * more: a card's, not a 1 px ring standing for a border), 2 an inset
+ * one; 0 none */
+static int shadow_of(const CX *c, const char *s) {
+  CSS_LEX lx = {.s = s, .n = strlen(s)};
+  CSS_TOK t;
+  int n = 0, inset = 0, shows = 0;
+  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+    float px;
+    if (t.type == CSS_COMMA) {
+      n = 0; /* the next shadow: any one that shows will do */
+    } else if (t.type == CSS_IDENT && !strcasecmp(t.v, "inset")) {
+      inset = 1;
+    } else if (t.type == CSS_FUNCTION) {
+      ctui_wm_css_skip_block(&lx, CSS_RPAREN);
+    } else if (n < 3 && ctui_wm_css_length(&t, c->font, c->m, &px)) {
+      shows |= px >= 2 || px <= -2 ? 1 + inset : 0;
+      n++;
+    }
+  }
+  return shows & 1 ? 1 : shows;
+}
+
 /* padding-inline / margin-inline: left [right] */
 static void inline_sides(const CX *c, const char *s, int16_t *out,
                          uint8_t *autos) {
@@ -378,6 +427,27 @@ void ctui_wm_css_box(const char *const *v, float font,
   if (v[P_MARGIN_INLINE_END]) {
     side(&c, v[P_MARGIN_INLINE_END], CTUI_WM_CSS_RIGHT, b->margin,
          &b->auto_margin);
+  }
+  /* the vertical sides in px: the shorthand, its longhands over it */
+  for (int k = 0; k < 2; k++) {
+    int16_t two[2];
+    int whole = k ? P_PADDING : P_MARGIN,
+        top = k ? P_PADDING_TOP : P_MARGIN_TOP;
+    if (v[whole] && vsides(&c, v[whole], two)) {
+      b->vpx[2 * k] = two[0];
+      b->vpx[2 * k + 1] = two[1];
+      b->vset |= k ? 0 : 3;
+    }
+    for (int i = 0; i < 2; i++) {
+      const char *one_v = v[top + 2 * i]; /* top, bottom */
+      if (one_v && vsides(&c, one_v, two)) {
+        b->vpx[2 * k + i] = two[0];
+        b->vset |= k ? 0 : 1u << i;
+      }
+    }
+  }
+  if (v[P_BOX_SHADOW]) {
+    b->shadow = (uint8_t)shadow_of(&c, v[P_BOX_SHADOW]);
   }
   b->floated = v[P_FLOAT] && !has_word(v[P_FLOAT], "none");
   const char *img =
