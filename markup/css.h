@@ -144,4 +144,23 @@ void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st);
 CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
                                           const CTUI_WM_CSS_MEDIA *media);
 
+/* the sheets a page links to (<link rel=stylesheet href>), by href as
+ * written: its text (len bytes, need not be NUL-terminated), or NULL when
+ * there's none (not fetched yet, failed): left out */
+typedef struct {
+  const char *(*get)(void *ctx, const char *href, size_t *len);
+  void *ctx;
+} CTUI_WM_CSS_LINKED;
+
+/* the page's sheets in its order: its <style>s (those in a row as one) and
+ * the sheets it links to (through linked; NULL = none), media="..."
+ * honoured, rel="alternate stylesheet" and disabled ones not. Their count
+ * into *out (malloc'd; NULL when none), -1 without memory */
+int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
+                            const CTUI_WM_CSS_MEDIA *media,
+                            const CTUI_WM_CSS_LINKED *linked,
+                            CTUI_WM_CSS_SHEET ***out);
+/* sheets[0..n) and the array freed */
+void ctui_wm_css_sheets_free(CTUI_WM_CSS_SHEET **sheets, int n);
+
 #endif

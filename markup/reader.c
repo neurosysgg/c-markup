@@ -48,6 +48,7 @@ typedef struct {
   int depth;
   int in_link;
   CTUI_WM_MARKUP_PAGE *info;
+  CTUI_WM_BUF head; /* the page's <style>s and <link>s, in its order */
 } R;
 
 #define MAX_ELEMENTS (1 << 18)
@@ -329,6 +330,9 @@ static void scan(R *r) {
     if (!strcmp(t.name, "a") && !t.self) {
       r->in_link++;
     }
+    if (!strcmp(t.name, "link")) {
+      ctui_wm_buf_add(&r->head, s + at, i - at);
+    }
     if (is_in(t.name, voids) || t.self) {
       continue;
     }
@@ -342,6 +346,10 @@ static void scan(R *r) {
       }
       if (!strcmp(t.name, "title")) {
         title_of(r, s + i, e - i);
+      }
+      if (!strcmp(t.name, "style")) {
+        ctui_wm_buf_add(&r->head, s + at, e - at);
+        ctui_wm_buf_add(&r->head, "</style>", 8);
       }
       i = e;
     }
@@ -510,7 +518,8 @@ static int choose(R *r, int *pick, int cap) {
 }
 
 CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
-                                    CTUI_WM_MARKUP_PAGE *info) {
+                                    CTUI_WM_MARKUP_PAGE *info,
+                                    const CTUI_WM_CSS_LINKED *linked) {
   R r = {.s = text, .n = len, .info = info};
   if (info) {
     memset(info, 0, sizeof *info);
@@ -518,25 +527,25 @@ CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
   scan(&r);
   if (!reader) {
     free(r.el);
-    return ctui_wm_markup_html(text, len);
+    free(r.head.s);
+    return ctui_wm_markup_html_linked(text, len, linked);
   }
   score(&r);
   int pick[64], np = choose(&r, pick, 64);
   if (np == 0) {
     free(r.el);
-    return ctui_wm_markup_html(text, len);
+    free(r.head.s);
+    return ctui_wm_markup_html_linked(text, len, linked);
   }
   CTUI_WM_BUF b = {0};
   ctui_wm_buf_add(&b, "", 0);
   /* the page's style sheets come along (in a head, out of the way): what
    * they hide stays hidden */
   ctui_wm_buf_add(&b, "<head>", 6);
-  for (int i = 0; i < r.nel; i++) {
-    const EL *e = &r.el[i];
-    if (!strcmp(e->name, "style") && e->close > e->open) {
-      ctui_wm_buf_add(&b, r.s + e->open, e->close - e->open);
-    }
+  if (r.head.s) {
+    ctui_wm_buf_add(&b, r.head.s, r.head.len);
   }
+  free(r.head.s);
   ctui_wm_buf_add(&b, "</head>\n", 8);
   int h1 = 0;
   for (int k = 0; k < np; k++) {
@@ -564,8 +573,8 @@ CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
             r.nel, r.el[pick[0]].name, np, np == 1 ? "" : "s", b.len, len,
             ctui_tick_advance());
   free(r.el);
-  CTUI_WM_MARKUP *m =
-      b.s ? ctui_wm_markup_html(b.s, b.len) : ctui_wm_markup_html(text, len);
+  CTUI_WM_MARKUP *m = b.s ? ctui_wm_markup_html_linked(b.s, b.len, linked)
+                          : ctui_wm_markup_html_linked(text, len, linked);
   free(b.s);
   return m;
 }

@@ -3,7 +3,8 @@
  * NUL a style sheet. The tree's links and offsets checked, the selector
  * matched on every element, and each match's path (dom_path) picking out
  * that element alone; the outline revealing each match; the sheet (and
- * the page's own <style>s) cascaded over the tree. */
+ * the page's own <style>s, the sheet again for each it links to) cascaded
+ * over the tree. */
 #include "fuzz.h"
 
 #include "markup/css.h"
@@ -29,6 +30,19 @@ static void check_tree(const CTUI_WM_DOM *d) {
     FUZZ_CHECK((size_t)d->attrs[a].raw + d->attrs[a].raw_len <= d->len,
                "attribute %d's value", a);
   }
+}
+
+/* every linked sheet is the input's (not NUL-terminated) */
+typedef struct {
+  const char *s;
+  size_t n;
+} LINKED;
+
+static const char *linked_get(void *ctx, const char *href, size_t *len) {
+  const LINKED *l = ctx;
+  FUZZ_CHECK(href && *href, "a linked sheet without an href");
+  *len = l->n;
+  return l->s;
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
@@ -61,7 +75,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     CTUI_WM_CSS_MEDIA m = {.width = 640, .height = 400};
     CTUI_WM_CSS_SHEET *sh[2] = {ctui_wm_css_page_sheet(d, &m),
                                 ctui_wm_css_sheet_parse(css, cl, &m)};
+    LINKED l = {css, cl};
+    CTUI_WM_CSS_SHEET **all = NULL;
+    int na = ctui_wm_css_page_sheets(
+        d, &m, &(CTUI_WM_CSS_LINKED){.get = linked_get, .ctx = &l}, &all);
     CTUI_WM_CSS_STYLES st;
+    if (na >= 0 && ctui_wm_css_cascade(d, all, na, &m, &st) == 0) {
+      FUZZ_CHECK(st.n == d->nnodes, "styles (linked) for %d of %d nodes", st.n,
+                 d->nnodes);
+      ctui_wm_css_styles_free(&st);
+    }
+    ctui_wm_css_sheets_free(all, na > 0 ? na : 0);
     if (ctui_wm_css_cascade(d, sh, 2, &m, &st) == 0) {
       FUZZ_CHECK(st.n == d->nnodes, "styles for %d of %d nodes", st.n,
                  d->nnodes);

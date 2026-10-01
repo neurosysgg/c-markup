@@ -923,11 +923,13 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   CTUI_WM_CSS_MEDIA m =
       media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
   CTUI_WM_CSS_SHEET *ua = ctui_wm_css_sheet_parse(UA, sizeof UA - 1, &m);
-  CTUI_WM_CSS_SHEET *all[33];
+  CTUI_WM_CSS_SHEET **all = malloc(sizeof *all * (size_t)(nsheets + 1));
   int n = 0;
-  all[n++] = ua;
-  for (int i = 0; i < nsheets && n < 33; i++) {
-    all[n++] = sheets[i];
+  if (all) {
+    all[n++] = ua;
+    for (int i = 0; i < nsheets; i++) {
+      all[n++] = sheets[i];
+    }
   }
   CX c = {.d = d, .media = &m};
   /* the style attributes: a sheet of their own, declarations only */
@@ -935,8 +937,9 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   out->el = calloc((size_t)d->nnodes, sizeof *out->el);
   uint8_t *bold = calloc((size_t)d->nnodes, 1);
   c.vars = calloc((size_t)d->nnodes, sizeof *c.vars);
-  if (!ua || !attrs || !out->el || !bold || !c.vars ||
+  if (!ua || !all || !attrs || !out->el || !bold || !c.vars ||
       index_rules(&c, all, n) != 0) {
+    free(all);
     ctui_wm_css_sheet_free(ua);
     ctui_wm_css_sheet_free(attrs);
     free(bold);
@@ -969,6 +972,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   }
   ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - cascade: %d nodes, %d rules @ tick %d\n",
             d->nnodes, c.nir, ctui_tick_advance());
+  free(all);
   ctui_wm_css_sheet_free(ua);
   ctui_wm_css_sheet_free(attrs);
   free(bold);
@@ -980,28 +984,65 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   return 0;
 }
 
+/* word one of v's blank-separated words (any case) */
+static int word_in(const char *v, const char *word) {
+  size_t k = strlen(word);
+  while (*v) {
+    v += strspn(v, " \t\n\r\f");
+    size_t n = strcspn(v, " \t\n\r\f");
+    if (n == k && !strncasecmp(v, word, k)) {
+      return 1;
+    }
+    v += n;
+  }
+  return 0;
+}
+
+/* a <style> or <link> d's page takes its sheet from: 1 = a <style>, 2 = a
+ * linked sheet, 0 = neither (another type, media that doesn't match, an
+ * alternate or disabled sheet) */
+static int sheet_el(const CTUI_WM_DOM *d, int e, const CTUI_WM_CSS_MEDIA *m) {
+  if (d->nodes[e].type != CTUI_WM_DOM_ELEM) {
+    return 0;
+  }
+  const char *nm = ctui_wm_dom_name(d, e);
+  int kind = !strcmp(nm, "style") ? 1 : !strcmp(nm, "link") ? 2 : 0;
+  if (kind == 2) {
+    const char *rel = ctui_wm_dom_attr(d, e, "rel");
+    const char *href = ctui_wm_dom_attr(d, e, "href");
+    if (!rel || !href || !*href || !word_in(rel, "stylesheet") ||
+        word_in(rel, "alternate") || ctui_wm_dom_attr(d, e, "disabled")) {
+      return 0;
+    }
+  }
+  const char *type = ctui_wm_dom_attr(d, e, "type");
+  const char *med = ctui_wm_dom_attr(d, e, "media");
+  if (!kind || (type && *type && strcasecmp(type, "text/css")) ||
+      (med && !ctui_wm_css_media_match(med, strlen(med), m))) {
+    return 0;
+  }
+  return kind;
+}
+
+/* a <style>'s text onto b */
+static void style_text(const CTUI_WM_DOM *d, int e, CTUI_WM_BUF *b) {
+  for (int t = d->nodes[e].first; t >= 0; t = d->nodes[t].next) {
+    if (d->nodes[t].type == CTUI_WM_DOM_TEXT) {
+      ctui_wm_buf_add(b, d->src + d->nodes[t].off, d->nodes[t].len);
+    }
+  }
+  ctui_wm_buf_add(b, "\n", 1);
+}
+
 CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
                                           const CTUI_WM_CSS_MEDIA *media) {
+  CTUI_WM_CSS_MEDIA m =
+      media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
   CTUI_WM_BUF all = {0};
   for (int e = 1; e < d->nnodes; e++) {
-    if (d->nodes[e].type != CTUI_WM_DOM_ELEM ||
-        strcmp(ctui_wm_dom_name(d, e), "style")) {
-      continue;
+    if (sheet_el(d, e, &m) == 1) {
+      style_text(d, e, &all);
     }
-    const char *type = ctui_wm_dom_attr(d, e, "type");
-    const char *med = ctui_wm_dom_attr(d, e, "media");
-    CTUI_WM_CSS_MEDIA m =
-        media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
-    if ((type && *type && strcasecmp(type, "text/css")) ||
-        (med && !ctui_wm_css_media_match(med, strlen(med), &m))) {
-      continue;
-    }
-    for (int t = d->nodes[e].first; t >= 0; t = d->nodes[t].next) {
-      if (d->nodes[t].type == CTUI_WM_DOM_TEXT) {
-        ctui_wm_buf_add(&all, d->src + d->nodes[t].off, d->nodes[t].len);
-      }
-    }
-    ctui_wm_buf_add(&all, "\n", 1);
   }
   if (!all.s) {
     return NULL;
@@ -1009,4 +1050,88 @@ CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
   CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(all.s, all.len, media);
   free(all.s);
   return sh;
+}
+
+/* sh onto the list (NULL: nothing); -1 without memory (sh freed) */
+static int sheets_add(CTUI_WM_CSS_SHEET ***list, int *n, int *cap,
+                      CTUI_WM_CSS_SHEET *sh) {
+  if (!sh) {
+    return 0;
+  }
+  if (*n == *cap) {
+    int c = *cap ? *cap * 2 : 8;
+    CTUI_WM_CSS_SHEET **g = realloc(*list, sizeof *g * (size_t)c);
+    if (!g) {
+      ctui_wm_css_sheet_free(sh);
+      return -1;
+    }
+    *list = g;
+    *cap = c;
+  }
+  (*list)[(*n)++] = sh;
+  return 0;
+}
+
+/* the <style>s gathered so far as one sheet onto the list */
+static int styles_flush(CTUI_WM_BUF *b, const CTUI_WM_CSS_MEDIA *media,
+                        CTUI_WM_CSS_SHEET ***list, int *n, int *cap) {
+  if (!b->s) {
+    return 0;
+  }
+  CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(b->s, b->len, media);
+  free(b->s);
+  *b = (CTUI_WM_BUF){0};
+  return sh ? sheets_add(list, n, cap, sh) : -1;
+}
+
+int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
+                            const CTUI_WM_CSS_MEDIA *media,
+                            const CTUI_WM_CSS_LINKED *linked,
+                            CTUI_WM_CSS_SHEET ***out) {
+  CTUI_WM_CSS_MEDIA m =
+      media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
+  CTUI_WM_CSS_SHEET **list = NULL;
+  int n = 0, cap = 0, rc = 0;
+  CTUI_WM_BUF styles = {0};
+  for (int e = 1; e < d->nnodes && rc == 0; e++) {
+    int kind = sheet_el(d, e, &m);
+    if (kind == 1) {
+      style_text(d, e, &styles);
+      continue;
+    }
+    size_t len = 0;
+    const char *text =
+        kind == 2 && linked
+            ? linked->get(linked->ctx, ctui_wm_dom_attr(d, e, "href"), &len)
+            : NULL;
+    if (!text) {
+      continue;
+    }
+    /* each sheet its own: one cut short can't swallow the next */
+    rc = styles_flush(&styles, &m, &list, &n, &cap);
+    CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(text, len, &m);
+    if (rc == 0) {
+      rc = sh ? sheets_add(&list, &n, &cap, sh) : -1;
+    } else {
+      ctui_wm_css_sheet_free(sh);
+    }
+  }
+  if (rc == 0) {
+    rc = styles_flush(&styles, &m, &list, &n, &cap);
+  }
+  free(styles.s);
+  if (rc != 0) {
+    ctui_wm_css_sheets_free(list, n);
+    *out = NULL;
+    return -1;
+  }
+  *out = list;
+  return n;
+}
+
+void ctui_wm_css_sheets_free(CTUI_WM_CSS_SHEET **sheets, int n) {
+  for (int i = 0; i < n; i++) {
+    ctui_wm_css_sheet_free(sheets[i]);
+  }
+  free(sheets);
 }

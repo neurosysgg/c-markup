@@ -1,6 +1,7 @@
 #ifndef CTUI_WM_MARKUP_H
 #define CTUI_WM_MARKUP_H
 
+#include "markup/css.h"
 #include "markup/dom.h"
 
 #include <stddef.h>
@@ -43,14 +44,17 @@ typedef struct {
   char refresh[2048];
 } CTUI_WM_MARKUP_PAGE;
 
-/* a web page's HTML parsed, info (NULL: not wanted) filled. reader: only
+/* a web page's HTML parsed, info (NULL: not wanted) filled -- before
+ * linked (NULL: none) is asked for the sheets the page links to, so its
+ * <base> is known by then. reader: only
  * its content (reader mode, reader.c) -- an <article> if it has one,
  * <main> / role=main, else the block with the most paragraph text --
  * without nav, aside, footer, forms, buttons, hidden things and comment
  * sections, the title as a first heading when the content has no h1;
  * reader 0 or a page nothing is found in: all of it, as markup_html() */
 CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
-                                    CTUI_WM_MARKUP_PAGE *info);
+                                    CTUI_WM_MARKUP_PAGE *info,
+                                    const CTUI_WM_CSS_LINKED *linked);
 
 /* what a run is, for its colours (the view maps each to a cell) */
 enum {

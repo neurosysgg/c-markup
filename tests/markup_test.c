@@ -389,7 +389,7 @@ static CTUI_WM_MARKUP_PAGE g_page;
 
 /* s as a page in reader mode (on = 1) at width */
 static int page(const char *s, size_t n, int on, int width) {
-  CTUI_WM_MARKUP *m = ctui_wm_markup_page(s, n, on, &g_page);
+  CTUI_WM_MARKUP *m = ctui_wm_markup_page(s, n, on, &g_page, NULL);
   static CTUI_WM_MARKUP *last;
   ctui_wm_markup_free(last);
   last = m;

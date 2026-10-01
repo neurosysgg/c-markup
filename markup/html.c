@@ -912,15 +912,17 @@ void ctui_wm_markup_set_viewport(int cols, int rows, int dark) {
 }
 
 static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
-                     int32_t *span) {
+                     int32_t *span, const CTUI_WM_CSS_LINKED *linked) {
   H h = {.m = m, .cur = parent, .link = -1, .space = 1, .role = -1};
-  /* its styles: the page's <style>s, style attributes, HTML's own */
-  CTUI_WM_CSS_SHEET *sheet = ctui_wm_css_page_sheet(d, &g_media);
+  /* its styles: the page's <style>s and linked sheets, style attributes,
+   * HTML's own */
+  CTUI_WM_CSS_SHEET **sheets = NULL;
+  int ns = ctui_wm_css_page_sheets(d, &g_media, linked, &sheets);
   CTUI_WM_CSS_STYLES st;
-  if (ctui_wm_css_cascade(d, &sheet, sheet ? 1 : 0, &g_media, &st) == 0) {
+  if (ns >= 0 && ctui_wm_css_cascade(d, sheets, ns, &g_media, &st) == 0) {
     h.st = &st;
   }
-  ctui_wm_css_sheet_free(sheet);
+  ctui_wm_css_sheets_free(sheets, ns > 0 ? ns : 0);
   walk(&h, d, 0, span);
   if (h.st) {
     ctui_wm_css_styles_free(&st);
@@ -938,12 +940,17 @@ void ctui_wm_markup_html_into(CTUI_WM_MARKUP *m, MU_NODE *parent, const char *s,
                               size_t n) {
   CTUI_WM_DOM *d = ctui_wm_dom_parse(s, n);
   if (d) {
-    html_dom(m, parent, d, NULL);
+    html_dom(m, parent, d, NULL, NULL);
     ctui_wm_dom_free(d);
   }
 }
 
 CTUI_WM_MARKUP *ctui_wm_markup_html(const char *text, size_t len) {
+  return ctui_wm_markup_html_linked(text, len, NULL);
+}
+
+CTUI_WM_MARKUP *ctui_wm_markup_html_linked(const char *text, size_t len,
+                                           const CTUI_WM_CSS_LINKED *linked) {
   CTUI_WM_MARKUP *m = ctui_wm_markup_new();
   if (m == NULL) {
     return NULL;
@@ -955,7 +962,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_html(const char *text, size_t len) {
     for (int i = 0; m->dom_span && i < m->dom->nnodes * 2; i++) {
       m->dom_span[i] = -1;
     }
-    html_dom(m, m->root, m->dom, m->dom_span);
+    html_dom(m, m->root, m->dom, m->dom_span, linked);
   }
   m->root->open = 0;
   ctui_logf(E_DBG,

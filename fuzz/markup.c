@@ -56,8 +56,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   char *buf = malloc(size);
   memcpy(buf, data + 1, size - 1);
   CTUI_WM_MARKUP_PAGE info;
-  CTUI_WM_MARKUP *m = plain  ? ctui_wm_markup_text(buf, size - 1)
-                      : page ? ctui_wm_markup_page(buf, size - 1, 1, &info)
+  CTUI_WM_MARKUP *m = plain ? ctui_wm_markup_text(buf, size - 1)
+                      : page
+                          ? ctui_wm_markup_page(buf, size - 1, 1, &info, NULL)
                       : html ? ctui_wm_markup_html(buf, size - 1)
                              : ctui_wm_markup_md(buf, size - 1);
   if (page) {

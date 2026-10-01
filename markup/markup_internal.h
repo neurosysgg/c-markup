@@ -157,6 +157,9 @@ void ctui_wm_markup_md_inline(CTUI_WM_MARKUP *m, const char *s, size_t n,
                               int role, int attr);
 
 /* --- html.c: s[0..n) as blocks under parent --- */
+/* markup_html() with the sheets the page links to (NULL: none) */
+CTUI_WM_MARKUP *ctui_wm_markup_html_linked(const char *text, size_t len,
+                                           const CTUI_WM_CSS_LINKED *linked);
 void ctui_wm_markup_html_into(CTUI_WM_MARKUP *m, MU_NODE *parent, const char *s,
                               size_t n);
 
