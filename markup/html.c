@@ -630,6 +630,70 @@ static void spacer(MU_HTML *h, const CTUI_WM_CSS_BOX *b, int side) {
   h->link = keep;
 }
 
+/* 1 if inline element e is a chip: bordered all round, a short text
+ * (a badge, a tag, a bordered link) and not in a control or code */
+static int inline_chip(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  const CTUI_WM_CSS_BOX *b = &h->st->box[e];
+  if (h->chip || h->m->ctl || h->code ||
+      h->st->el[e].display != CTUI_WM_CSS_INLINE) {
+    return 0;
+  }
+  for (int s = 0; s < 4; s++) {
+    if (!b->border[s]) {
+      return 0;
+    }
+  }
+  /* one line of text: nothing in it a block, a break or a control */
+  static const char *const whole[] = {"br",  "button", "input",   "select",
+                                      "img", "svg",    "textarea"};
+  for (int k = ctui_wm_dom_next(d, e, e, 0); k >= 0;
+       k = ctui_wm_dom_next(d, k, e, 0)) {
+    if (d->nodes[k].type != CTUI_WM_DOM_ELEM || h->st->el[k].hidden) {
+      continue;
+    }
+    if (h->st->el[k].display != CTUI_WM_CSS_INLINE) {
+      return 0;
+    }
+    for (size_t w = 0; w < sizeof whole / sizeof *whole; w++) {
+      if (!strcmp(ctui_wm_dom_name(d, k), whole[w])) {
+        return 0;
+      }
+    }
+  }
+  CTUI_WM_BUF t = {0};
+  ctui_wm_dom_text(d, e, &t, BUTTON_LABEL + 2);
+  int ok = t.len > 0 && t.len <= BUTTON_LABEL;
+  free(t.s);
+  return ok;
+}
+
+/* a chip's edge: a column the layout only puts there when it lays chips
+ * out (CTUI_WM_MARKUP_LAYOUT_CHIPS), blank where the frame is drawn; not
+ * a space, which the leaf's end would trim */
+static void chip_edge(MU_HTML *h, int right) {
+  int keep = h->link, ctl = h->m->ctl, was = h->space;
+  CTUI_WM_MARKUP *m = h->m;
+  /* the white space around it as without it: a space it ends in comes
+   * after the right edge (where a leaf's end trims it) */
+  MU_SPAN *l = m->nspans && h->leaf && m->nspans > h->leaf->sp
+                   ? &m->spans[m->nspans - 1]
+                   : NULL;
+  int moved = right && was && l && !l->brk && l->len &&
+              m->text.s[l->off + l->len - 1] == ' ';
+  if (moved) {
+    l->len--;
+  }
+  h->link = -1;
+  m->ctl = ctl | CTUI_WM_MARKUP_CTL_EDGE;
+  ctui_wm_markup_html_word(h, "│", strlen("│"), CTUI_WM_MARKUP_DIM);
+  m->ctl = right ? 0 : ctl;
+  if (moved) {
+    ctui_wm_markup_html_add(h, " ", 1);
+  }
+  h->link = keep;
+  h->space = was;
+}
+
 static void generated(MU_HTML *h, uint32_t off) {
   if (off && !h->code) {
     ctui_wm_markup_html_text(h, h->st->text.s + off,
@@ -708,7 +772,12 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       ctui_wm_markup_html_word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
       h->m->ctl = kind;
     }
-    if (kind == BOX_NONE && st->display == CTUI_WM_CSS_INLINE) {
+    if (kind == BOX_NONE && !(mode & (W_BLOCK | W_NOTAG)) &&
+        inline_chip(h, d, e)) {
+      ctui_wm_markup_html_ctl(h, CTUI_WM_MARKUP_CTL_CHIP);
+      h->chip = e + 1;
+      chip_edge(h, 0);
+    } else if (kind == BOX_NONE && st->display == CTUI_WM_CSS_INLINE) {
       spacer(h, &h->st->box[e], CTUI_WM_CSS_LEFT);
     }
     generated(h, st->before);
@@ -729,8 +798,11 @@ static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       ctui_wm_markup_html_word(h, " ]", 2, CTUI_WM_MARKUP_MARK);
       h->m->ctl = 0;
     }
-    if (!h->box[e] && h->st->el[e].display == CTUI_WM_CSS_INLINE &&
-        !(mode & (W_BLOCK | W_NOTAG))) {
+    if (h->chip == e + 1) {
+      chip_edge(h, 1);
+      h->chip = 0;
+    } else if (!h->box[e] && h->st->el[e].display == CTUI_WM_CSS_INLINE &&
+               !(mode & (W_BLOCK | W_NOTAG))) {
       spacer(h, &h->st->box[e], CTUI_WM_CSS_RIGHT);
     }
   }

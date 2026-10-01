@@ -155,13 +155,50 @@ static void trim_line(MU_OUT *o) {
   }
 }
 
-static void spaces(MU_OUT *o, int n, int role) {
+/* n blanks, a control's (ctl, 0 = none) */
+static void spaces_ctl(MU_OUT *o, int n, int role, int ctl) {
   static const char sp[] = "                                ";
   while (n > 0) {
     int k = n > 32 ? 32 : n;
-    ctui_wm_markup_run_add(o, sp, (size_t)k, role, 0, -1);
+    ctui_wm_markup_run_ctl(o, sp, (size_t)k, role, ctl);
     n -= k;
   }
+}
+
+static void spaces(MU_OUT *o, int n, int role) { spaces_ctl(o, n, role, 0); }
+
+/* 1 if the one line sub holds can be a chip: nothing on it is a control
+ * already, nothing fills the row */
+static int chip_fits(const MU_OUT *sub) {
+  if (sub->nlines != 1 || sub->lines[0].fill) {
+    return 0;
+  }
+  const CTUI_WM_MARKUP_LINE *l = &sub->lines[0];
+  for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
+    if (sub->runs[r].ctl) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* sub's one line as a chip: its edges a column each (blank where the
+ * frame is drawn), the padding and the rest of the inner width the
+ * chip's too, so the frame takes in all of it */
+static void chip(const MU_LAY *L, MU_OUT *o, const MU_OUT *sub, int lead,
+                 int pl, int inner, int pr, int after) {
+  *L->chip_id = *L->chip_id % 255 + 1;
+  int ctl = CTUI_WM_MARKUP_CTL_CHIP | *L->chip_id << 8;
+  int edge = ctl | CTUI_WM_MARKUP_CTL_EDGE;
+  ctui_wm_markup_line_new(o, 0);
+  spaces(o, lead, CTUI_WM_MARKUP_TEXT);
+  ctui_wm_markup_run_ctl(o, "│", strlen("│"), CTUI_WM_MARKUP_DIM, edge);
+  spaces_ctl(o, pl, CTUI_WM_MARKUP_TEXT, ctl);
+  ctui_wm_markup_copy_line_as(o, sub, 0, ctl);
+  int rest = inner - ctui_wm_markup_line_width(sub, 0);
+  spaces_ctl(o, (rest > 0 ? rest : 0) + pr, CTUI_WM_MARKUP_TEXT, ctl);
+  ctui_wm_markup_run_ctl(o, "│", strlen("│"), CTUI_WM_MARKUP_DIM, edge);
+  spaces(o, after, CTUI_WM_MARKUP_TEXT);
 }
 
 /* one of a box's border lines: a top (corners l, r) or bottom one */
@@ -178,7 +215,8 @@ static void edge(MU_OUT *o, int lead, const char *l, int mid, const char *r) {
 }
 
 /* n's content in its box: margins and padding as columns, borders as
- * lines (a side each), a width or max-width (auto margins centring it).
+ * lines (a side each; a chip's two columns when L says so and it is one
+ * line), a width or max-width (auto margins centring it).
  * A side takes at most a tenth of the width -- a mail's nested cells add
  * their paddings up -- and a box too narrow for its sides draws its
  * content alone. Vertical margins aren't drawn (the blank line between
@@ -263,6 +301,11 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   int pt = framed && b->pad[CTUI_WM_CSS_TOP] > 0;
   int pb = framed && b->pad[CTUI_WM_CSS_BOTTOM] > 0;
   int full = bl && br && bt && bb;
+  if (L->chips && full && chip_fits(&sub)) {
+    chip(L, o, &sub, lead, pl, inner, pr, measuring ? side[1][0] : 0);
+    ctui_wm_markup_out_free(&sub);
+    return;
+  }
   const char *tl = b->round ? "╭" : "┌", *tr = b->round ? "╮" : "┐";
   const char *dl = b->round ? "╰" : "└", *dr = b->round ? "╯" : "┘";
   int mid = pl + inner + pr;

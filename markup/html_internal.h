@@ -32,6 +32,7 @@ typedef struct {
   MU_NODE **box; /* per element: the box node pushed for it, or NULL */
   int gap;       /* an inline element's right padding ended: a space before
                   * the next text, unless it's punctuation */
+  int chip;      /* the inline element being a chip + 1 (0 none) */
 } MU_HTML;
 
 /* s[0..n) as text of the open leaf (one made where there's none), in the

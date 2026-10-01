@@ -75,6 +75,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (ctui_wm_markup_layout(m, 1, &l) == 0) {
       check(&l);
     }
+    /* as where controls are drawn: one-line bordered boxes as chips */
+    if (ctui_wm_markup_layout_as(m, width, CTUI_WM_MARKUP_LAYOUT_CHIPS, &l) ==
+        0) {
+      check(&l);
+    }
     ctui_wm_markup_lines_free(&l);
     ctui_wm_markup_free(m);
   }

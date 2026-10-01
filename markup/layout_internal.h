@@ -31,6 +31,10 @@ typedef struct {
 typedef struct {
   const CTUI_WM_MARKUP *m;
   MU_MEMO *memo;
+  /* CTUI_WM_MARKUP_LAYOUT_CHIPS: a one-line bordered box as a chip; the
+   * last chip's number (two in a row differ) */
+  int chips;
+  int *chip_id;
 } MU_LAY;
 
 /* the width a table lays its cells out at to see how wide they are; what
@@ -46,9 +50,15 @@ void ctui_wm_markup_line_new(MU_OUT *o, int fill);
 /* s[0..n) as a run of the last line (the layout's own: no span) */
 void ctui_wm_markup_run_add(MU_OUT *o, const char *s, size_t n, int role,
                             int attr, int link);
+/* the same as a form control's: ctl its bits | its number << 8 */
+void ctui_wm_markup_run_ctl(MU_OUT *o, const char *s, size_t n, int role,
+                            int ctl);
 void ctui_wm_markup_repeat(MU_OUT *o, const char *s, int times, int role);
 /* src's line li appended to dst's last line */
 void ctui_wm_markup_copy_line(MU_OUT *dst, const MU_OUT *src, int li);
+/* the same, its runs made ctl's (bits | number << 8; 0 = as they are) */
+void ctui_wm_markup_copy_line_as(MU_OUT *dst, const MU_OUT *src, int li,
+                                 int ctl);
 int ctui_wm_markup_line_width(const MU_OUT *o, int li);
 /* 1 if n draws nothing */
 int ctui_wm_markup_empty(const MU_LAY *L, const MU_NODE *n);

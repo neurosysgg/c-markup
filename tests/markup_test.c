@@ -39,6 +39,16 @@ static int html(const char *s, int width) {
   return g_l.nlines;
 }
 
+/* as html(), laid out with flags (CTUI_WM_MARKUP_LAYOUT_*) */
+static int html_as(const char *s, int width, int flags) {
+  CTUI_WM_MARKUP *m = ctui_wm_markup_html(s, strlen(s));
+  static CTUI_WM_MARKUP *last;
+  ctui_wm_markup_free(last);
+  last = m;
+  ctui_wm_markup_layout_as(m, width, flags, &g_l);
+  return g_l.nlines;
+}
+
 static int text(const char *s, int width) {
   CTUI_WM_MARKUP *m = ctui_wm_markup_text(s, strlen(s));
   static CTUI_WM_MARKUP *last;
@@ -1076,6 +1086,77 @@ static void test_w2(void) {
                    line(2));
 }
 
+/* one-line bordered things as chips where controls are drawn
+ * (CTUI_WM_MARKUP_LAYOUT_CHIPS): a frame's edges round one line instead
+ * of three lines of box drawing; the text tier as it was */
+static void test_chips(void) {
+  const int CHIPS = CTUI_WM_MARKUP_LAYOUT_CHIPS;
+  const char *tags = "<style>.t{display:flex;gap:8px}"
+                     ".t span{border:1px solid;padding:0 8px}</style>"
+                     "<div class=t><span>c</span><span>kitty</span></div>";
+  html(tags, 40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"┌───┐ ┌───────┐", "│ c │ │ kitty │",
+                                 "└───┘ └───────┘", NULL}),
+      "without chips: boxes of box drawing");
+  html_as(tags, 40, CHIPS);
+  const CTUI_WM_MARKUP_RUN *c = run_of(0, "c"), *k = run_of(0, "kitty");
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"│ c │ │ kitty │", NULL}),
+                   "with chips: one line, the same width ('%s')", line(0));
+  CTUI_TEST_ASSERT(
+      (c->ctl & CTUI_WM_MARKUP_CTL_KIND) == CTUI_WM_MARKUP_CTL_CHIP &&
+          k->ctl == CTUI_WM_MARKUP_CTL_CHIP && c->ctl_id != k->ctl_id &&
+          run_of(0, "│")->ctl ==
+              (CTUI_WM_MARKUP_CTL_CHIP | CTUI_WM_MARKUP_CTL_EDGE) &&
+          run_of(0, "│")->ctl_id == c->ctl_id,
+      "each a chip of its own, its bars the edges");
+  html_as("<style>.n{border:1px solid}</style><div class=n><p>one</p>"
+          "<p>two</p></div><div class=n>a <a href=x>link</a></div>",
+          20, CHIPS);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"┌──────────────────┐", "│ one              │",
+                                 "│                  │", "│ two              │",
+                                 "└──────────────────┘", "",
+                                 "│ a link           │", NULL}),
+      "more than a line stays a box; a block's chip as wide as "
+      "the block");
+  CTUI_TEST_ASSERT(run_of(6, "link")->link == 0 &&
+                       run_of(6, "link")->ctl == run_of(6, "a ")->ctl,
+                   "a link in a chip: still the link, the chip's");
+  html_as("<style>.n{border:1px solid}</style><div class=n><button>Go"
+          "</button></div><div class=n style='border-top:0'>x</div>",
+          20, CHIPS);
+  CTUI_TEST_ASSERT(g_l.nlines == 6 && strstr(line(1), "[ Go ]") &&
+                       !strcmp(line(4), "│ x                │"),
+                   "a control inside, a side missing: no chip (%d lines)",
+                   g_l.nlines);
+
+  const char *badges = "<style>.b{border:1px solid;padding:0 6px}</style>"
+                       "<div>Badges: <span class=b>v1.2</span> <span class=b>"
+                       "MIT </span>, x<span class=b>new</span>y "
+                       "<span class=b>a<div>b</div></span></div>";
+  html(badges, 60);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"Badges: v1.2 MIT , xnewy a", "", "b", NULL}),
+      "inline: the text as without chips ('%s')", line(0));
+  html_as(badges, 60, CHIPS);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "Badges: │v1.2│ │MIT│ , x │new│ y a") &&
+                       g_l.nlines == 3,
+                   "inline chips: edges round them, apart from words glued "
+                   "to them, a space they end in after them ('%s')",
+                   line(0));
+  CTUI_TEST_ASSERT(run_of(0, "v1.2")->ctl == CTUI_WM_MARKUP_CTL_CHIP &&
+                       run_of(0, "v1.2")->ctl_id != run_of(0, "MIT")->ctl_id &&
+                       run_of(0, "Badges")->ctl == 0 &&
+                       run_of(0, " a")->ctl == 0,
+                   "each a chip; one holding a block isn't");
+  html_as("<style>.b{border:1px solid}</style><p>word <span class=b>two "
+          "words</span></p>",
+          12, CHIPS);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"word", "│two words│", NULL}),
+                   "a chip wraps whole");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_blocks();
@@ -1092,6 +1173,7 @@ int main(void) {
   test_w0();
   test_control_runs();
   test_w2();
+  test_chips();
   test_fuzzed();
   test_view();
   test_colours();

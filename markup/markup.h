@@ -97,6 +97,9 @@ enum {
   CTUI_WM_MARKUP_CTL_SELECT,
   CTUI_WM_MARKUP_CTL_CHECK,
   CTUI_WM_MARKUP_CTL_RADIO,
+  /* a one-line bordered box laid out as a chip (CTUI_WM_MARKUP_LAYOUT_
+   * CHIPS): its text keeps its own colours, a frame drawn under it */
+  CTUI_WM_MARKUP_CTL_CHIP,
   CTUI_WM_MARKUP_CTL_KIND = 0x0f, /* the bits the kind takes */
   CTUI_WM_MARKUP_CTL_ON = 0x10,   /* checked */
   CTUI_WM_MARKUP_CTL_OFF = 0x20,  /* disabled */
@@ -149,6 +152,20 @@ typedef struct {
  * freed first): 0, or -1 without memory (out empty) */
 int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
                           CTUI_WM_MARKUP_LINES *out);
+
+/* how a layout goes (flags) */
+enum {
+  /* controls are drawn under the text (the look, in kitty): a box
+   * bordered all round whose content is one line -- a badge, a tag, a
+   * bordered "Sign in" -- is that one line between two edge columns ("│",
+   * CTUI_WM_MARKUP_CTL_EDGE), its runs a CTUI_WM_MARKUP_CTL_CHIP, the
+   * frame drawn under it; without, three lines of box drawing */
+  CTUI_WM_MARKUP_LAYOUT_CHIPS = 1,
+};
+
+/* ctui_wm_markup_layout() with flags (CTUI_WM_MARKUP_LAYOUT_*) */
+int ctui_wm_markup_layout_as(const CTUI_WM_MARKUP *m, int width, int flags,
+                             CTUI_WM_MARKUP_LINES *out);
 void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l);
 
 /* the line the anchor id (a URL's fragment, without its '#'; %XX decoded

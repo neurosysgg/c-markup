@@ -88,6 +88,11 @@ void ctui_wm_markup_run_add(MU_OUT *o, const char *s, size_t n, int role,
   run_span(o, s, n, role, attr, 0, link, -1, 0);
 }
 
+void ctui_wm_markup_run_ctl(MU_OUT *o, const char *s, size_t n, int role,
+                            int ctl) {
+  run_span(o, s, n, role, 0, 0, -1, -1, ctl);
+}
+
 void ctui_wm_markup_repeat(MU_OUT *o, const char *s, int times, int role) {
   for (int i = 0; i < times; i++) {
     ctui_wm_markup_run_add(o, s, strlen(s), role, 0, -1);
@@ -96,11 +101,16 @@ void ctui_wm_markup_repeat(MU_OUT *o, const char *s, int times, int role) {
 
 /* src's line li appended to dst's last line */
 void ctui_wm_markup_copy_line(MU_OUT *dst, const MU_OUT *src, int li) {
+  ctui_wm_markup_copy_line_as(dst, src, li, 0);
+}
+
+void ctui_wm_markup_copy_line_as(MU_OUT *dst, const MU_OUT *src, int li,
+                                 int ctl) {
   const CTUI_WM_MARKUP_LINE *l = &src->lines[li];
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
     const CTUI_WM_MARKUP_RUN *x = &src->runs[r];
     run_span(dst, src->text.s + x->off, x->len, x->role, x->attr, x->hue,
-             x->link, x->span, x->ctl | x->ctl_id << 8);
+             x->link, x->span, ctl ? ctl : x->ctl | x->ctl_id << 8);
   }
   if (dst->nlines && l->fill) {
     dst->lines[dst->nlines - 1].fill = l->fill;
@@ -169,11 +179,19 @@ typedef struct {
   MU_OUT *o;
   int width, col;
   const MU_SPAN *space; /* a space seen since the last word, its style */
+  const MU_SPAN *glued; /* a chip's right edge, what follows not yet seen */
   SEG *seg;
   int nseg, seg_cap, word_w;
 } WRAP;
 
 #define CTL(sp) ((sp)->ctl | (sp)->ctl_id << 8)
+
+/* a and b are the same inline chip's */
+static int same_chip(const MU_SPAN *a, const MU_SPAN *b) {
+  return a && b && a->ctl_id == b->ctl_id &&
+         (a->ctl & CTUI_WM_MARKUP_CTL_KIND) == CTUI_WM_MARKUP_CTL_CHIP &&
+         (b->ctl & CTUI_WM_MARKUP_CTL_KIND) == CTUI_WM_MARKUP_CTL_CHIP;
+}
 
 static void seg_emit(WRAP *w, const SEG *g) {
   int32_t span = (int32_t)(g->sp - w->spans);
@@ -272,6 +290,28 @@ static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
       w.col = 0;
       w.space = NULL;
       continue;
+    }
+    if ((sp->ctl & (CTUI_WM_MARKUP_CTL_KIND | CTUI_WM_MARKUP_CTL_EDGE)) ==
+        (CTUI_WM_MARKUP_CTL_CHIP | CTUI_WM_MARKUP_CTL_EDGE)) {
+      /* an inline chip's edge: only round a drawn frame, which a word
+       * glued to it would touch -- a space between them there */
+      if (!L->chips) {
+        continue;
+      }
+      const SEG *last = w.nseg ? &w.seg[w.nseg - 1] : NULL;
+      if (last && !same_chip(last->sp, sp)) {
+        word_flush(&w);
+        w.space = w.col > 0 ? sp : NULL;
+      } else if (last) {
+        w.glued = sp; /* its right edge */
+      }
+    } else if (w.glued && sp->len && !same_chip(sp, w.glued) &&
+               L->m->text.s[sp->off] != ' ') {
+      word_flush(&w);
+      w.space = w.col > 0 ? w.glued : NULL;
+    }
+    if (sp->len && !same_chip(sp, w.glued)) {
+      w.glued = NULL;
     }
     const char *s = L->m->text.s + sp->off;
     size_t k = 0;
@@ -877,9 +917,18 @@ int ctui_wm_markup_anchor_line(const CTUI_WM_MARKUP_LINES *l, const char *id) {
 
 int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
                           CTUI_WM_MARKUP_LINES *out) {
+  return ctui_wm_markup_layout_as(m, width, 0, out);
+}
+
+int ctui_wm_markup_layout_as(const CTUI_WM_MARKUP *m, int width, int flags,
+                             CTUI_WM_MARKUP_LINES *out) {
   ctui_wm_markup_lines_free(out);
   MU_MEMO memo = {0};
-  MU_LAY L = {.m = m, .memo = &memo};
+  int chip_id = 0;
+  MU_LAY L = {.m = m,
+              .memo = &memo,
+              .chips = flags & CTUI_WM_MARKUP_LAYOUT_CHIPS,
+              .chip_id = &chip_id};
   MU_OUT o = {0};
   ctui_wm_buf_add(&o.text, "", 0);
   ctui_wm_markup_blocks(&L, &o, m->root, width, 0);
