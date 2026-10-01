@@ -82,9 +82,10 @@ struct MU_NODE {
 typedef struct {
   uint32_t off, len; /* in the document's text */
   uint8_t role, attr;
-  int16_t link; /* -1 none */
-  uint8_t brk;  /* a hard line break (no text) */
-  uint8_t hue;  /* CTUI_WM_CSS_HUE_* (html.c's) */
+  int16_t link;        /* -1 none */
+  uint8_t brk;         /* a hard line break (no text) */
+  uint8_t hue;         /* CTUI_WM_CSS_HUE_* (html.c's) */
+  uint8_t ctl, ctl_id; /* a form control's (CTUI_WM_MARKUP_RUN's) */
 } MU_SPAN;
 
 typedef struct {
@@ -111,6 +112,9 @@ struct CTUI_WM_MARKUP {
   int *anchor_set;
   int anchor_set_cap;
   int nojoin; /* the next span starts anew (an anchor is before it) */
+  /* the form control the spans added now are part of (html.c's):
+   * CTUI_WM_MARKUP_CTL_* bits, 0 none, and its number */
+  int ctl, ctl_id;
   /* HTML: the element tree it was made from, and each node's first span
    * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1
    * for nodes not shown) */

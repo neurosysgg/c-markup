@@ -544,6 +544,9 @@ static void unsized(CTUI_WM_CSS_BOX *b, int item) {
   }
 }
 
+/* a button's label longer than this (bytes) is something else in one */
+#define BUTTON_LABEL 48
+
 /* what the walk draws as a control: brackets stand for its border */
 static const char *const controls[] = {"button", "input", "select", "textarea",
                                        NULL};
@@ -693,7 +696,17 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       if (!h->space && h->leaf) {
         ctui_wm_markup_html_add(h, " ", 1);
       }
+      /* a label, not a card someone made a button of */
+      CTUI_WM_BUF b = {0};
+      ctui_wm_dom_text(d, e, &b, BUTTON_LABEL + 2); /* past a trimmed space */
+      int kind = b.len <= BUTTON_LABEL ? CTUI_WM_MARKUP_CTL_BUTTON : 0;
+      free(b.s);
+      if (kind && ctui_wm_dom_attr(d, e, "disabled")) {
+        kind |= CTUI_WM_MARKUP_CTL_OFF;
+      }
+      ctui_wm_markup_html_ctl(h, kind ? kind | CTUI_WM_MARKUP_CTL_EDGE : 0);
       ctui_wm_markup_html_word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
+      h->m->ctl = kind;
     }
     if (kind == BOX_NONE && st->display == CTUI_WM_CSS_INLINE) {
       spacer(h, &h->st->box[e], CTUI_WM_CSS_LEFT);
@@ -710,7 +723,11 @@ static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     h->css_hue = h->st->el[e].hue;
     generated(h, h->st->el[e].after);
     if (!strcmp(nm, "button")) {
+      if (h->m->ctl) {
+        h->m->ctl |= CTUI_WM_MARKUP_CTL_EDGE;
+      }
       ctui_wm_markup_html_word(h, " ]", 2, CTUI_WM_MARKUP_MARK);
+      h->m->ctl = 0;
     }
     if (!h->box[e] && h->st->el[e].display == CTUI_WM_CSS_INLINE &&
         !(mode & (W_BLOCK | W_NOTAG))) {

@@ -763,14 +763,80 @@ static void test_css(void) {
                    "bold by a style attribute, and a <b> made normal");
 }
 
+/* form controls' runs say what they are, for a view that draws them:
+ * their kind, checked / disabled, the edges their text stands for, which
+ * control (two in a row differ); never broken across lines */
+static void test_control_runs(void) {
+  html(
+      "<p><input placeholder=Find size=5><button>Go</button><button>Two</button>"
+      "<input type=checkbox checked disabled><select><option>a</select>"
+      "<button><b>bold</b> label</button></p>",
+      80);
+  const CTUI_WM_MARKUP_RUN *find = run_of(0, "Find"), *go = run_of(0, "Go"),
+                           *two = run_of(0, "Two"), *chk = run_of(0, "☑"),
+                           *arrow = run_of(0, "▾"), *bold = run_of(0, "bold"),
+                           *label = run_of(0, " label");
+  CTUI_TEST_ASSERT(!strcmp(line(0), "[ Find… ] [ Go ] [ Two ] ☑ [ a ▾ ] "
+                                    "[ bold label ]"),
+                   "the text as before: %s", line(0));
+  CTUI_TEST_ASSERT(find->ctl == CTUI_WM_MARKUP_CTL_FIELD &&
+                       find->role == CTUI_WM_MARKUP_DIM &&
+                       run_of(0, "[ ")->ctl ==
+                           (CTUI_WM_MARKUP_CTL_FIELD | CTUI_WM_MARKUP_CTL_EDGE),
+                   "a field: its placeholder in it, \"[ \" its edge");
+  CTUI_TEST_ASSERT(go->ctl == CTUI_WM_MARKUP_CTL_BUTTON &&
+                       two->ctl == CTUI_WM_MARKUP_CTL_BUTTON &&
+                       go->ctl_id != two->ctl_id && go->ctl_id != find->ctl_id,
+                   "two buttons in a row: two controls");
+  CTUI_TEST_ASSERT(chk->ctl ==
+                           (CTUI_WM_MARKUP_CTL_CHECK | CTUI_WM_MARKUP_CTL_ON |
+                            CTUI_WM_MARKUP_CTL_OFF | CTUI_WM_MARKUP_CTL_EDGE) &&
+                       chk->len == strlen("☑ "),
+                   "a checked, disabled box: all edge, its space with it");
+  CTUI_TEST_ASSERT(
+      arrow->ctl == (CTUI_WM_MARKUP_CTL_SELECT | CTUI_WM_MARKUP_CTL_EDGE) &&
+          run_of(0, "a")->ctl,
+      "a drop-down: \" ▾ ]\" its edge");
+  CTUI_TEST_ASSERT(bold->ctl == CTUI_WM_MARKUP_CTL_BUTTON &&
+                       bold->attr == CTUI_ATTR_BOLD &&
+                       label->ctl == CTUI_WM_MARKUP_CTL_BUTTON &&
+                       bold->ctl_id == label->ctl_id,
+                   "a button's styled label: one control in two runs");
+  html("<p>Some words <button>A long label</button></p>", 20);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "Some words") &&
+                       !strcmp(line(1), "[ A long label ]") &&
+                       run_of(0, "Some")->ctl == 0,
+                   "a control wraps whole: %s / %s", line(0), line(1));
+  html("<p>x <button>a heading inside, then a whole paragraph of text far "
+       "longer than a label</button></p>",
+       200);
+  CTUI_TEST_ASSERT(run_of(0, "heading")->ctl == 0 && run_of(0, "[ ")->ctl == 0,
+                   "a card made a button: text in brackets, no control");
+  html("<p><input value=x> <input value='rust async' size=4> "
+       "<textarea cols=3>abc</textarea><textarea cols=3>abcd</textarea></p>",
+       80);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "[ x                    ] [ rus… ] [ abc ] "
+                                    "[ ab… ]"),
+                   "fields as wide as size= / cols= says (20 without), "
+                   "longer text cut: %s",
+                   line(0));
+  CTUI_TEST_ASSERT(run_of(0, "x  ")->ctl == CTUI_WM_MARKUP_CTL_FIELD,
+                   "the padding is the field's");
+  html("<p>a <input type=checkbox>b</p>", 20);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "a ☐ b"), "a box's space is its own: %s",
+                   line(0));
+}
+
 /* w0: what HTML has beyond text -- form controls, details, sup/sub,
  * mark, media as link lines, an svg's title */
 static void test_w0(void) {
   int n =
-      html("<form><input type=search placeholder=Search><input type=hidden "
+      html("<form><input type=search placeholder=Search size=7><input "
+           "type=hidden "
            "value=x><input type=checkbox checked><input type=radio>"
            "<select><option>One<option selected>Two</select><button>Go</button>"
-           "<input type=submit value=Send><input type=password value=pw></form>"
+           "<input type=submit value=Send><input type=password value=pw size=4>"
+           "</form>"
            "<details><summary>More</summary><p>hidden</p>loose</details>"
            "<details open><summary>Open</summary><p>shown</p></details>"
            "<p>mc<sup>2</sup> H<sub>2</sub>O ref<sup>[1]</sup></p>"
@@ -1024,6 +1090,7 @@ int main(void) {
   test_reader();
   test_css();
   test_w0();
+  test_control_runs();
   test_w2();
   test_fuzzed();
   test_view();

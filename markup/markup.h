@@ -82,7 +82,27 @@ enum {
   CTUI_WM_MARKUP_CYAN,
   CTUI_WM_MARKUP_BLUE,
   CTUI_WM_MARKUP_MAGENTA,
+  /* a form control's label where the view draws the control (its
+   * controls): on the face or in the field */
+  CTUI_WM_MARKUP_CONTROL,
   CTUI_WM_MARKUP_ROLES
+};
+
+/* a run that is part of a page's form control (a run's ctl): its kind,
+ * which a view drawing controls (the look, in kitty) draws under it */
+enum {
+  CTUI_WM_MARKUP_CTL_NONE = 0,
+  CTUI_WM_MARKUP_CTL_BUTTON, /* a button, a submit / file input */
+  CTUI_WM_MARKUP_CTL_FIELD,  /* a text input, a textarea */
+  CTUI_WM_MARKUP_CTL_SELECT,
+  CTUI_WM_MARKUP_CTL_CHECK,
+  CTUI_WM_MARKUP_CTL_RADIO,
+  CTUI_WM_MARKUP_CTL_KIND = 0x0f, /* the bits the kind takes */
+  CTUI_WM_MARKUP_CTL_ON = 0x10,   /* checked */
+  CTUI_WM_MARKUP_CTL_OFF = 0x20,  /* disabled */
+  /* text that stands for the drawn one's edge -- "[ ", " ▾ ]", ☐, "( )":
+   * blank where it is drawn */
+  CTUI_WM_MARKUP_CTL_EDGE = 0x40,
 };
 
 typedef struct {
@@ -92,9 +112,11 @@ typedef struct {
   /* what the page's CSS colour says (CTUI_WM_CSS_HUE_*, 0 none): the
    * view draws text and code in its role's colour (HUE_DIM: DIM's) */
   uint8_t hue;
-  int16_t link; /* index into links, -1 = none */
-  int32_t span; /* the last of the model's spans it shows (anchors
-                 * find their line by it), -1 = drawn by the layout */
+  uint8_t ctl;    /* CTUI_WM_MARKUP_CTL_* bits, 0 = none */
+  uint8_t ctl_id; /* which control: two in a row differ */
+  int16_t link;   /* index into links, -1 = none */
+  int32_t span;   /* the last of the model's spans it shows (anchors
+                   * find their line by it), -1 = drawn by the layout */
 } CTUI_WM_MARKUP_RUN;
 
 typedef struct {

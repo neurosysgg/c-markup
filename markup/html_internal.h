@@ -25,10 +25,10 @@ typedef struct {
   int css_hue; /* the text's colour, CTUI_WM_CSS_HUE_* */
   int mono;
   int preline;
-  int role;     /* a role the next text takes over all (-1 none) */
-  int marking;  /* open <mark>s */
-  int sup, sub; /* open <sup>s, <sub>s */
-  int align;    /* the text's text-align (CTUI_WM_CSS_ALIGN_*) */
+  int role;      /* a role the next text takes over all (-1 none) */
+  int marking;   /* open <mark>s */
+  int sup, sub;  /* open <sup>s, <sub>s */
+  int align;     /* the text's text-align (CTUI_WM_CSS_ALIGN_*) */
   MU_NODE **box; /* per element: the box node pushed for it, or NULL */
   int gap;       /* an inline element's right padding ended: a space before
                   * the next text, unless it's punctuation */
@@ -42,6 +42,9 @@ void ctui_wm_markup_html_add(MU_HTML *h, const char *s, size_t n);
 void ctui_wm_markup_html_text(MU_HTML *h, const char *s, size_t n);
 /* s as its own words: a control's or a placeholder's, in role */
 void ctui_wm_markup_html_word(MU_HTML *h, const char *s, size_t n, int role);
+/* the spans added from now on are part of a new form control
+ * (CTUI_WM_MARKUP_CTL_* bits), or of none (0) */
+void ctui_wm_markup_html_ctl(MU_HTML *h, int ctl);
 /* an element drawn as a whole, its children not walked (a form control,
  * a video, an svg's title): 1 if e is one */
 int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e);
