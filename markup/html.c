@@ -1150,6 +1150,74 @@ static void el_text(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
 /* d's nodes under root, in document order, as the tags and text they
  * were (as their computed styles say, with them); span (d's size x 2, or
  * NULL) gets each element's first span and the one after its last */
+/* a is inside e (or is it) */
+static int within(const CTUI_WM_DOM *d, int a, int e) {
+  for (; a > 0; a = d->nodes[a].parent) {
+    if (a == e) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* the hidden list e, a drop-down (CTUI_WM_CSS_STYLE.dropdown), as the
+ * menu of the link before it in its parent: its links' text and href,
+ * <hr>s as lines between them */
+static void dropdown(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  int owner = h->last_link;
+  CTUI_WM_MARKUP *m = h->m;
+  if (owner < 0 || !within(d, h->last_a, d->nodes[e].parent) ||
+      ctui_wm_markup_menu_of(m, owner)) {
+    return;
+  }
+  CTUI_WM_MARKUP_MENU menu = {.link = owner};
+  CTUI_WM_MARKUP_MENU_ITEM items[CTUI_WM_MARKUP_MENU_ITEMS];
+  for (int k = ctui_wm_dom_next(d, e, e, 0);
+       k >= 0 && menu.nitems < CTUI_WM_MARKUP_MENU_ITEMS;
+       k = ctui_wm_dom_next(d, k, e, 0)) {
+    if (d->nodes[k].type != CTUI_WM_DOM_ELEM) {
+      continue;
+    }
+    const char *nm = ctui_wm_dom_name(d, k);
+    const char *href = ctui_wm_dom_attr(d, k, "href");
+    if (!strcmp(nm, "hr") && menu.nitems && items[menu.nitems - 1].label) {
+      items[menu.nitems++] = (CTUI_WM_MARKUP_MENU_ITEM){0};
+    } else if (!strcmp(nm, "a") && href && *href) {
+      CTUI_WM_BUF b = {0};
+      ctui_wm_dom_text(d, k, &b, 158);
+      char *label = b.s && b.len ? b.s : strdup(href);
+      if (b.s && !b.len) {
+        free(b.s);
+      }
+      char *u = strdup(href);
+      if (!label || !u) {
+        free(label);
+        free(u);
+        continue;
+      }
+      items[menu.nitems++] = (CTUI_WM_MARKUP_MENU_ITEM){label, u};
+    }
+  }
+  while (menu.nitems && !items[menu.nitems - 1].label) {
+    menu.nitems--; /* no line last */
+  }
+  CTUI_WM_MARKUP_MENU *g =
+      menu.nitems ? realloc(m->menus, sizeof *g * (size_t)(m->nmenus + 1))
+                  : NULL;
+  menu.items = g ? malloc(sizeof *menu.items * (size_t)menu.nitems) : NULL;
+  if (!menu.items) {
+    m->menus = g ? g : m->menus;
+    for (int i = 0; i < menu.nitems; i++) {
+      free(items[i].label);
+      free(items[i].href);
+    }
+    return;
+  }
+  memcpy(menu.items, items, sizeof *menu.items * (size_t)menu.nitems);
+  m->menus = g;
+  m->menus[m->nmenus++] = menu;
+}
+
 static void walk(MU_HTML *h, const CTUI_WM_DOM *d, int root, int32_t *span) {
   int e = d->nodes[root].first;
   while (e >= 0) {
@@ -1159,12 +1227,20 @@ static void walk(MU_HTML *h, const CTUI_WM_DOM *d, int root, int32_t *span) {
       el_text(h, d, e);
     } else if (n->type == CTUI_WM_DOM_ELEM) {
       int mode = walk_mode(h, d, e);
+      if ((mode & W_SKIP) && h->st && h->st->el[e].dropdown) {
+        dropdown(h, d, e);
+      }
       if (!(mode & W_SKIP)) {
         h->m->nojoin = 1;
         if (span) {
           span[e * 2] = h->m->nspans;
         }
+        int links = h->m->nlinks;
         el_open(h, d, e, mode);
+        if (h->m->nlinks > links && h->link >= 0) {
+          h->last_a = e;
+          h->last_link = h->link;
+        }
         into = n->first >= 0;
         if (h->st && !h->st->el[e].hidden &&
             ctui_wm_markup_html_replaced(h, d, e)) {
@@ -1219,7 +1295,9 @@ static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
                .space = 1,
                .role = -1,
                .pend = -1,
-               .img = -1};
+               .img = -1,
+               .last_a = -1,
+               .last_link = -1};
   /* its styles: the page's <style>s and linked sheets, style attributes,
    * HTML's own */
   CTUI_WM_CSS_SHEET **sheets = NULL;

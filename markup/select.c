@@ -55,7 +55,38 @@ enum {
   PC_OPEN,
   PC_CONTAINS,
   PC_ALWAYS,
+  PC_HOVER, /* :hover, :focus, :focus-within: only while assumed */
 };
+
+/* :hover and :focus match while this is set (the cascade looking for
+ * what a page shows under the pointer) */
+static int g_hover;
+
+void ctui_wm_css_assume_hover(int on) { g_hover = on; }
+
+static int sel_hover(const CTUI_WM_CSS_SEL *sel);
+
+int ctui_wm_css_complex_hover(const SEL_COMPLEX *x) {
+  for (int c = 0; c < x->nc; c++) {
+    for (int k = 0; k < x->c[c].ns; k++) {
+      const SEL_SIMPLE *sp = &x->c[c].s[k];
+      if ((sp->kind == SEL_PSEUDO && sp->pc == PC_HOVER) ||
+          (sp->sub && sel_hover(sp->sub))) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static int sel_hover(const CTUI_WM_CSS_SEL *sel) {
+  for (int i = 0; i < sel->n; i++) {
+    if (ctui_wm_css_complex_hover(&sel->x[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
 
 static const struct {
   const char *name;
@@ -82,11 +113,13 @@ static const struct {
     {"defined", PC_DEFINED},
     {"open", PC_OPEN},
     {"scope", PC_ROOT},
+    /* a pointer or a focus: what a page shows then is found by assuming
+     * them (ctui_wm_css_assume_hover()) */
+    {"hover", PC_HOVER},
+    {"focus", PC_HOVER},
+    {"focus-within", PC_HOVER},
     /* what needs a pointer, a focus, a history or a script */
-    {"hover", PC_NEVER},
     {"active", PC_NEVER},
-    {"focus", PC_NEVER},
-    {"focus-within", PC_NEVER},
     {"focus-visible", PC_NEVER},
     {"visited", PC_NEVER},
     {"target", PC_NEVER},
@@ -858,6 +891,8 @@ static int pseudo_match(const SEL_SIMPLE *s, const CTUI_WM_DOM *d, int node) {
   switch (s->pc) {
   case PC_NEVER:
     return 0;
+  case PC_HOVER:
+    return g_hover;
   case PC_ALWAYS:
     return 1;
   case PC_ROOT:

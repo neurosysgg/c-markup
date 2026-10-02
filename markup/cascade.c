@@ -142,7 +142,7 @@ static int index_rules(CX *c, CTUI_WM_CSS_SHEET *const *sheets, int nsheets) {
   for (int s = 0; s < nsheets; s++) {
     total += sheets[s] ? sheets[s]->nrules : 0;
   }
-  c->ir = malloc(sizeof *c->ir * (size_t)(total ? total : 1));
+  c->ir = calloc((size_t)(total ? total : 1), sizeof *c->ir);
   c->nb = 64;
   while (c->nb < total * 2) {
     c->nb *= 2;
@@ -1044,6 +1044,59 @@ static void cx_free(CX *c) {
   free(c->blocks);
 }
 
+/* a rule shows what it matches: display other than none, visibility
+ * visible, opacity above 0 */
+static int shows(const IR *ir) {
+  for (uint32_t k = 0; k < ir->r->ndecl; k++) {
+    const CSS_DECL *dl = &ir->sh->decls[ir->r->decl + k];
+    const char *v = ir->sh->pool.s + dl->value;
+    if ((dl->prop == P_DISPLAY && !kw(v, "none")) ||
+        (dl->prop == P_VISIBILITY && kw(v, "visible")) ||
+        (dl->prop == P_OPACITY && strtod(v, NULL) > 0)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* the page's menus that drop down on hover: an element gone (or
+ * invisible) whose parent isn't, which a rule of the page's needing
+ * :hover / :focus shows
+ * (".nav li:hover > ul {display: block}") -- matched with those assumed */
+static void dropdowns(CX *c, CTUI_WM_CSS_STYLES *out) {
+  const CTUI_WM_DOM *d = c->d;
+  int *hov = NULL, n = 0;
+  for (int i = 0; i < c->nir; i++) {
+    const IR *ir = &c->ir[i];
+    if (ir->origin && ir->r->x->pe == PE_NONE &&
+        ctui_wm_css_complex_hover(ir->r->x) && shows(ir)) {
+      int *g = realloc(hov, sizeof *g * (size_t)(n + 1));
+      if (!g) {
+        break;
+      }
+      hov = g;
+      hov[n++] = i;
+    }
+  }
+  ctui_wm_css_assume_hover(1);
+  for (int e = 1; n && e < d->nnodes; e++) {
+    const CTUI_WM_DOM_NODE *x = &d->nodes[e];
+    const CTUI_WM_CSS_STYLE *ps = &out->el[x->parent];
+    if (x->type != CTUI_WM_DOM_ELEM || ps->gone || ps->hidden ||
+        (!out->el[e].gone && !out->el[e].hidden)) {
+      continue;
+    }
+    for (int k = 0; k < n && !out->el[e].dropdown; k++) {
+      out->el[e].dropdown =
+          (uint8_t)ctui_wm_css_complex_match(c->ir[hov[k]].r->x, d, e);
+    }
+    /* an invisible one is out of the text too: it drops down */
+    out->el[e].gone |= out->el[e].dropdown;
+  }
+  ctui_wm_css_assume_hover(0);
+  free(hov);
+}
+
 int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
                         int nsheets, const CTUI_WM_CSS_MEDIA *media,
                         CTUI_WM_CSS_STYLES *out) {
@@ -1110,6 +1163,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     }
   }
   hues(d, out);
+  dropdowns(&c, out);
   ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - cascade: %d nodes, %d rules @ tick %d\n",
             d->nnodes, c.nir, ctui_tick_advance());
   free(all);

@@ -87,6 +87,29 @@ int ctui_wm_markup_images(const CTUI_WM_MARKUP *m,
  * layouts from now on */
 void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h);
 
+/* a page's CSS-only menu: a list its CSS hides until the pointer is over
+ * (or the focus in) what it's in -- ".nav li:hover > ul" -- dropped down
+ * from the link before it there (a 90s browser's drop-down) */
+typedef struct {
+  char *label; /* the link's text; NULL: a line between items (<hr>) */
+  char *href;  /* as written */
+} CTUI_WM_MARKUP_MENU_ITEM;
+
+typedef struct {
+  int link; /* the link it drops from (its index) */
+  CTUI_WM_MARKUP_MENU_ITEM *items;
+  int nitems;
+} CTUI_WM_MARKUP_MENU;
+
+#define CTUI_WM_MARKUP_MENU_ITEMS 48
+
+/* m's menus (*out the model's): how many */
+int ctui_wm_markup_menus(const CTUI_WM_MARKUP *m,
+                         const CTUI_WM_MARKUP_MENU **out);
+/* the menu dropping from link, NULL none */
+const CTUI_WM_MARKUP_MENU *ctui_wm_markup_menu_of(const CTUI_WM_MARKUP *m,
+                                                  int link);
+
 /* what a run is, for its colours (the view maps each to a cell) */
 enum {
   CTUI_WM_MARKUP_TEXT = 0,

@@ -1974,8 +1974,44 @@ static void test_blink_marquee(void) {
   ctui_compositor_free(comp);
 }
 
+/* a page's CSS-only menu: the list under the link it drops from */
+static void test_page_menus(void) {
+  const char *page =
+      "<style>.nav ul {display:none} .nav li:hover > ul {display:block}"
+      "</style><ul class=nav><li><a href=#t><b>Content</b></a><ul>"
+      "<li><a href=/a>Weekly &amp; more</a><li><hr><li><a href=/b> B </a>"
+      "<li><a>no href</a><li><a href=/c><img alt=pic></a><li><hr></ul>"
+      "<li><a href=/x>X</a><ul><li>no links</ul></ul><p><a href=/y>y</a>";
+  CTUI_WM_MARKUP *m = ctui_wm_markup_html(page, strlen(page));
+  const CTUI_WM_MARKUP_MENU *mn;
+  int n = ctui_wm_markup_menus(m, &mn);
+  CTUI_TEST_ASSERT(n == 1 && mn[0].link == 0 &&
+                       ctui_wm_markup_menu_of(m, 0) == &mn[0] &&
+                       !ctui_wm_markup_menu_of(m, 1),
+                   "one menu, from link 0 (\"Content\"; X's has no links) "
+                   "(%d)",
+                   n);
+  if (n == 1) {
+    const CTUI_WM_MARKUP_MENU_ITEM *it = mn[0].items;
+    CTUI_TEST_ASSERT(
+        mn[0].nitems == 4 && !strcmp(it[0].label, "Weekly & more") &&
+            !strcmp(it[0].href, "/a") && !it[1].label &&
+            !strcmp(it[2].label, "B") && !strcmp(it[3].label, "/c") &&
+            !strcmp(it[3].href, "/c"),
+        "its items: text and href, an <hr> a line, no line "
+        "last, a link without text its href (%d)",
+        mn[0].nitems);
+  }
+  ctui_wm_markup_layout(m, 40, &g_l);
+  CTUI_TEST_ASSERT(g_l.nlinks == 3 && !strcmp(g_l.links[2], "/y"),
+                   "the menu's links aren't the page's (%d)", g_l.nlinks);
+  ctui_wm_markup_lines_free(&g_l);
+  ctui_wm_markup_free(m);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_page_menus();
   test_blink_marquee();
   test_tall_inline();
   test_md_pictures();

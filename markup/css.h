@@ -121,11 +121,14 @@ enum {
 #define CTUI_WM_CSS_ATTR_BLINK 0x80
 
 typedef struct {
-  uint8_t display;   /* CTUI_WM_CSS_* above */
-  uint8_t gone;      /* not shown at all: display none, or hidden the ways
-                      * pages hide things from sight but not from screen
-                      * readers (off-screen, clipped to nothing, 1 px or no
-                      * height with overflow hidden), opacity 0 */
+  uint8_t display; /* CTUI_WM_CSS_* above */
+  uint8_t gone;    /* not shown at all: display none, or hidden the ways
+                    * pages hide things from sight but not from screen
+                    * readers (off-screen, clipped to nothing, 1 px or no
+                    * height with overflow hidden), opacity 0 */
+  /* gone, but a page's rule needing :hover / :focus(-within) shows it:
+   * a menu that drops down from its parent (a CSS-only one) */
+  uint8_t dropdown;
   uint8_t hidden;    /* visibility: hidden / collapse (inherited) */
   uint8_t ws;        /* white-space (inherited) */
   uint8_t transform; /* text-transform (inherited) */

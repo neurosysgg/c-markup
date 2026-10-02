@@ -96,6 +96,14 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
   for (int i = 0; i < m->nimages; i++) {
     free(m->images[i].src);
   }
+  for (int i = 0; i < m->nmenus; i++) {
+    for (int k = 0; k < m->menus[i].nitems; k++) {
+      free(m->menus[i].items[k].label);
+      free(m->menus[i].items[k].href);
+    }
+    free(m->menus[i].items);
+  }
+  free(m->menus);
   free(m->images);
   free(m);
 }
@@ -138,6 +146,22 @@ int ctui_wm_markup_image(CTUI_WM_MARKUP *m, const char *src, size_t n) {
   }
   m->images[m->nimages] = (CTUI_WM_MARKUP_IMAGE){.src = s};
   return m->nimages++;
+}
+
+int ctui_wm_markup_menus(const CTUI_WM_MARKUP *m,
+                         const CTUI_WM_MARKUP_MENU **out) {
+  *out = m->menus;
+  return m->nmenus;
+}
+
+const CTUI_WM_MARKUP_MENU *ctui_wm_markup_menu_of(const CTUI_WM_MARKUP *m,
+                                                  int link) {
+  for (int i = 0; link >= 0 && i < m->nmenus; i++) {
+    if (m->menus[i].link == link) {
+      return &m->menus[i];
+    }
+  }
+  return NULL;
 }
 
 int ctui_wm_markup_images(const CTUI_WM_MARKUP *m,

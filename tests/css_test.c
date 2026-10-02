@@ -1045,8 +1045,37 @@ static void test_n4(void) {
   CTUI_TEST_ASSERT(st->panel == CTUI_WM_CSS_PANEL_NONE, "the paper's: none");
 }
 
+/* a page's CSS-only menus: what a :hover rule shows, found with it
+ * assumed; :hover itself still matches nothing */
+static void test_dropdowns(void) {
+  const char *html = "<ul class=nav><li><a href=#>Menu</a><ul id=m><li>"
+                     "<a href=/a>A</a></ul></li></ul><div id=gone></div>"
+                     "<p id=v><span id=s>s</span></p>";
+  const char *css = ".nav ul {display: none} .nav li:hover > ul {display: "
+                    "block} #gone {display: none} #s {visibility: hidden} "
+                    "p:focus-within #s {visibility: visible} "
+                    "a:hover {color: red}";
+  const CTUI_WM_CSS_STYLE *m = styled(html, css, 640, "#m");
+  CTUI_TEST_ASSERT(m->gone && m->dropdown,
+                   "a list shown by li:hover: gone, a drop-down");
+  CTUI_TEST_ASSERT(!styled(html, css, 640, "#gone")->dropdown,
+                   "one nothing shows: not one");
+  CTUI_TEST_ASSERT(styled(html, css, 640, "#s")->dropdown,
+                   ":focus-within and visibility: visible count too");
+  CTUI_TEST_ASSERT(styled(html, css, 640, "a")->color != 0xff0000,
+                   "a:hover's colour isn't the link's");
+  CTUI_TEST_ASSERT(!sel("li:hover") || !strcmp(sel("li:hover"), ""),
+                   "a selector query: :hover matches nothing ('%s')",
+                   sel("li:hover"));
+  const char *nested = "<ul class=nav><li><a href=#>M</a><ul><li><a>x</a>"
+                       "<ul id=deep><li>y</ul></ul></ul>";
+  CTUI_TEST_ASSERT(!styled(nested, css, 640, "#deep")->dropdown,
+                   "inside a drop-down (its parent gone): not another");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_dropdowns();
   test_tree();
   test_select();
   test_path();

@@ -148,6 +148,8 @@ struct CTUI_WM_MARKUP {
    * (-1 none) */
   CTUI_WM_MARKUP_IMAGE *images;
   int nimages, images_cap, img;
+  CTUI_WM_MARKUP_MENU *menus;
+  int nmenus;
   /* HTML: the element tree it was made from, and each node's first span
    * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1
    * for nodes not shown) */

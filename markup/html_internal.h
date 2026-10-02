@@ -39,6 +39,7 @@ typedef struct {
   int legend;  /* a fieldset's legend open, its leaf not made yet */
   int img;     /* the picture the <img> just read made, -1 none */
   int marquee; /* in a <marquee>: its CTUI_WM_MARKUP_MARQUEE_*, 0 none */
+  int last_a, last_link; /* the last <a> made a link (element, link) */
 } MU_HTML;
 
 /* s[0..n) as text of the open leaf (one made where there's none), in the

@@ -120,6 +120,11 @@ struct CTUI_WM_CSS_SEL {
 /* one complex selector of a list, matched on node: 1 if it does */
 int ctui_wm_css_complex_match(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
                               int node);
+/* :hover / :focus / :focus-within match everything while on (off: never;
+ * the cascade's, single-threaded) */
+void ctui_wm_css_assume_hover(int on);
+/* x needs one of them somewhere (in :is(), :not(), ... too) */
+int ctui_wm_css_complex_hover(const SEL_COMPLEX *x);
 /* a selector list parsed from lx up to (not with) a token of type stop
  * (CSS_EOF, CSS_LBRACE, CSS_RPAREN); relative: :has()'s, each may start
  * with a combinator. NULL with err filled on a mistake */
