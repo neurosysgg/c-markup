@@ -1242,10 +1242,13 @@ static void test_frames(void) {
   g = frame_of(CTUI_WM_CSS_BORDER_SOLID, 2);
   CTUI_TEST_ASSERT(f && g && g_l.nframes == 4 && f->col == 0 && f->cols == 7 &&
                        f->sides == 0xf &&
-                       f->flush == CTUI_WM_MARKUP_FLUSH_ROWS && g->first == 2 &&
+                       f->flush == CTUI_WM_MARKUP_FLUSH_ROWS && f->first == 0 &&
+                       g->first == 1 && g_l.nlines == 2 &&
                        g->sides == (0xf & ~(1 << CTUI_WM_CSS_TOP)),
                    "collapsed: a flat line round each cell, shared through "
-                   "the bars' columns, the next row's top its row above's");
+                   "the bars' columns, the next row's top its row above's; "
+                   "no blank rows above and below (%d lines)",
+                   g_l.nlines);
 
   html_as("<div style='border:2px inset;padding:0 8px'>one<br>two</div>", 20,
           F);

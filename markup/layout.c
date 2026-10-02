@@ -1104,7 +1104,12 @@ static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   const char *bar = framed ? " " : "│";
   int bar_role = framed ? CTUI_WM_MARKUP_TEXT : CTUI_WM_MARKUP_MARK;
   int top = o->nlines, mark = o->nframes;
-  border(L, o, w, ncols, "┌", "┬", "┐");
+  /* collapsed and drawn: the cells' own lines are its edges, flush on
+   * their rows -- no rows above and below for them */
+  int edge_rows = !(framed && n->box.collapse);
+  if (edge_rows) {
+    border(L, o, w, ncols, "┌", "┬", "┐");
+  }
   for (int r = 0; r < n->nkids; r++) {
     const MU_NODE *row = n->kids[r];
     MU_OUT cells[MU_MAX_COLS];
@@ -1160,7 +1165,9 @@ static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
       border(L, o, w, ncols, "├", "┼", "┤");
     }
   }
-  border(L, o, w, ncols, "└", "┴", "┘");
+  if (edge_rows) {
+    border(L, o, w, ncols, "└", "┴", "┘");
+  }
   if (framed && !n->box.collapse) {
     int tw = 1;
     for (int c = 0; c < ncols; c++) {
