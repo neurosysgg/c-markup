@@ -2065,6 +2065,22 @@ static void test_button_edges(void) {
                    n, text_tier);
 }
 
+/* a quiet picture (an icon's <svg>) where frames are drawn: the blank
+ * before it given back after it; the text tier as without it */
+static void test_quiet_blank(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const char *page = "<p>an <svg width=16 height=16></svg> icon, "
+                     "x<svg width=16 height=16></svg>y</p>";
+  html_as(page, 40, 0);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "an icon, xy"),
+                   "the text tier: as without them ('%s')", line(0));
+  html_as(page, 40, F);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "an    icon, x  y"),
+                   "drawn: a blank round the first, none round the second "
+                   "('%s')",
+                   line(0));
+}
+
 /* an outline: a box only where frames are drawn */
 static void test_outline_box(void) {
   const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
@@ -2082,6 +2098,7 @@ static void test_outline_box(void) {
 int main(void) {
   ctui_log_init(E_ALL);
   test_outline_box();
+  test_quiet_blank();
   test_button_edges();
   test_page_menus();
   test_blink_marquee();

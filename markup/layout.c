@@ -564,6 +564,9 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   }
   MU_OUT *o = w->o;
   int32_t span = to - 1;
+  /* a quiet picture (an icon) had its blank after it folded into the one
+   * before it: given back after it */
+  const MU_SPAN *before = im->quiet ? w->space : NULL;
   int inline_rows = rows > 1 && rows <= IMG_INLINE_ROWS && cols < w->width;
   if (rows > 1 && !inline_rows && w->col > 0) {
     ctui_wm_markup_line_new(o, 0);
@@ -603,6 +606,7 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
         o->frames[nf].img = sp->img;
       }
       w->col = col + cols;
+      w->space = before;
       return;
     }
     rows = 1; /* without memory: a line of it */
@@ -624,6 +628,8 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   if (rows > 1) {
     ctui_wm_markup_line_new(o, 0);
     w->col = 0;
+  } else {
+    w->space = before;
   }
 }
 
