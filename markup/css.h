@@ -256,6 +256,9 @@ typedef struct {
   uint8_t border_hue;  /* what border-color says (CTUI_WM_CSS_HUE_RED..,
                         * 0 nothing: a grey, none given) */
   uint32_t border_rgb; /* the colour given (0xRRGGBB | 1 << 24; 0 none) */
+  /* each side's colour as border_rgb, and what it says as border_hue */
+  uint32_t side_rgb[4];
+  uint8_t side_hue[4];
   CTUI_WM_CSS_SIZE width, min_width, max_width, basis;
   int16_t hpx;        /* height in px (a picture's size), -1 none or auto */
   uint8_t flow;       /* CTUI_WM_CSS_FLOW / FLEX_* */

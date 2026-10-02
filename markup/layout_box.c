@@ -52,6 +52,48 @@ void ctui_wm_markup_share(const int *nat, int n, int avail, int *w) {
   free(done);
 }
 
+/* the box frame o->frames[nf] split by its sides' styles and colours
+ * (CSS's per side): it keeps the first side's, each other kind of side a
+ * frame of its own over the same cells (drawn over it, no fill) */
+static void split_sides(MU_OUT *o, int nf, const CTUI_WM_CSS_BOX *b) {
+  const CTUI_WM_MARKUP_FRAME f0 = o->frames[nf];
+  int done = 0, first = 1;
+  for (int i = 0; i < 4; i++) {
+    if (!(f0.sides & (1 << i)) || (done & (1 << i))) {
+      continue;
+    }
+    int st = b->border_style[i] ? b->border_style[i] : f0.style;
+    int hue = b->side_hue[i];
+    int mask = 0;
+    for (int k = i; k < 4; k++) {
+      int sk = b->border_style[k] ? b->border_style[k] : f0.style;
+      int hk = b->side_hue[k];
+      if ((f0.sides & (1 << k)) && !(done & (1 << k)) && sk == st &&
+          hk == hue) {
+        mask |= 1 << k;
+      }
+    }
+    done |= mask;
+    if (first) {
+      o->frames[nf].sides = (uint8_t)mask;
+      o->frames[nf].style = (uint8_t)st;
+      o->frames[nf].ink = (uint8_t)hue;
+      first = 0;
+      continue;
+    }
+    int n = o->nframes;
+    ctui_wm_markup_frame(o, f0.first, f0.last, f0.col, f0.cols, st, mask, f0.px,
+                         f0.flush);
+    if (o->nframes > n) {
+      CTUI_WM_MARKUP_FRAME *g = &o->frames[n];
+      g->depth = f0.depth;
+      g->ink = (uint8_t)hue;
+      g->gap = (mask & (1 << CTUI_WM_CSS_TOP)) ? f0.gap : 0;
+      g->gap_cols = (mask & (1 << CTUI_WM_CSS_TOP)) ? f0.gap_cols : 0;
+    }
+  }
+}
+
 static void memo_put(MU_MEMO *mm, const MU_NODE *n, int w);
 
 /* n's widest line laid out unwrapped */
@@ -407,12 +449,16 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     int rest = inner - ctui_wm_markup_line_width(&sub, 0);
     spaces(o, (rest > 0 ? rest : 0) + pr + 1, CTUI_WM_MARKUP_TEXT);
     ctui_wm_markup_frames_in(o, mark);
+    int nf = o->nframes;
     ctui_wm_markup_frame(o, first, first, lead, pl + inner + pr + 2,
                          style ? style : CTUI_WM_CSS_BORDER_SOLID, 0xf, px,
                          CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
-    if (o->nframes > mark) {
-      o->frames[o->nframes - 1].fill = (uint8_t)panel;
-      o->frames[o->nframes - 1].ink = b->border_hue;
+    if (o->nframes > nf) {
+      o->frames[nf].fill = (uint8_t)panel;
+      o->frames[nf].ink = b->border_hue;
+      if (!shadow && !groove) {
+        split_sides(o, nf, b);
+      }
     }
     ctui_wm_markup_out_free(&sub);
     return;
@@ -499,15 +545,19 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                 (fb || !bb ? CTUI_WM_MARKUP_FLUSH_BOTTOM : 0) |
                 (!bl && !br ? CTUI_WM_MARKUP_FLUSH_COLS : 0);
     ctui_wm_markup_frames_in(o, mark);
+    int nf = o->nframes;
     ctui_wm_markup_frame(o, first, o->nlines - 1, lead, mid + bl + br,
                          style ? style : CTUI_WM_CSS_BORDER_SOLID, sides, px,
                          flush);
-    if (o->nframes > mark) {
-      CTUI_WM_MARKUP_FRAME *f = &o->frames[o->nframes - 1];
+    if (o->nframes > nf) {
+      CTUI_WM_MARKUP_FRAME *f = &o->frames[nf];
       f->fill = (uint8_t)panel;
       f->ink = b->border_hue;
       f->gap = (int16_t)gap;
       f->gap_cols = (int16_t)gap_cols;
+      if (!shadow && !groove) {
+        split_sides(o, nf, b);
+      }
     }
   }
   ctui_wm_markup_out_free(&sub);

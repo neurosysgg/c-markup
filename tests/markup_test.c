@@ -2119,6 +2119,35 @@ static void test_bridged_button(void) {
                    first);
 }
 
+/* a box whose sides differ (CSS's per side): a frame for each kind of
+ * side over the same cells */
+static void test_side_frames(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  html_as("<div style='border:2px solid; border-left: 6px solid blue; "
+          "border-bottom: 2px dotted'>one<br>two</div>",
+          30, F);
+  int sides = 0, frames = 0, blue = 0, dotted = 0;
+  for (int i = 0; i < g_l.nframes; i++) {
+    const CTUI_WM_MARKUP_FRAME *f = &g_l.frames[i];
+    frames++;
+    CTUI_TEST_ASSERT(!(sides & f->sides), "a side in two frames");
+    sides |= f->sides;
+    blue +=
+        f->sides == (1 << CTUI_WM_CSS_LEFT) && f->ink == CTUI_WM_CSS_HUE_BLUE;
+    dotted += f->sides == (1 << CTUI_WM_CSS_BOTTOM) &&
+              f->style == CTUI_WM_CSS_BORDER_DOTTED;
+  }
+  CTUI_TEST_ASSERT(frames == 3 && sides == 0xf && blue && dotted &&
+                       g_l.frames[0].first == g_l.frames[2].first,
+                   "three frames: the solid top and right, the dotted "
+                   "bottom, the blue left (%d)",
+                   frames);
+  html_as("<div style='border:1px solid red'>a<br>b</div>", 30, F);
+  CTUI_TEST_ASSERT(g_l.nframes == 1 && g_l.frames[0].sides == 0xf &&
+                       g_l.frames[0].ink == CTUI_WM_CSS_HUE_RED,
+                   "all alike: one frame");
+}
+
 /* an outline: a box only where frames are drawn */
 static void test_outline_box(void) {
   const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
@@ -2138,6 +2167,7 @@ int main(void) {
   test_outline_box();
   test_quiet_blank();
   test_bridged_button();
+  test_side_frames();
   test_button_edges();
   test_page_menus();
   test_blink_marquee();

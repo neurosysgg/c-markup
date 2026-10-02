@@ -1138,6 +1138,27 @@ static void test_outline(void) {
                    "none, 0: no outline");
 }
 
+static void test_side_colours(void) {
+  const CTUI_WM_CSS_BOX *b =
+      boxed("<div>",
+            "div {border: 1px solid; border-color: red rgb(0, 0, 255)}", "div");
+  CTUI_TEST_ASSERT(b->side_hue[CTUI_WM_CSS_TOP] == CTUI_WM_CSS_HUE_RED &&
+                       b->side_hue[CTUI_WM_CSS_BOTTOM] == CTUI_WM_CSS_HUE_RED &&
+                       b->side_hue[CTUI_WM_CSS_LEFT] == CTUI_WM_CSS_HUE_BLUE &&
+                       b->side_hue[CTUI_WM_CSS_RIGHT] == CTUI_WM_CSS_HUE_BLUE,
+                   "border-color's two values: top and bottom, the sides");
+  b = boxed("<div>",
+            "div {border: 1px solid green; border-left: 4px solid red}", "div");
+  CTUI_TEST_ASSERT(b->side_hue[CTUI_WM_CSS_LEFT] == CTUI_WM_CSS_HUE_RED &&
+                       b->side_hue[CTUI_WM_CSS_TOP] == CTUI_WM_CSS_HUE_GREEN,
+                   "a side's shorthand over border's");
+  b = boxed("<div>", "div {border: 1px solid; border-left: 4px solid red}",
+            "div");
+  CTUI_TEST_ASSERT(b->side_hue[CTUI_WM_CSS_LEFT] == CTUI_WM_CSS_HUE_RED &&
+                       !b->side_hue[CTUI_WM_CSS_TOP],
+                   "the others without a colour say nothing");
+}
+
 static void test_fit(void) {
   CTUI_TEST_ASSERT(
       boxed("<img>", "img {object-fit: cover}", "img")->fit ==
@@ -1158,6 +1179,7 @@ int main(void) {
   ctui_log_init(E_ALL);
   test_fit();
   test_outline();
+  test_side_colours();
   test_explain();
   test_dropdowns();
   test_tree();

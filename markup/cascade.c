@@ -468,6 +468,26 @@ static void counters(CX *c, const WORDS *w, const VAR *vars, int scope) {
 
 /* --- per element --- */
 
+/* a list of 1-4 values (border-color's) into vals, a function's call
+ * whole: how many */
+static int side_values(const char *v, char vals[4][96]) {
+  CSS_LEX lx = {.s = v, .n = strlen(v)};
+  CSS_TOK t;
+  int n = 0;
+  while (n < 4 && ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+    if (t.type == CSS_WS) {
+      continue;
+    }
+    size_t from = t.start;
+    if (t.type == CSS_FUNCTION) {
+      ctui_wm_css_skip_block(&lx, CSS_RPAREN);
+    }
+    size_t to = lx.at;
+    snprintf(vals[n++], sizeof vals[0], "%.*s", (int)(to - from), v + from);
+  }
+  return n;
+}
+
 static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
                     VAR *vars, const CTUI_WM_CSS_STYLE *parent, uint8_t *bold,
                     uint8_t *pbold) {
@@ -759,6 +779,28 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
       alpha > 0) {
     out->box[e].border_rgb = ctui_wm_css_blend(rgb, alpha, st->bg) | 1u << 24;
   }
+  /* each side's: its own shorthand's, else border-color's value for it
+   * (1-4 of them), else border's */
+  const char *per[4] = {0};
+  char vals[4][96];
+  int nv = v[P_BORDER_COLOR] && !out->box[e].outline
+               ? side_values(v[P_BORDER_COLOR], vals)
+               : 0;
+  static const int at[5][4] = {
+      {0}, {0, 0, 0, 0}, {0, 1, 0, 1}, {0, 1, 2, 1}, {0, 1, 2, 3}};
+  for (int i = 0; i < 4; i++) {
+    per[i] = out->box[e].outline   ? ink
+             : v[P_BORDER_TOP + i] ? v[P_BORDER_TOP + i]
+             : nv                  ? vals[at[nv][i]]
+                                   : v[P_BORDER];
+    out->box[e].side_rgb[i] =
+        per[i] &&
+                ctui_wm_css_color(per[i], 1, st->color, m->dark, &rgb,
+                                  &alpha) &&
+                alpha > 0
+            ? ctui_wm_css_blend(rgb, alpha, st->bg) | 1u << 24
+            : 0;
+  }
   if (pe >= 0 && out->box[pe].flow != CTUI_WM_CSS_FLOW &&
       st->display == CTUI_WM_CSS_INLINE) {
     st->display = CTUI_WM_CSS_BLOCK;
@@ -823,6 +865,12 @@ static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
                 ? ctui_wm_css_hue(b->border_rgb & 0xffffffu, st->bg, page)
                 : 0;
     b->border_hue = (uint8_t)(h >= CTUI_WM_CSS_HUE_RED ? h : 0);
+    for (int i = 0; i < 4; i++) {
+      h = b->side_rgb[i]
+              ? ctui_wm_css_hue(b->side_rgb[i] & 0xffffffu, st->bg, page)
+              : 0;
+      b->side_hue[i] = (uint8_t)(h >= CTUI_WM_CSS_HUE_RED ? h : 0);
+    }
   }
 }
 
