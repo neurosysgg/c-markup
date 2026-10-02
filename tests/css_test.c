@@ -1118,6 +1118,26 @@ static void test_explain(void) {
   ctui_wm_css_sheet_free(sh);
 }
 
+static void test_outline(void) {
+  const CTUI_WM_CSS_BOX *b =
+      boxed("<div>", "div {outline: 2px dotted red}", "div");
+  CTUI_TEST_ASSERT(b->outline && b->border[0] && b->border[3] &&
+                       b->border_style[1] == CTUI_WM_CSS_BORDER_DOTTED &&
+                       b->border_px[2] == 2 &&
+                       b->border_hue == CTUI_WM_CSS_HUE_RED,
+                   "an outline: the border of a box without one, its colour");
+  b = boxed("<div>", "div {border: 1px solid; outline: 3px dashed}", "div");
+  CTUI_TEST_ASSERT(!b->outline && b->border_px[0] == 1 &&
+                       b->border_style[0] == CTUI_WM_CSS_BORDER_SOLID,
+                   "a border and an outline: the border");
+  b = boxed("<div>", "div {outline-style: solid; outline-width: thin}", "div");
+  CTUI_TEST_ASSERT(b->outline && b->border_px[0] == 1,
+                   "outline-style and -width");
+  CTUI_TEST_ASSERT(!boxed("<div>", "div {outline: none}", "div")->outline &&
+                       !boxed("<div>", "div {outline: 0}", "div")->outline,
+                   "none, 0: no outline");
+}
+
 static void test_fit(void) {
   CTUI_TEST_ASSERT(
       boxed("<img>", "img {object-fit: cover}", "img")->fit ==
@@ -1137,6 +1157,7 @@ static void test_fit(void) {
 int main(void) {
   ctui_log_init(E_ALL);
   test_fit();
+  test_outline();
   test_explain();
   test_dropdowns();
   test_tree();

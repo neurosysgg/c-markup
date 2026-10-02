@@ -576,10 +576,11 @@ static int limits(const CTUI_WM_CSS_SIZE *z) {
 /* a box that shows something of its own in the terminal: columns of
  * padding or margin, a border, a width, a row of flex items */
 static int box_shows(const CTUI_WM_CSS_BOX *b) {
+  int border = !b->outline &&
+               (b->border[0] || b->border[1] || b->border[2] || b->border[3]);
   return b->pad[CTUI_WM_CSS_LEFT] > 0 || b->pad[CTUI_WM_CSS_RIGHT] > 0 ||
          b->margin[CTUI_WM_CSS_LEFT] > 0 || b->margin[CTUI_WM_CSS_RIGHT] > 0 ||
-         b->border[0] || b->border[1] || b->border[2] || b->border[3] ||
-         limits(&b->width) || limits(&b->max_width) ||
+         border || limits(&b->width) || limits(&b->max_width) ||
          b->flow == CTUI_WM_CSS_FLEX_ROW;
 }
 
@@ -612,9 +613,9 @@ static int own_panel(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
 }
 
 /* a box that shows something only where frames are drawn: a background
- * of its own, a shadow, a fieldset's group box */
+ * of its own, a shadow, a fieldset's group box, an outline */
 static int box_looks(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
-  return own_panel(h, d, e) || h->st->box[e].shadow ||
+  return own_panel(h, d, e) || h->st->box[e].shadow || h->st->box[e].outline ||
          !strcmp(ctui_wm_dom_name(d, e), "fieldset");
 }
 

@@ -412,6 +412,10 @@ static const char *const props[P_COUNT] = {
     [P_ORDER] = "order",
     [P_FLOAT] = "float",
     [P_OBJECT_FIT] = "object-fit",
+    [P_OUTLINE] = "outline",
+    [P_OUTLINE_STYLE] = "outline-style",
+    [P_OUTLINE_WIDTH] = "outline-width",
+    [P_OUTLINE_COLOR] = "outline-color",
 };
 
 /* nesting and at-rules deeper than this are skipped */

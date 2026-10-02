@@ -748,10 +748,13 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   /* the border's colour: border-color's first, else a drawn side's or
    * the shorthand's (none given: nothing said) */
   const char *ink = v[P_BORDER_COLOR];
-  for (int i = 0; !ink && i < 4; i++) {
+  for (int i = 0; !ink && i < 4 && !out->box[e].outline; i++) {
     ink = out->box[e].border[i] ? v[P_BORDER_TOP + i] : NULL;
   }
   ink = ink ? ink : v[P_BORDER];
+  if (out->box[e].outline) {
+    ink = v[P_OUTLINE_COLOR] ? v[P_OUTLINE_COLOR] : v[P_OUTLINE];
+  }
   if (ink && ctui_wm_css_color(ink, 1, st->color, m->dark, &rgb, &alpha) &&
       alpha > 0) {
     out->box[e].border_rgb = ctui_wm_css_blend(rgb, alpha, st->bg) | 1u << 24;

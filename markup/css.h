@@ -244,6 +244,7 @@ typedef struct {
   uint8_t left_set;        /* padding-left or margin-left set, to anything */
   uint8_t floated;         /* float: left / right (laid out in place, w2b) */
   uint8_t fit;             /* object-fit: CTUI_WM_CSS_FIT_* (a picture's) */
+  uint8_t outline;         /* its border is its outline (it has none) */
   uint8_t icon;            /* a background image: its padding holds a picture
                             * (an external link's arrow), not a gap */
   /* the vertical sides in px (0-999, negative margins 0): margin top,

@@ -217,6 +217,10 @@ enum {
   P_ORDER,
   P_FLOAT,
   P_OBJECT_FIT,
+  P_OUTLINE,
+  P_OUTLINE_STYLE,
+  P_OUTLINE_WIDTH,
+  P_OUTLINE_COLOR,
   P_CUSTOM, /* --name: a custom property, for var() */
   P_COUNT
 };

@@ -2065,8 +2065,23 @@ static void test_button_edges(void) {
                    n, text_tier);
 }
 
+/* an outline: a box only where frames are drawn */
+static void test_outline_box(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const char *page = "<p>a</p><div style='outline: 1px solid'>in</div>";
+  html_as(page, 30, 0);
+  CTUI_TEST_ASSERT(g_l.nlines == 3 && !strcmp(line(2), "in") &&
+                       no_box_drawing(),
+                   "the text tier: no box ('%s')", line(2));
+  html_as(page, 30, F);
+  const CTUI_WM_MARKUP_FRAME *f = frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+  CTUI_TEST_ASSERT(f && f->cols == 30 && strstr(line(f->first), "in"),
+                   "where frames are drawn: a frame round it");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_outline_box();
   test_button_edges();
   test_page_menus();
   test_blink_marquee();

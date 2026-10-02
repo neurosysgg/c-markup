@@ -486,6 +486,39 @@ void ctui_wm_css_box(const char *const *v, float font,
                                                         : px)
                                    : 0;
   }
+  /* an outline round a box without a border: drawn as its border (a
+   * cell's room is too coarse for the gap between them) */
+  if (!b->border[0] && !b->border[1] && !b->border[2] && !b->border[3] &&
+      (v[P_OUTLINE] || v[P_OUTLINE_STYLE])) {
+    BORDER ol = {.px = {3, 3, 3, 3}};
+    if (v[P_OUTLINE]) {
+      border_of(&c, v[P_OUTLINE], 0xf, &ol);
+    }
+    if (v[P_OUTLINE_STYLE]) {
+      border_of(&c, v[P_OUTLINE_STYLE], 0xf, &ol);
+    }
+    float w = 3;
+    if (v[P_OUTLINE_WIDTH]) {
+      CSS_LEX lx = {.s = v[P_OUTLINE_WIDTH], .n = strlen(v[P_OUTLINE_WIDTH])};
+      ctui_wm_css_skip_ws(&lx);
+      ctui_wm_css_lex(&lx, &t);
+      if (is_width(&c, &t, &w)) {
+        for (int i = 0; i < 4; i++) {
+          ol.px[i] = w;
+        }
+      }
+    }
+    for (int i = 0; i < 4; i++) {
+      b->border[i] = ol.drawn[i] && ol.px[i] > 0;
+      b->border_style[i] = b->border[i] ? (uint8_t)ol.drawn[i] : 0;
+      float px = ol.px[i] + 0.5f;
+      b->border_px[i] = b->border[i] ? (uint8_t)(px > 255 ? 255
+                                                 : px < 1 ? 1
+                                                          : px)
+                                     : 0;
+    }
+    b->outline = b->border[0];
+  }
   b->collapse =
       v[P_BORDER_COLLAPSE] && has_word(v[P_BORDER_COLLAPSE], "collapse");
   if (v[P_BORDER_RADIUS]) {
