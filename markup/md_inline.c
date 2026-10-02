@@ -138,9 +138,11 @@ static size_t bracket_end(const char *s, size_t n) {
   return 0;
 }
 
-/* "(dest 'title')" at s: its length, the destination in *u / *ul; 0 if
- * it isn't one */
-static size_t inline_dest(const char *s, size_t n, const char **u, size_t *ul) {
+/* "(dest 'title')" at s: its length, the destination in *u / *ul, the
+ * title in *ti / *tl (0 long: none); 0 if it isn't one */
+static size_t inline_dest(const char *s, size_t n, const char **u, size_t *ul,
+                          const char **ti, size_t *tl) {
+  *tl = 0;
   size_t i = 1;
   while (i < n && (s[i] == ' ' || s[i] == '\n')) {
     i++;
@@ -170,12 +172,14 @@ static size_t inline_dest(const char *s, size_t n, const char **u, size_t *ul) {
   }
   if (i < n && (s[i] == '"' || s[i] == '\'' || s[i] == '(')) {
     char close = s[i] == '(' ? ')' : s[i];
+    *ti = s + i + 1;
     for (i++; i < n && s[i] != close; i++) {
       i += s[i] == '\\' && i + 1 < n;
     }
     if (i >= n) {
       return 0;
     }
+    *tl = (size_t)(s + i - *ti);
     i++;
     while (i < n && (s[i] == ' ' || s[i] == '\n')) {
       i++;
@@ -221,11 +225,11 @@ static size_t link_at(CTX *c, PIECES *ps, const char *s, size_t n, int role,
   const char *label = t + 1;
   size_t label_n = close - 1;
   size_t after = close + 1, used = 0;
-  const char *u = NULL;
-  size_t ul = 0;
+  const char *u = NULL, *ti = NULL;
+  size_t ul = 0, tl = 0;
   char *owned = NULL;
   if (after < tn && t[after] == '(' &&
-      (used = inline_dest(t + after, tn - after, &u, &ul)) > 0) {
+      (used = inline_dest(t + after, tn - after, &u, &ul, &ti, &tl)) > 0) {
     after += used;
   } else {
     const char *ref = NULL;
@@ -264,6 +268,9 @@ static size_t link_at(CTX *c, PIECES *ps, const char *s, size_t n, int role,
     gen(c, &sub, "]", r, attr, link);
   } else {
     int l = ctui_wm_markup_link(c->m, u, ul);
+    if (l >= 0 && tl) {
+      ctui_wm_markup_link_title(c->m, l, ti, tl);
+    }
     parse(c, &sub, label, label_n, CTUI_WM_MARKUP_LINK, attr, l, nest + 1);
   }
   free(owned);
@@ -361,6 +368,9 @@ static size_t html_tag(CTX *c, PIECES *ps, const char *s, size_t n, int role,
     c->html_link = !t.close && t.href && link < 0
                        ? ctui_wm_markup_link(c->m, t.href, t.href_len)
                        : -1;
+    if (c->html_link >= 0 && t.title_len) {
+      ctui_wm_markup_link_title(c->m, c->html_link, t.title, t.title_len);
+    }
   } else {
     int r = -1;
     int a = ctui_wm_markup_tag_style(t.name, &r);

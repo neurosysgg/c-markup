@@ -75,8 +75,10 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
   free(m->spans);
   for (int i = 0; i < m->nlinks; i++) {
     free(m->links[i]);
+    free(m->link_titles[i]);
   }
   free(m->links);
+  free(m->link_titles);
   for (int i = 0; i < m->nrefs; i++) {
     free(m->refs[i].label);
     free(m->refs[i].url);
@@ -208,6 +210,11 @@ int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n) {
       return -1;
     }
     m->links = l;
+    char **t = realloc(m->link_titles, (size_t)cap * sizeof *t);
+    if (t == NULL) {
+      return -1;
+    }
+    m->link_titles = t;
     m->links_cap = cap;
   }
   char *u = decoded(s, n);
@@ -215,7 +222,38 @@ int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n) {
     return -1;
   }
   m->links[m->nlinks] = u;
+  m->link_titles[m->nlinks] = NULL;
   return m->nlinks++;
+}
+
+void ctui_wm_markup_link_title(CTUI_WM_MARKUP *m, int link, const char *s,
+                               size_t n) {
+  if (link < 0 || link >= m->nlinks || m->link_titles[link]) {
+    return;
+  }
+  char *t = decoded(s, n);
+  if (t == NULL) {
+    return;
+  }
+  /* blanks folded, a tooltip's text on one line */
+  size_t o = 0;
+  for (size_t i = 0; t[i]; i++) {
+    int blank = t[i] == ' ' || t[i] == '\t' || t[i] == '\n' || t[i] == '\r';
+    if (!blank) {
+      t[o++] = t[i];
+    } else if (o && t[o - 1] != ' ') {
+      t[o++] = ' ';
+    }
+  }
+  while (o && t[o - 1] == ' ') {
+    o--;
+  }
+  t[o] = '\0';
+  if (!o) {
+    free(t);
+    return;
+  }
+  m->link_titles[link] = t;
 }
 
 /* s[0..n) with its entities decoded, malloc'd; NULL without memory */
@@ -548,6 +586,7 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
     MU_ATTR("content", content)
     MU_ATTR("width", width)
     MU_ATTR("height", height)
+    MU_ATTR("title", title)
 #undef MU_ATTR
   }
   return 0;

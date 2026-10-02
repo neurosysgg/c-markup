@@ -225,9 +225,10 @@ typedef struct {
   size_t nruns;
   CTUI_WM_MARKUP_LINE *lines;
   int nlines;
-  const char *const *links; /* each link's URL as written (relative ones
-                             * too); the document's, valid while it is */
-  int *link_line;           /* the line each link starts on, -1 = not shown */
+  const char *const *links;       /* each link's URL as written (relative ones
+                                   * too); the document's, valid while it is */
+  const char *const *link_titles; /* each one's title=, NULL = none */
+  int *link_line; /* the line each link starts on, -1 = not shown */
   int nlinks;
   /* the places a "#name" link goes to: HTML's id= (and <a name=>),
    * markdown headings' GitHub slugs ("## Build it" -> build-it); the

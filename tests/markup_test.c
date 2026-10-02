@@ -1707,8 +1707,41 @@ static void test_source(void) {
                    "plain: the lines as they are (%d)", n);
 }
 
+/* links' title= (n1's leftover: the status panel says it) */
+static void test_link_titles(void) {
+  html("<p><a href=/a title=\"Go  to\n &amp;a\">A</a> "
+       "<a href=/b>B</a> <a href=/c title=\"  \">C</a></p>",
+       40);
+  CTUI_TEST_ASSERT(g_l.nlinks == 3 && g_l.link_titles, "three links");
+  if (g_l.nlinks != 3 || !g_l.link_titles) {
+    return;
+  }
+  CTUI_TEST_ASSERT(g_l.link_titles[0] &&
+                       !strcmp(g_l.link_titles[0], "Go to &a") &&
+                       !g_l.link_titles[1] && !g_l.link_titles[2],
+                   "HTML: entities decoded, blanks folded, none / blank "
+                   "none");
+  md("[x](/x \"The X\") [y](/y) <a href=/z title=zed>z</a>", 40);
+  CTUI_TEST_ASSERT(g_l.nlinks == 3 && g_l.link_titles && g_l.link_titles[0] &&
+                       !strcmp(g_l.link_titles[0], "The X") &&
+                       !g_l.link_titles[1] && g_l.link_titles[2] &&
+                       !strcmp(g_l.link_titles[2], "zed"),
+                   "markdown: an inline link's title, an <a>'s");
+  CTUI_WM_MARKUP_VIEW v = {0};
+  const char *s = "[x](/x 'T')";
+  ctui_wm_markup_view_set(&v, ctui_wm_markup_md(s, strlen(s)));
+  ctui_wm_markup_layout(v.doc, 20, &v.lines);
+  CTUI_TEST_ASSERT(ctui_wm_markup_view_link_title(&v, 0) &&
+                       !strcmp(ctui_wm_markup_view_link_title(&v, 0), "T") &&
+                       !ctui_wm_markup_view_link_title(&v, 1) &&
+                       !ctui_wm_markup_view_link_title(&v, -1),
+                   "the view's: a link's title, none out of range");
+  ctui_wm_markup_view_free(&v);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_link_titles();
   test_n5();
   test_blocks();
   test_lists();
