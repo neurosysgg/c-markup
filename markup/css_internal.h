@@ -216,6 +216,7 @@ enum {
   P_ALIGN_ITEMS,
   P_ORDER,
   P_FLOAT,
+  P_OBJECT_FIT,
   P_CUSTOM, /* --name: a custom property, for var() */
   P_COUNT
 };

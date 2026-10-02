@@ -83,6 +83,7 @@ typedef struct {
   /* nothing to say for it (an inline <svg> without a <title>, an
    * icon's): only where frames are drawn, the text tier leaves it out */
   int quiet;
+  int fit; /* CSS's object-fit: CTUI_WM_CSS_FIT_* */
 } CTUI_WM_MARKUP_IMAGE;
 
 /* m's pictures in document order (*out the model's): how many */

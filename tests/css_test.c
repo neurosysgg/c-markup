@@ -1118,8 +1118,25 @@ static void test_explain(void) {
   ctui_wm_css_sheet_free(sh);
 }
 
+static void test_fit(void) {
+  CTUI_TEST_ASSERT(
+      boxed("<img>", "img {object-fit: cover}", "img")->fit ==
+              CTUI_WM_CSS_FIT_COVER &&
+          boxed("<img>", "img {object-fit: scale-down}", "img")->fit ==
+              CTUI_WM_CSS_FIT_SCALE_DOWN &&
+          boxed("<img>", "img {object-fit: contain}", "img")->fit ==
+              CTUI_WM_CSS_FIT_CONTAIN &&
+          boxed("<img>", "img {object-fit: none}", "img")->fit ==
+              CTUI_WM_CSS_FIT_NONE &&
+          boxed("<img>", "img {object-fit: inherit}", "img")->fit ==
+              CTUI_WM_CSS_FIT_FILL &&
+          boxed("<img>", "p {}", "img")->fit == CTUI_WM_CSS_FIT_FILL,
+      "object-fit: its words; none said, fill");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_fit();
   test_explain();
   test_dropdowns();
   test_tree();

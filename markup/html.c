@@ -931,6 +931,7 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     if (b->hpx >= 0) {
       im->h = b->hpx;
     }
+    im->fit = b->fit;
     h->img = -1;
   }
   MU_NODE *last = h->cur->nkids ? h->cur->kids[h->cur->nkids - 1] : NULL;

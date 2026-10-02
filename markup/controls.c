@@ -194,6 +194,7 @@ static int svg_picture(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     if (bx->hpx >= 0) {
       im->h = bx->hpx;
     }
+    im->fit = bx->fit;
   }
   return img;
 }

@@ -216,6 +216,14 @@ enum { /* align-items: start for stretch, baseline, normal too */
        CTUI_WM_CSS_ITEMS_END,
 };
 
+enum {                           /* object-fit: how a picture fills its box */
+       CTUI_WM_CSS_FIT_FILL = 0, /* stretched to it */
+       CTUI_WM_CSS_FIT_CONTAIN,  /* all of it, its shape kept, room round it */
+       CTUI_WM_CSS_FIT_COVER,    /* all the box, its shape kept, cut */
+       CTUI_WM_CSS_FIT_NONE,     /* its own size, cut */
+       CTUI_WM_CSS_FIT_SCALE_DOWN, /* contain, but never made bigger */
+};
+
 /* a width: cells, or a percentage of the containing block's; -1 none */
 typedef struct {
   int16_t v;
@@ -235,6 +243,7 @@ typedef struct {
   uint8_t auto_margin;     /* margin: auto, a bit per side (1 << side) */
   uint8_t left_set;        /* padding-left or margin-left set, to anything */
   uint8_t floated;         /* float: left / right (laid out in place, w2b) */
+  uint8_t fit;             /* object-fit: CTUI_WM_CSS_FIT_* (a picture's) */
   uint8_t icon;            /* a background image: its padding holds a picture
                             * (an external link's arrow), not a gap */
   /* the vertical sides in px (0-999, negative margins 0): margin top,

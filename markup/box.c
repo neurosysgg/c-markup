@@ -451,6 +451,13 @@ void ctui_wm_css_box(const char *const *v, float font,
     b->shadow = (uint8_t)shadow_of(&c, v[P_BOX_SHADOW]);
   }
   b->floated = v[P_FLOAT] && !has_word(v[P_FLOAT], "none");
+  b->fit = !v[P_OBJECT_FIT]                       ? CTUI_WM_CSS_FIT_FILL
+           : has_word(v[P_OBJECT_FIT], "contain") ? CTUI_WM_CSS_FIT_CONTAIN
+           : has_word(v[P_OBJECT_FIT], "cover")   ? CTUI_WM_CSS_FIT_COVER
+           : has_word(v[P_OBJECT_FIT], "scale-down")
+               ? CTUI_WM_CSS_FIT_SCALE_DOWN
+           : has_word(v[P_OBJECT_FIT], "none") ? CTUI_WM_CSS_FIT_NONE
+                                               : CTUI_WM_CSS_FIT_FILL;
   const char *img =
       v[P_BACKGROUND_IMAGE] ? v[P_BACKGROUND_IMAGE] : v[P_BACKGROUND];
   b->icon = img && strstr(img, "url(") != NULL;

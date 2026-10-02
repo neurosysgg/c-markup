@@ -411,6 +411,7 @@ static const char *const props[P_COUNT] = {
     [P_ALIGN_ITEMS] = "align-items",
     [P_ORDER] = "order",
     [P_FLOAT] = "float",
+    [P_OBJECT_FIT] = "object-fit",
 };
 
 /* nesting and at-rules deeper than this are skipped */
