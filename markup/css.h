@@ -274,6 +274,15 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
                         int nsheets, const CTUI_WM_CSS_MEDIA *media,
                         CTUI_WM_CSS_STYLES *out);
 void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st);
+/* why node (an element) looks as it does, as text appended to out: its
+ * style attribute, the rules of sheets matching it from the strongest
+ * down (selector, where the sheet came from, its declarations; those
+ * that need :hover / :focus marked "on hover"), then
+ * what was computed (display, colours, font, margins and padding); 0,
+ * -1 for a node that isn't an element or without memory */
+int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
+                        int nsheets, const CTUI_WM_CSS_MEDIA *media, int node,
+                        CTUI_WM_BUF *out);
 
 /* --- colours (color.c) --- */
 

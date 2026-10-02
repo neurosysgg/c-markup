@@ -6,6 +6,8 @@
 #include "ctui.h"
 
 #include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -1175,5 +1177,152 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     ctui_wm_css_styles_free(out);
     return -1;
   }
+  return 0;
+}
+
+/* --- why an element looks as it does (ctui-web's dev console) --- */
+
+typedef struct {
+  const CTUI_WM_CSS_SHEET *sh;
+  const CSS_RULE *r;
+  int sheet;
+  int hover; /* it matches only under the pointer (or the focus) */
+} WHY;
+
+static int why_order(const void *a, const void *b) {
+  const WHY *x = a, *y = b;
+  if (x->r->x->spec != y->r->x->spec) {
+    return x->r->x->spec < y->r->x->spec ? -1 : 1;
+  }
+  if (x->sheet != y->sheet) {
+    return x->sheet - y->sheet;
+  }
+  return x->r->order < y->r->order ? -1 : x->r->order > y->r->order;
+}
+
+static void decls_text(const CTUI_WM_CSS_SHEET *sh, uint32_t from, uint32_t n,
+                       CTUI_WM_BUF *out) {
+  for (uint32_t k = 0; k < n; k++) {
+    const CSS_DECL *dl = &sh->decls[from + k];
+    const char *name = dl->prop == P_CUSTOM ? sh->pool.s + dl->name
+                                            : ctui_wm_css_prop_name(dl->prop);
+    const char *v = sh->pool.s + dl->value;
+    ctui_wm_buf_add(out, "  ", 2);
+    ctui_wm_buf_add(out, name, strlen(name));
+    ctui_wm_buf_add(out, ": ", 2);
+    ctui_wm_buf_add(out, v, strlen(v));
+    ctui_wm_buf_add(out, dl->important ? " !important;\n" : ";\n",
+                    dl->important ? 13 : 2);
+  }
+}
+
+static void say(CTUI_WM_BUF *out, const char *fmt, ...) {
+  char line[512];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(line, sizeof line, fmt, ap);
+  va_end(ap);
+  ctui_wm_buf_add(out, line, strlen(line));
+}
+
+int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
+                        int nsheets, const CTUI_WM_CSS_MEDIA *media, int node,
+                        CTUI_WM_BUF *out) {
+  if (node <= 0 || node >= d->nnodes ||
+      d->nodes[node].type != CTUI_WM_DOM_ELEM) {
+    return -1;
+  }
+  WHY *w = NULL;
+  int n = 0, cap = 0;
+  for (int s = 0; s < nsheets; s++) {
+    for (int r = 0; sheets[s] && r < sheets[s]->nrules; r++) {
+      const CSS_RULE *rule = &sheets[s]->rules[r];
+      int hover = 0;
+      if (rule->x->nc && !ctui_wm_css_complex_match(rule->x, d, node) &&
+          ctui_wm_css_complex_hover(rule->x)) {
+        ctui_wm_css_assume_hover(1);
+        hover = ctui_wm_css_complex_match(rule->x, d, node);
+        ctui_wm_css_assume_hover(0);
+      }
+      if (!rule->x->nc ||
+          (!hover && !ctui_wm_css_complex_match(rule->x, d, node))) {
+        continue;
+      }
+      if (n == cap) {
+        cap = cap ? cap * 2 : 16;
+        WHY *g = realloc(w, sizeof *g * (size_t)cap);
+        if (!g) {
+          free(w);
+          return -1;
+        }
+        w = g;
+      }
+      w[n++] = (WHY){sheets[s], rule, s, hover};
+    }
+  }
+  if (n) {
+    qsort(w, (size_t)n, sizeof *w, why_order);
+  }
+  /* the style attribute wins over them all, then the rules from the
+   * strongest down */
+  const char *style = ctui_wm_dom_attr(d, node, "style");
+  if (style && *style) {
+    CTUI_WM_CSS_SHEET *a = calloc(1, sizeof *a);
+    uint32_t an = 0, a0 = 0;
+    if (a) {
+      ctui_wm_buf_add(&a->pool, "", 1);
+      a0 = ctui_wm_css_decls(a, style, strlen(style), &an);
+      say(out, "element style=\n");
+      decls_text(a, a0, an, out);
+      ctui_wm_css_sheet_free(a);
+    }
+  }
+  for (int i = n - 1; i >= 0; i--) {
+    CTUI_WM_BUF sel = {0};
+    ctui_wm_css_complex_text(w[i].r->x, &sel);
+    say(out, "%s  (%s)%s\n", sel.s ? sel.s : "?",
+        w[i].sh->where ? w[i].sh->where : "<style>",
+        w[i].hover ? "  on hover" : "");
+    free(sel.s);
+    decls_text(w[i].sh, w[i].r->decl, w[i].r->ndecl, out);
+  }
+  if (!n && !(style && *style)) {
+    say(out, "no rule of the page's matches it\n");
+  }
+  free(w);
+  /* what came of it */
+  CTUI_WM_CSS_STYLES st;
+  if (ctui_wm_css_cascade(d, sheets, nsheets, media, &st) != 0) {
+    return -1;
+  }
+  static const char *const disp[] = {"inline",     "block",    "list-item",
+                                     "table part", "contents", "none"};
+  const CTUI_WM_CSS_STYLE *e = &st.el[node];
+  const CTUI_WM_CSS_BOX *b = &st.box[node];
+  say(out, "\ncomputed\n  display: %s%s%s%s\n",
+      e->display < sizeof disp / sizeof *disp ? disp[e->display] : "?",
+      e->gone ? " (gone)" : "", e->hidden ? " (invisible)" : "",
+      e->dropdown ? " (drops down on hover)" : "");
+  say(out, "  color: #%06x on #%06x\n", e->color & 0xffffff, e->bg & 0xffffff);
+  say(out, "  font: %.4gpx%s%s%s%s%s%s\n", (double)e->size,
+      e->attr & CTUI_ATTR_BOLD ? " bold" : "",
+      e->attr & CTUI_ATTR_ITALIC ? " italic" : "",
+      e->attr & CTUI_ATTR_UNDERLINE ? " underline" : "",
+      e->attr & CTUI_ATTR_STRIKE ? " line-through" : "",
+      e->attr & CTUI_WM_CSS_ATTR_BLINK ? " blink" : "",
+      e->mono ? " monospace" : "");
+  say(out, "  margin: %d %d %d %d px / padding: %d %d %d %d px\n", b->vpx[0],
+      b->margin[CTUI_WM_CSS_RIGHT] * 8, b->vpx[1],
+      b->margin[CTUI_WM_CSS_LEFT] * 8, b->vpx[2], b->pad[CTUI_WM_CSS_RIGHT] * 8,
+      b->vpx[3], b->pad[CTUI_WM_CSS_LEFT] * 8);
+  if (b->border[0] || b->border[1] || b->border[2] || b->border[3]) {
+    say(out, "  border: %d %d %d %d px\n", b->border_px[0], b->border_px[1],
+        b->border_px[2], b->border_px[3]);
+  }
+  if (b->width.v >= 0) {
+    say(out, "  width: %d%s\n", b->width.pct ? b->width.v : b->width.v * 8,
+        b->width.pct ? "%" : "px");
+  }
+  ctui_wm_css_styles_free(&st);
   return 0;
 }

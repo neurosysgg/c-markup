@@ -148,6 +148,9 @@ static int imports_then(GATHER *g, CTUI_WM_CSS_SHEET *sh, const char *from,
 static int sheet_gather(GATHER *g, const char *text, size_t len,
                         const char *from, int depth) {
   CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(text, len, g->media);
+  if (sh && from) {
+    sh->where = strdup(from);
+  }
   return sh ? imports_then(g, sh, from, depth) : -1;
 }
 

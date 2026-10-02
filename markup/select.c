@@ -172,6 +172,106 @@ static const struct {
     {"state", PC_NEVER},
 };
 
+/* --- as text (the dev console's) --- */
+
+static void sel_text(const CTUI_WM_CSS_SEL *sel, CTUI_WM_BUF *b);
+
+static const char *pc_name(int pc) {
+  for (size_t i = 0; i < sizeof plain / sizeof *plain; i++) {
+    if (plain[i].pc == pc) {
+      return plain[i].name;
+    }
+  }
+  for (size_t i = 0; i < sizeof funcs / sizeof *funcs; i++) {
+    if (funcs[i].pc == pc) {
+      return funcs[i].name;
+    }
+  }
+  return pc == PC_HOVER ? "hover" : "never";
+}
+
+static void simple_text(const SEL_SIMPLE *sp, CTUI_WM_BUF *b) {
+  static const char *const ops[] = {"", "=", "~=", "|=", "^=", "$=", "*="};
+  char num[48];
+  switch (sp->kind) {
+  case SEL_ID:
+    ctui_wm_buf_add(b, "#", 1);
+    ctui_wm_buf_add(b, sp->name, strlen(sp->name));
+    return;
+  case SEL_CLASS:
+    ctui_wm_buf_add(b, ".", 1);
+    ctui_wm_buf_add(b, sp->name, strlen(sp->name));
+    return;
+  case SEL_ATTR:
+    ctui_wm_buf_add(b, "[", 1);
+    ctui_wm_buf_add(b, sp->name, strlen(sp->name));
+    if (sp->op != SEL_OP_HAS && sp->op < sizeof ops / sizeof *ops) {
+      ctui_wm_buf_add(b, ops[sp->op], strlen(ops[sp->op]));
+      ctui_wm_buf_add(b, "\"", 1);
+      ctui_wm_buf_add(b, sp->value ? sp->value : "",
+                      sp->value ? strlen(sp->value) : 0);
+      ctui_wm_buf_add(b, sp->icase ? "\" i" : "\"", sp->icase ? 3 : 1);
+    }
+    ctui_wm_buf_add(b, "]", 1);
+    return;
+  default:
+    break;
+  }
+  const char *nm = pc_name(sp->pc);
+  ctui_wm_buf_add(b, ":", 1);
+  ctui_wm_buf_add(b, nm, strlen(nm));
+  if (sp->pc >= PC_NTH_CHILD && sp->pc <= PC_NTH_LAST_OF_TYPE) {
+    snprintf(num, sizeof num, "(%dn%+d", sp->a, sp->b);
+    ctui_wm_buf_add(b, num, strlen(num));
+    if (sp->sub) {
+      ctui_wm_buf_add(b, " of ", 4);
+      sel_text(sp->sub, b);
+    }
+    ctui_wm_buf_add(b, ")", 1);
+  } else if (sp->sub) {
+    ctui_wm_buf_add(b, "(", 1);
+    sel_text(sp->sub, b);
+    ctui_wm_buf_add(b, ")", 1);
+  } else if (sp->value) {
+    ctui_wm_buf_add(b, "(", 1);
+    ctui_wm_buf_add(b, sp->value, strlen(sp->value));
+    ctui_wm_buf_add(b, ")", 1);
+  }
+}
+
+void ctui_wm_css_complex_text(const SEL_COMPLEX *x, CTUI_WM_BUF *b) {
+  static const char *const combs[] = {"", " ", " > ", " + ", " ~ "};
+  for (int k = x->nc - 1; k >= 0; k--) {
+    const SEL_COMPOUND *c = &x->c[k];
+    if (c->tag) {
+      ctui_wm_buf_add(b, c->tag, strlen(c->tag));
+    } else if (!c->ns) {
+      ctui_wm_buf_add(b, "*", 1);
+    }
+    for (int i = 0; i < c->ns; i++) {
+      simple_text(&c->s[i], b);
+    }
+    if (k > 0 && x->c[k - 1].comb < sizeof combs / sizeof *combs) {
+      const char *cb = combs[x->c[k - 1].comb];
+      ctui_wm_buf_add(b, cb, strlen(cb));
+    }
+  }
+  if (x->pe == PE_BEFORE || x->pe == PE_AFTER) {
+    const char *pe = x->pe == PE_BEFORE ? "::before" : "::after";
+    ctui_wm_buf_add(b, pe, strlen(pe));
+  }
+  ctui_wm_buf_add(b, "", 0);
+}
+
+static void sel_text(const CTUI_WM_CSS_SEL *sel, CTUI_WM_BUF *b) {
+  for (int i = 0; i < sel->n; i++) {
+    if (i) {
+      ctui_wm_buf_add(b, ", ", 2);
+    }
+    ctui_wm_css_complex_text(&sel->x[i], b);
+  }
+}
+
 /* --- freeing --- */
 
 static void compound_free(SEL_COMPOUND *c) {

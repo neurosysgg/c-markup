@@ -1281,6 +1281,8 @@ static void walk(MU_HTML *h, const CTUI_WM_DOM *d, int root, int32_t *span) {
 
 static CTUI_WM_CSS_MEDIA g_media = {.width = 640, .height = 400};
 
+CTUI_WM_CSS_MEDIA ctui_wm_markup_media(void) { return g_media; }
+
 void ctui_wm_markup_set_viewport(int cols, int rows, int dark) {
   g_media = (CTUI_WM_CSS_MEDIA){.width = cols > 0 ? cols * 8 : 640,
                                 .height = rows > 0 ? rows * 16 : 400,

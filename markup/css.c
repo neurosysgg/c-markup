@@ -327,6 +327,12 @@ void ctui_wm_css_skip_block(CSS_LEX *lx, int close) {
 
 /* --- stylesheets --- */
 
+static const char *const props[P_COUNT];
+
+const char *ctui_wm_css_prop_name(int prop) {
+  return prop >= 0 && prop < P_COUNT && props[prop] ? props[prop] : "?";
+}
+
 static const char *const props[P_COUNT] = {
     [P_DISPLAY] = "display",
     [P_VISIBILITY] = "visibility",
@@ -1274,6 +1280,7 @@ void ctui_wm_css_sheet_free(CTUI_WM_CSS_SHEET *sh) {
   free(sh->decls);
   free(sh->imports);
   free(sh->pool.s);
+  free(sh->where);
   free(sh);
 }
 

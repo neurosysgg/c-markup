@@ -44,6 +44,8 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m);
  * big (8 x 16 px a cell; 0 = 80 x 25), its paper dark or not. For the
  * documents parsed from then on (the whole program's: one terminal). */
 void ctui_wm_markup_set_viewport(int cols, int rows, int dark);
+/* the media pages are styled for (what set_viewport() made of it) */
+CTUI_WM_CSS_MEDIA ctui_wm_markup_media(void);
 
 /* what a web page says about itself */
 typedef struct {

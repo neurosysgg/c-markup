@@ -125,6 +125,9 @@ int ctui_wm_css_complex_match(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
 void ctui_wm_css_assume_hover(int on);
 /* x needs one of them somewhere (in :is(), :not(), ... too) */
 int ctui_wm_css_complex_hover(const SEL_COMPLEX *x);
+/* x written out as a selector ("ul.nav > li:nth-child(2n+1)"), appended
+ * to b */
+void ctui_wm_css_complex_text(const SEL_COMPLEX *x, CTUI_WM_BUF *b);
 /* a selector list parsed from lx up to (not with) a token of type stop
  * (CSS_EOF, CSS_LBRACE, CSS_RPAREN); relative: :has()'s, each may start
  * with a combinator. NULL with err filled on a mistake */
@@ -242,7 +245,11 @@ struct CTUI_WM_CSS_SHEET {
                       * written (in the pool) */
   int nimports, icap;
   CTUI_WM_CSS_MEDIA media;
+  char *where; /* the URL it came from, NULL a page's <style>s */
 };
+
+/* a property's name ("text-decoration"), "?" for none */
+const char *ctui_wm_css_prop_name(int prop);
 
 /* a declaration list (a block's inside, a style attribute) into sh's
  * decls: the first one's index (their count in *n) */

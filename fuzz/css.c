@@ -4,7 +4,8 @@
  * matched on every element, and each match's path (dom_path) picking out
  * that element alone; the outline revealing each match; the sheet (and
  * the page's own <style>s, the sheet again for each it links to) cascaded
- * over the tree. */
+ * over the tree, the first elements' rules explained (selectors written
+ * out). */
 #include "fuzz.h"
 
 #include "markup/css.h"
@@ -87,6 +88,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
       FUZZ_CHECK(st.n == d->nnodes, "styles (linked) for %d of %d nodes", st.n,
                  d->nnodes);
       ctui_wm_css_styles_free(&st);
+    }
+    /* the dev console's Styles for the first few elements */
+    for (int e = 1, k = 0; na >= 0 && e < d->nnodes && k < 3; e++) {
+      if (d->nodes[e].type == CTUI_WM_DOM_ELEM) {
+        CTUI_WM_BUF why = {0};
+        FUZZ_CHECK(ctui_wm_css_explain(d, all, na, &m, e, &why) == 0,
+                   "no explanation for element %d", e);
+        free(why.s);
+        k++;
+      }
     }
     ctui_wm_css_sheets_free(all, na > 0 ? na : 0);
     if (ctui_wm_css_cascade(d, sh, 2, &m, &st) == 0) {

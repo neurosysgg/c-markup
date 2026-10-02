@@ -1073,8 +1073,54 @@ static void test_dropdowns(void) {
                    "inside a drop-down (its parent gone): not another");
 }
 
+/* the dev console's Styles: an element's rules, strongest first, and
+ * what was computed */
+static void test_explain(void) {
+  doc("<div id=a class='x y' style='color: red'><p>t</p></div>");
+  const char *css = "div {margin: 0} .x.y {color: blue !important} "
+                    "#a > p {color: green} div:not(.z) {padding: 8px} "
+                    "[class~=y] {display: block} div:hover {color: pink}";
+  CTUI_WM_CSS_MEDIA m = {.width = 640, .height = 400};
+  CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(css, strlen(css), &m);
+  CTUI_WM_BUF out = {0};
+  char err[100];
+  CTUI_WM_CSS_SEL *x = ctui_wm_css_sel_parse("#a", err, sizeof err);
+  int *mm;
+  int e = ctui_wm_css_select(x, g_d, 0, &mm) == 1 ? mm[0] : -1;
+  if (e >= 0) {
+    free(mm);
+  }
+  ctui_wm_css_sel_free(x);
+  int rc = ctui_wm_css_explain(g_d, &sh, 1, &m, e, &out);
+  const char *t = out.s ? out.s : "";
+  const char *st = strstr(t, "element style=\n  color: red;");
+  const char *xy = strstr(t, ".x.y  (<style>)\n  color: blue !important;");
+  const char *nz = strstr(t, "div:not(.z)  (<style>)");
+  const char *at = strstr(t, "[class~=\"y\"]");
+  const char *dv = strstr(t, "div  (<style>)\n  margin: 0;");
+  CTUI_TEST_ASSERT(rc == 0 && st && xy && nz && at && dv && st < xy &&
+                       xy < nz && nz < at && at < dv && !strstr(t, "#a > p"),
+                   "the style attribute, then the rules strongest first, "
+                   "selectors written out; not one matching its child:\n%s",
+                   t);
+  CTUI_TEST_ASSERT(strstr(t, "div:hover  (<style>)  on hover\n  color: pink;"),
+                   "a rule that needs the pointer: marked");
+  CTUI_TEST_ASSERT(strstr(t, "computed\n  display: block") &&
+                       strstr(t, "color: #0000ff") &&
+                       strstr(t, "padding: 8 8 8 8 px"),
+                   "what was computed: display, the !important colour over "
+                   "the attribute's, padding");
+  free(out.s);
+  out = (CTUI_WM_BUF){0};
+  CTUI_TEST_ASSERT(ctui_wm_css_explain(g_d, &sh, 1, &m, 0, &out) == -1,
+                   "the document node: not an element");
+  free(out.s);
+  ctui_wm_css_sheet_free(sh);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_explain();
   test_dropdowns();
   test_tree();
   test_select();
