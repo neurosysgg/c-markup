@@ -2039,13 +2039,16 @@ static void test_button_edges(void) {
   const CTUI_WM_MARKUP_FRAME *pic = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
   CTUI_TEST_ASSERT(
       n == 9 && !strcmp(line(0), "a  ") && !strcmp(line(4), "  b") &&
-          !strcmp(line(6), "       icon") && pic && pic->first == 6 &&
-          pic->col == 2 && !edges && button >= 1 &&
+          !strcmp(line(6), "[    ] icon") && pic && pic->first == 6 &&
+          pic->col == 2 && edges == 2 &&
+          (run_of(6, "   ")->ctl & CTUI_WM_MARKUP_CTL_KIND) ==
+              CTUI_WM_MARKUP_CTL_BUTTON &&
+          button >= 1 &&
           (run_of(2, "Go")->ctl & CTUI_WM_MARKUP_CTL_KIND) ==
               CTUI_WM_MARKUP_CTL_BUTTON,
-      "where controls are drawn: no button edges left without "
-      "their text (the icon's <svg> a picture), the label still "
-      "the button's (%d lines, %d edges)",
+      "where controls are drawn: no button edges left without their "
+      "text; an icon's button keeps them round its picture, whose cells "
+      "are the button's (%d lines, %d edges)",
       n, edges);
   const CTUI_WM_MARKUP_RUN *box = run_of(8, "\xe2\x98\x90");
   CTUI_TEST_ASSERT(
@@ -2081,6 +2084,41 @@ static void test_quiet_blank(void) {
                    line(0));
 }
 
+/* a button laid out as a flex row (its label, its icon, a gap, its edge):
+ * the gap bridged, the button one control */
+static void test_bridged_button(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  html_as("<button style='display:flex;justify-content:space-between;"
+          "width:240px'><span>Platform</span><svg width=16 height=16></svg>"
+          "</button>",
+          60, F);
+  int first = -1, gap = 0, split = 0;
+  for (int i = 0; i < g_l.nlines && first < 0; i++) {
+    const CTUI_WM_MARKUP_LINE *l = &g_l.lines[i];
+    for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
+      if (g_l.runs[r].ctl) {
+        first = i;
+      }
+    }
+  }
+  if (first >= 0) {
+    const CTUI_WM_MARKUP_LINE *l = &g_l.lines[first];
+    int in = 0, last_ctl = -1;
+    for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
+      int c = g_l.runs[r].ctl != 0;
+      in |= c;
+      split += in && !c && last_ctl == 1 && r + 1 < l->run + l->nrun &&
+               g_l.runs[r + 1].ctl;
+      gap += in && c && !(g_l.runs[r].ctl & CTUI_WM_MARKUP_CTL_EDGE) &&
+             g_l.text[g_l.runs[r].off] == ' ';
+      last_ctl = c;
+    }
+  }
+  CTUI_TEST_ASSERT(first >= 0 && !split && gap,
+                   "no run outside the button between its parts (line %d)",
+                   first);
+}
+
 /* an outline: a box only where frames are drawn */
 static void test_outline_box(void) {
   const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
@@ -2099,6 +2137,7 @@ int main(void) {
   ctui_log_init(E_ALL);
   test_outline_box();
   test_quiet_blank();
+  test_bridged_button();
   test_button_edges();
   test_page_menus();
   test_blink_marquee();
