@@ -871,10 +871,15 @@ static void roman(long v, int upper, char *out, size_t cap) {
 static void marker(const MU_NODE *n, const MU_NODE *item, int i, int digits,
                    char *mark, size_t cap, int *role) {
   static const char *const bullets[] = {"• ", "◦ ", "▪ "};
-  *role = CTUI_WM_MARKUP_MARK;
+  *role =
+      item->mhue ? ctui_wm_markup_hue_role(item->mhue) : CTUI_WM_MARKUP_MARK;
+  *role = *role == CTUI_WM_MARKUP_TEXT ? CTUI_WM_MARKUP_MARK : *role;
   long v = n->start + i;
   if (item->type != MU_ITEM) {
     mark[0] = '\0';
+  } else if (item->mtext && item->task < 0) {
+    /* ::marker's content (its own spaces, as written) */
+    snprintf(mark, cap, "%s", item->mtext);
   } else if (item->task >= 0) {
     snprintf(mark, cap, "%s ", item->task ? "☑" : "☐");
     *role = item->task ? CTUI_WM_MARKUP_TIP : CTUI_WM_MARKUP_MARK;

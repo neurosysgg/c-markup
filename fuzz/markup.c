@@ -3,7 +3,9 @@
  * HTML over markdown and the rest is the width (1-64); from 128 on, the
  * width in bits 1-6 and the low bit picking a web page in reader mode
  * (reader.c) over plain text (a mail's); the rest of the input is the
- * document, NULs and all. */
+ * document, NULs and all. HTML is parsed as a browser's page view does
+ * (a state: its controls as links), each control then worked (form.c)
+ * and the page parsed again with what that left. */
 #include "fuzz.h"
 
 #include "markup/markup.h"
@@ -67,6 +69,44 @@ static void check(const CTUI_WM_MARKUP_LINES *l, int nimages) {
   }
 }
 
+/* m's controls followed, a field given text, a select's first option
+ * picked, into st: then the document parsed again with it */
+static CTUI_WM_MARKUP *work(CTUI_WM_MARKUP *m, const char *buf, size_t n,
+                            CTUI_WM_MARKUP_STATE *st) {
+  CTUI_WM_MARKUP_LINES l = {0};
+  if (ctui_wm_markup_layout(m, 40, &l) != 0) {
+    return m;
+  }
+  for (int k = 0, done = 0; k < l.nlinks && done < 16; k++) {
+    if (ctui_wm_markup_control(m, k) < 0) {
+      continue;
+    }
+    done++;
+    CTUI_WM_MARKUP_DID did = {0};
+    int r = ctui_wm_markup_control_do(m, k, st, &did);
+    if (r == CTUI_WM_MARKUP_DO_TEXT) {
+      free(did.url.s);
+      did.url = (CTUI_WM_BUF){0};
+      r = ctui_wm_markup_control_text(m, did.node, "a b&c=%", st, &did);
+    } else if (r == CTUI_WM_MARKUP_DO_CHOOSE) {
+      r = ctui_wm_markup_control_pick(m, k, 0, st);
+    }
+    FUZZ_CHECK(r >= CTUI_WM_MARKUP_DO_NONE && r <= CTUI_WM_MARKUP_DO_POST,
+               "a control did %d", r);
+    FUZZ_CHECK((r != CTUI_WM_MARKUP_DO_GET && r != CTUI_WM_MARKUP_DO_POST) ||
+                   (did.url.s && strlen(did.url.s) == did.url.len),
+               "a form sent without its URL");
+    free(did.url.s);
+  }
+  ctui_wm_markup_lines_free(&l);
+  CTUI_WM_MARKUP *again = ctui_wm_markup_page_as(buf, n, 0, NULL, NULL, st);
+  if (again) {
+    ctui_wm_markup_free(m);
+    return again;
+  }
+  return m;
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   static int init;
   if (!init) {
@@ -84,11 +124,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   char *buf = malloc(size);
   memcpy(buf, data + 1, size - 1);
   CTUI_WM_MARKUP_PAGE info;
-  CTUI_WM_MARKUP *m = plain ? ctui_wm_markup_text(buf, size - 1)
-                      : page
-                          ? ctui_wm_markup_page(buf, size - 1, 1, &info, NULL)
-                      : html ? ctui_wm_markup_html(buf, size - 1)
-                             : ctui_wm_markup_md(buf, size - 1);
+  CTUI_WM_MARKUP_STATE st = {0};
+  CTUI_WM_MARKUP *m =
+      plain  ? ctui_wm_markup_text(buf, size - 1)
+      : page ? ctui_wm_markup_page(buf, size - 1, 1, &info, NULL)
+      : html ? ctui_wm_markup_page_as(buf, size - 1, 0, NULL, NULL, &st)
+             : ctui_wm_markup_md(buf, size - 1);
+  if (m && html) {
+    m = work(m, buf, size - 1, &st);
+  }
   if (page) {
     FUZZ_CHECK(memchr(info.title, 0, sizeof info.title) &&
                    memchr(info.base, 0, sizeof info.base) &&
@@ -132,6 +176,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     ctui_wm_markup_lines_free(&l);
     ctui_wm_markup_free(m);
   }
+  ctui_wm_markup_state_clear(&st);
   free(buf);
   return 0;
 }

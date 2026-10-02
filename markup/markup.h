@@ -116,6 +116,90 @@ int ctui_wm_markup_menus(const CTUI_WM_MARKUP *m,
 const CTUI_WM_MARKUP_MENU *ctui_wm_markup_menu_of(const CTUI_WM_MARKUP *m,
                                                   int link);
 
+/* A page's form controls, <details> and labels as the user works them
+ * (form.c): each one a link (URL "") Tab stops on, which
+ * ctui_wm_markup_control() knows from a link to follow. What they did is
+ * kept as edits to the page's tree -- an attribute of an element set or
+ * removed: checked, selected, open, value -- made each time the page is
+ * parsed again (ctui_wm_markup_page_as()), so its CSS (:checked,
+ * details[open]) sees them too. A GET form submitted is a URL to go to.
+ * Only a page parsed with a state has them (a browser's page view):
+ * elsewhere -- a mail, a README -- controls stay as they are drawn. */
+typedef struct {
+  int node;      /* the element (the tree the page parses into) */
+  char name[12]; /* the attribute */
+  char *value;   /* NULL: removed */
+} CTUI_WM_MARKUP_EDIT;
+
+typedef struct {
+  CTUI_WM_MARKUP_EDIT *edits;
+  int n, cap;
+} CTUI_WM_MARKUP_STATE;
+
+/* node's attribute name set to value (NULL: removed), in place of an
+ * earlier edit of the same: 0, or -1 without memory */
+int ctui_wm_markup_state_set(CTUI_WM_MARKUP_STATE *s, int node,
+                             const char *name, const char *value);
+/* every edit gone (s itself kept) */
+void ctui_wm_markup_state_clear(CTUI_WM_MARKUP_STATE *s);
+
+/* ctui_wm_markup_page() with state's edits made to its tree; with a
+ * state (an empty one too) the controls are links, without (NULL, and
+ * every other parse) they aren't */
+CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
+                                       CTUI_WM_MARKUP_PAGE *info,
+                                       const CTUI_WM_CSS_LINKED *linked,
+                                       const CTUI_WM_MARKUP_STATE *state);
+
+/* the element link stands for when it's a control (an input, a select,
+ * a textarea, a button, a <summary>, a label), -1 for a plain link */
+int ctui_wm_markup_control(const CTUI_WM_MARKUP *m, int link);
+
+/* the control label element node is for (its for=, else the first
+ * control in it) in d, -1 none */
+int ctui_wm_markup_label_for(const CTUI_WM_DOM *d, int node);
+
+/* what following a control does (ctui_wm_markup_control_do()) */
+enum {
+  CTUI_WM_MARKUP_DO_NONE = 0, /* nothing (a plain link, a disabled one) */
+  CTUI_WM_MARKUP_DO_CHANGED,  /* state changed: the page parsed again */
+  /* a text field: the app asks for its text (did->node's; its value now
+   * ctui_wm_markup_control_value()), then ctui_wm_markup_control_text() */
+  CTUI_WM_MARKUP_DO_TEXT,
+  CTUI_WM_MARKUP_DO_CHOOSE, /* a select: its options are menu_of(link)'s,
+                             * the one picked ctui_wm_markup_control_pick() */
+  CTUI_WM_MARKUP_DO_GET,    /* a form sent: go to did->url (as written,
+                             * relative to the page; its query the form's) */
+  CTUI_WM_MARKUP_DO_POST,   /* a form sent by POST: not done (did->url
+                             * its action) */
+};
+
+typedef struct {
+  int node;        /* the control it acted on (a label's: its control) */
+  CTUI_WM_BUF url; /* GET / POST's (the caller frees url.s) */
+} CTUI_WM_MARKUP_DID;
+
+/* control link followed (a click, Enter) in m, a page parsed with state:
+ * a check box or radio button (or its label) toggled, a <details> opened
+ * or closed (its <summary>), a reset button's form back as it came --
+ * state changed -- or what the app does next (CTUI_WM_MARKUP_DO_*) */
+int ctui_wm_markup_control_do(const CTUI_WM_MARKUP *m, int link,
+                              CTUI_WM_MARKUP_STATE *state,
+                              CTUI_WM_MARKUP_DID *did);
+/* text field node's value now, into out; its label (its placeholder, a
+ * <label>'s text, its name) into label */
+void ctui_wm_markup_control_value(const CTUI_WM_MARKUP *m, int node,
+                                  CTUI_WM_BUF *out, CTUI_WM_BUF *label);
+/* text field node given text: state changed (CHANGED), or, when its form
+ * is sent by Enter in it (a submit button, or it alone to type in), GET
+ * / POST as ctui_wm_markup_control_do() */
+int ctui_wm_markup_control_text(const CTUI_WM_MARKUP *m, int node,
+                                const char *text, CTUI_WM_MARKUP_STATE *state,
+                                CTUI_WM_MARKUP_DID *did);
+/* select link's option item (its menu's) chosen: CHANGED, or NONE */
+int ctui_wm_markup_control_pick(const CTUI_WM_MARKUP *m, int link, int item,
+                                CTUI_WM_MARKUP_STATE *state);
+
 /* what a run is, for its colours (the view maps each to a cell) */
 enum {
   CTUI_WM_MARKUP_TEXT = 0,
@@ -172,6 +256,9 @@ enum {
   /* text that stands for the drawn one's edge -- "[ ", " ▾ ]", ☐, "( )":
    * blank where it is drawn */
   CTUI_WM_MARKUP_CTL_EDGE = 0x40,
+  /* (a view's controls only) the selected link's check box or radio
+   * button, no label after it to carry the focus rectangle */
+  CTUI_WM_MARKUP_CTL_SEL = 0x80,
 };
 
 /* a run's attr bit of the markup's own, beside CTUI_ATTR_*: <blink>,

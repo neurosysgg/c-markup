@@ -537,6 +537,76 @@ const char *ctui_wm_dom_attr(const CTUI_WM_DOM *d, int node, const char *name) {
   return NULL;
 }
 
+/* s in d's pool: its offset, 0 (the empty string's) without memory */
+static uint32_t pool_put(CTUI_WM_DOM *d, const char *s) {
+  size_t at = d->pool.len, n = strlen(s);
+  if (at > UINT32_MAX - n - 2) {
+    return 0;
+  }
+  ctui_wm_buf_add(&d->pool, s, n);
+  ctui_wm_buf_add(&d->pool, "", 1);
+  return d->pool.s ? (uint32_t)at : 0;
+}
+
+int ctui_wm_dom_set_attr(CTUI_WM_DOM *d, int node, const char *name,
+                         const char *value) {
+  CTUI_WM_DOM_NODE *n = &d->nodes[node];
+  if (n->type != CTUI_WM_DOM_ELEM) {
+    return -1;
+  }
+  for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
+    if (strcmp(d->pool.s + d->attrs[a].name, name)) {
+      continue;
+    }
+    if (!value) {
+      /* the ones after it in the element's moved up */
+      memmove(&d->attrs[a], &d->attrs[a + 1],
+              (n->attr + n->nattr - a - 1) * sizeof *d->attrs);
+      n->nattr--;
+      return 0;
+    }
+    uint32_t v = pool_put(d, value);
+    if (!v && *value) {
+      return -1;
+    }
+    d->attrs[a].value = v;
+    d->attrs[a].raw = d->attrs[a].raw_len = 0;
+    return 0;
+  }
+  if (!value) {
+    return 0;
+  }
+  /* a new one: the element's attributes moved to the end, it after them */
+  int need = d->nattrs + (int)n->nattr + 1;
+  if (need > d->acap) {
+    int cap = d->acap ? d->acap : 64;
+    while (cap < need) {
+      cap *= 2;
+    }
+    CTUI_WM_DOM_ATTR *x = realloc(d->attrs, (size_t)cap * sizeof *x);
+    if (!x) {
+      return -1;
+    }
+    d->attrs = x;
+    d->acap = cap;
+  }
+  uint32_t nm = pool_put(d, name), v = pool_put(d, value);
+  if (!nm || (!v && *value)) {
+    return -1;
+  }
+  if (n->nattr && n->attr + n->nattr != (uint32_t)d->nattrs) {
+    memcpy(&d->attrs[d->nattrs], &d->attrs[n->attr],
+           n->nattr * sizeof *d->attrs);
+    n->attr = (uint32_t)d->nattrs;
+    d->nattrs += (int)n->nattr;
+  } else if (!n->nattr) {
+    n->attr = (uint32_t)d->nattrs;
+  }
+  d->attrs[d->nattrs++] = (CTUI_WM_DOM_ATTR){.name = nm, .value = v};
+  n->nattr++;
+  return 0;
+}
+
 int ctui_wm_dom_has_class(const CTUI_WM_DOM *d, int node, const char *word) {
   const char *c = ctui_wm_dom_attr(d, node, "class");
   size_t wl = strlen(word);

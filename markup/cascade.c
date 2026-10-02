@@ -496,6 +496,8 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   st->display = CTUI_WM_CSS_INLINE;
   st->gone = 0;
   st->before = st->after = 0;
+  st->marker = st->marker_rgb = 0;
+  st->marker_none = 0;
   *bold = *pbold;
   CTUI_WM_BUF buf[P_COUNT];
   const char *v[P_COUNT];
@@ -859,6 +861,10 @@ static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
   for (int e = 0; e < d->nnodes; e++) {
     CTUI_WM_CSS_STYLE *st = &out->el[e];
     st->hue = (uint8_t)ctui_wm_css_hue(st->color, st->bg, page);
+    st->marker_hue =
+        st->marker_rgb
+            ? (uint8_t)ctui_wm_css_hue(st->marker_rgb & 0xffffffu, st->bg, page)
+            : 0;
     st->panel = (uint8_t)ctui_wm_css_panel(st->bg, sheet);
     CTUI_WM_CSS_BOX *b = &out->box[e];
     int h = b->border_rgb
@@ -899,6 +905,46 @@ static void hints(const CTUI_WM_DOM *d, int e, WORDS *w) {
   }
   if (ink) {
     w->win[P_COLOR] = ink;
+  }
+}
+
+/* list item e's ::marker (its words w): content -- a string, quotes,
+ * counters, attr(); none -- display: none, and color */
+static void marker(CX *c, const CTUI_WM_DOM *d, int e, WORDS *w, VAR *vars,
+                   const char *quotes, CTUI_WM_CSS_STYLES *out) {
+  CTUI_WM_CSS_STYLE *st = &out->el[e];
+  const char *cv = w->win[P_CONTENT], *dsp = w->win[P_DISPLAY];
+  const char *col = w->win[P_COLOR];
+  if ((dsp && kw(dsp, "none")) || (cv && kw(cv, "none"))) {
+    st->marker_none = 1;
+    return;
+  }
+  CTUI_WM_BUF sub = {0};
+  if (cv && strstr(cv, "var(") && subst(cv, vars, &sub, 0) == 0 && sub.s) {
+    cv = sub.s;
+  }
+  if (cv && !kw(cv, "normal")) {
+    size_t at = out->text.len;
+    int opened = 0;
+    if (ctui_wm_css_content(cv, d, e, quotes, 0, &opened, &c->cnt,
+                            &out->text)) {
+      if (out->text.len == at) {
+        st->marker_none = 1; /* content: "" */
+      } else {
+        ctui_wm_buf_add(&out->text, "", 1);
+        st->marker = (uint32_t)at;
+      }
+    } else if (out->text.s) {
+      out->text.len = at;
+    }
+  }
+  free(sub.s);
+  uint32_t rgb;
+  int alpha;
+  if (col &&
+      ctui_wm_css_color(col, 0, st->color, c->media->dark, &rgb, &alpha) &&
+      alpha > 0) {
+    st->marker_rgb = 0x1000000u | (rgb & 0xffffffu);
   }
 }
 
@@ -973,12 +1019,12 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     }
   }
   qsort(mt, (size_t)nm, sizeof *mt, by_order);
-  int pe_of[3] = {PE_NONE, PE_BEFORE, PE_AFTER};
-  WORDS w[3];
+  int pe_of[4] = {PE_NONE, PE_BEFORE, PE_AFTER, PE_MARKER};
+  WORDS w[4];
   memset(w, 0, sizeof w);
   int parent = d->nodes[e].parent;
   VAR *vars = parent >= 0 ? c->vars[parent] : NULL;
-  VAR *pvars[3] = {vars, NULL, NULL};
+  VAR *pvars[4] = {vars, NULL, NULL, NULL};
   int hinted = 0;
   for (int imp = 0; imp < 2; imp++) {
     for (int i = 0; i < nm; i++) {
@@ -987,7 +1033,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
         hinted = 1;
       }
       const CSS_RULE *r = mt[i].ir->r;
-      for (int k = 0; k < 3; k++) {
+      for (int k = 0; k < 4; k++) {
         if (r->x->pe != pe_of[k]) {
           continue;
         }
@@ -1070,6 +1116,9 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     free(sub.s);
   }
   c->qdepth[e] = (uint8_t)(depth + (opened && depth < 255));
+  if (shown && st->display == CTUI_WM_CSS_LIST_ITEM) {
+    marker(c, d, e, &w[3], vars, quotes, out);
+  }
 }
 
 void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st) {

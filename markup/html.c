@@ -134,11 +134,11 @@ void ctui_wm_markup_html_add(MU_HTML *h, const char *s, size_t n) {
     }
   }
   int code = h->st ? h->mono > 0 : h->count[5] > 0;
-  int role = h->role >= 0     ? h->role
-             : code           ? CTUI_WM_MARKUP_CODE
-             : h->link >= 0   ? CTUI_WM_MARKUP_LINK
-             : h->marking > 0 ? CTUI_WM_MARKUP_MARK
-                              : h->leaf_role;
+  int role = h->role >= 0                             ? h->role
+             : code                                   ? CTUI_WM_MARKUP_CODE
+             : h->link >= 0 && h->link != h->ctl_link ? CTUI_WM_MARKUP_LINK
+             : h->marking > 0                         ? CTUI_WM_MARKUP_MARK
+                                                      : h->leaf_role;
   ctui_wm_markup_span_hue(h->m, s, n, role, attr, h->link, h->css_hue);
   h->space = s[n - 1] == ' ';
 }
@@ -416,7 +416,7 @@ static void tag(MU_HTML *h, const MU_TAG *t) {
   } else if (strcmp(nm, "a") == 0) {
     h->link = !t->close && t->href
                   ? ctui_wm_markup_link(h->m, t->href, t->href_len)
-                  : -1;
+                  : h->ctl_link; /* a label's link again after one in it */
     if (h->link >= 0 && t->title_len) {
       ctui_wm_markup_link_title(h->m, h->link, t->title, t->title_len);
     }
@@ -876,6 +876,55 @@ static int vspace(const MU_HTML *h, const CTUI_WM_DOM *d, int e, int side) {
   return vlines(b->vpx[side] + pad);
 }
 
+/* a button that does something (sends or resets its form), a details'
+ * <summary>, a label for a check box or radio button: a control's link
+ * over its content (form.c), unless it's in a link already */
+static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  const char *nm = ctui_wm_dom_name(d, e);
+  if (h->link >= 0 || h->ctl_el >= 0 || !h->st || !h->m->forms) {
+    return;
+  }
+  if (!strcmp(nm, "button")) {
+    const char *t = ctui_wm_dom_attr(d, e, "type");
+    if ((t && strcasecmp(t, "submit") && strcasecmp(t, "reset")) ||
+        ctui_wm_dom_attr(d, e, "disabled")) {
+      return;
+    }
+  } else if (!strcmp(nm, "summary")) {
+    int p = d->nodes[e].parent;
+    int first = p > 0 ? d->nodes[p].first : -1;
+    while (first >= 0 && strcmp(ctui_wm_dom_name(d, first), "summary")) {
+      first = d->nodes[first].next;
+    }
+    if (p <= 0 || strcmp(ctui_wm_dom_name(d, p), "details") || first != e) {
+      return;
+    }
+  } else if (!strcmp(nm, "label")) {
+    int c = ctui_wm_markup_label_for(d, e);
+    const char *t = c >= 0 ? ctui_wm_dom_attr(d, c, "type") : NULL;
+    if (!t || strcmp(ctui_wm_dom_name(d, c), "input") ||
+        (strcasecmp(t, "checkbox") && strcasecmp(t, "radio")) ||
+        ctui_wm_dom_attr(d, c, "disabled")) {
+      return;
+    }
+  } else {
+    return;
+  }
+  int link = ctui_wm_markup_control_link(h->m, e);
+  if (link >= 0) {
+    h->ctl_el = e;
+    h->ctl_keep = h->link;
+    h->link = h->ctl_link = link;
+  }
+}
+
+static void ctl_close(MU_HTML *h, int e) {
+  if (h->ctl_el == e) {
+    h->link = h->ctl_keep;
+    h->ctl_el = h->ctl_link = -1;
+  }
+}
+
 static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   MU_TAG t;
   if (mode & W_BLOCK) {
@@ -955,16 +1004,24 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     box_on(h, d, e, h->cur);
   }
   const CTUI_WM_CSS_STYLE *st = &h->st->el[e];
+  MU_NODE *item = NULL;
   if (!strcmp(ctui_wm_dom_name(d, e), "li") && !(mode & W_NOTAG) &&
       h->cur->type == MU_ITEM) {
-    h->cur->mark = st->display == CTUI_WM_CSS_LIST_ITEM
-                       ? st->list + 1
-                       : CTUI_WM_CSS_LIST_NONE + 1;
+    item = h->cur;
   } else if (!strcmp(ctui_wm_dom_name(d, e), "li") && kind == BOX_INSIDE &&
              h->cur->parent && h->cur->parent->type == MU_ITEM) {
-    h->cur->parent->mark = st->display == CTUI_WM_CSS_LIST_ITEM
-                               ? st->list + 1
-                               : CTUI_WM_CSS_LIST_NONE + 1;
+    item = h->cur->parent;
+  }
+  if (item) {
+    int listed = st->display == CTUI_WM_CSS_LIST_ITEM;
+    item->mark =
+        listed && !st->marker_none ? st->list + 1 : CTUI_WM_CSS_LIST_NONE + 1;
+    if (listed && st->marker && !st->marker_none) {
+      /* ::marker's content in place of the list's */
+      free(item->mtext);
+      item->mtext = strdup(h->st->text.s + st->marker);
+    }
+    item->mhue = st->marker_hue;
   }
   h->mono += (mode & W_MONO) != 0;
   const char *nm = ctui_wm_dom_name(d, e);
@@ -980,8 +1037,11 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       }
       int kind = button_kind(d, e);
       ctui_wm_markup_html_ctl(h, kind ? kind | CTUI_WM_MARKUP_CTL_EDGE : 0);
+      ctl_open(h, d, e);
       ctui_wm_markup_html_word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
       h->m->ctl = kind;
+    } else {
+      ctl_open(h, d, e);
     }
     if (kind == BOX_NONE && !(mode & (W_BLOCK | W_NOTAG)) &&
         inline_chip(h, d, e)) {
@@ -1009,6 +1069,7 @@ static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       ctui_wm_markup_html_word(h, " ]", 2, CTUI_WM_MARKUP_MARK);
       h->m->ctl = 0;
     }
+    ctl_close(h, e);
     if (h->chip == e + 1) {
       chip_edge(h, 1);
       h->chip = 0;
@@ -1308,7 +1369,10 @@ static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
                .pend = -1,
                .img = -1,
                .last_a = -1,
-               .last_link = -1};
+               .last_link = -1,
+               .ctl_el = -1,
+               .ctl_link = -1,
+               .ctl_keep = -1};
   /* its styles: the page's <style>s and linked sheets, style attributes,
    * HTML's own */
   CTUI_WM_CSS_SHEET **sheets = NULL;
@@ -1352,13 +1416,21 @@ CTUI_WM_MARKUP *ctui_wm_markup_html(const char *text, size_t len) {
 
 CTUI_WM_MARKUP *ctui_wm_markup_html_linked(const char *text, size_t len,
                                            const CTUI_WM_CSS_LINKED *linked) {
+  return ctui_wm_markup_html_state(text, len, linked, NULL);
+}
+
+CTUI_WM_MARKUP *ctui_wm_markup_html_state(const char *text, size_t len,
+                                          const CTUI_WM_CSS_LINKED *linked,
+                                          const CTUI_WM_MARKUP_STATE *state) {
   CTUI_WM_MARKUP *m = ctui_wm_markup_new();
   if (m == NULL) {
     return NULL;
   }
   /* the document keeps its tree, and where each element's spans are */
   m->dom = ctui_wm_dom_parse(text, len);
+  m->forms = state != NULL;
   if (m->dom) {
+    ctui_wm_markup_state_apply(m->dom, state);
     m->dom_span = malloc(sizeof(int32_t) * 2 * (size_t)m->dom->nnodes);
     for (int i = 0; m->dom_span && i < m->dom->nnodes * 2; i++) {
       m->dom_span[i] = -1;

@@ -40,6 +40,10 @@ typedef struct {
   int img;     /* the picture the <img> just read made, -1 none */
   int marquee; /* in a <marquee>: its CTUI_WM_MARKUP_MARQUEE_*, 0 none */
   int last_a, last_link; /* the last <a> made a link (element, link) */
+  /* the open button, <summary> or label that is a control's link
+   * (form.c): its element, its link (its text keeps its own role), the
+   * link it took over from; -1 none */
+  int ctl_el, ctl_link, ctl_keep;
 } MU_HTML;
 
 /* s[0..n) as text of the open leaf (one made where there's none), in the

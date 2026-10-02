@@ -68,6 +68,11 @@ const char *ctui_wm_dom_name(const CTUI_WM_DOM *d, int node);
 /* an element's attribute (name in lower case), decoded; NULL if it has
  * none by that name */
 const char *ctui_wm_dom_attr(const CTUI_WM_DOM *d, int node, const char *name);
+/* element node's attribute name (lower case) set to value, or removed
+ * (NULL): a page's controls as the user left them (markup.h's
+ * CTUI_WM_MARKUP_STATE). 0, or -1 (not an element, out of memory) */
+int ctui_wm_dom_set_attr(CTUI_WM_DOM *d, int node, const char *name,
+                         const char *value);
 /* 1 if the element's class list holds word */
 int ctui_wm_dom_has_class(const CTUI_WM_DOM *d, int node, const char *word);
 

@@ -256,8 +256,10 @@ void ctui_wm_css_complex_text(const SEL_COMPLEX *x, CTUI_WM_BUF *b) {
       ctui_wm_buf_add(b, cb, strlen(cb));
     }
   }
-  if (x->pe == PE_BEFORE || x->pe == PE_AFTER) {
-    const char *pe = x->pe == PE_BEFORE ? "::before" : "::after";
+  if (x->pe == PE_BEFORE || x->pe == PE_AFTER || x->pe == PE_MARKER) {
+    const char *pe = x->pe == PE_BEFORE  ? "::before"
+                     : x->pe == PE_AFTER ? "::after"
+                                         : "::marker";
     ctui_wm_buf_add(b, pe, strlen(pe));
   }
   ctui_wm_buf_add(b, "", 0);
@@ -526,9 +528,10 @@ static void pseudo(P *p, SEL_COMPOUND *c, SEL_COMPLEX *x, int element) {
     if (type == CSS_FUNCTION) {
       ctui_wm_css_skip_block(p->lx, CSS_RPAREN);
     }
-    x->pe = !strcmp(nm, "before")  ? PE_BEFORE
-            : !strcmp(nm, "after") ? PE_AFTER
-                                   : PE_OTHER;
+    x->pe = !strcmp(nm, "before")              ? PE_BEFORE
+            : !strcmp(nm, "after")             ? PE_AFTER
+            : !strcmp(nm, "marker") && element ? PE_MARKER
+                                               : PE_OTHER;
     x->spec += 1;
     return;
   }

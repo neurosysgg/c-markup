@@ -15,7 +15,8 @@
  * :nth-child(an+b [of S]) :nth-last-child :*-of-type :not() :is()
  * :where() :has() :link :any-link :checked :disabled :enabled :required
  * :optional :lang() :defined :open; :hover, :focus, :visited and the like
- * parse and never match; ::before/::after (and :before/:after). One
+ * parse and never match; ::before/::after (and :before/:after), ::marker
+ * (its content and colour). One
  * extension for people, not pages: :contains(text) -- the element's text
  * holds text, any case. */
 
@@ -153,6 +154,14 @@ typedef struct {
   /* ::before / ::after's content as text, offsets into the styles' text
    * (0 = none) */
   uint32_t before, after;
+  /* a list item's ::marker: its content (an offset like before's, 0 =
+   * the list's own marker), none at all (content: none, display: none),
+   * its colour (0x1000000 | 0xRRGGBB, 0 unsaid) and what that says
+   * (CTUI_WM_CSS_HUE_*) */
+  uint32_t marker;
+  uint8_t marker_none;
+  uint8_t marker_hue;
+  uint32_t marker_rgb;
 } CTUI_WM_CSS_STYLE;
 
 /* a background as the look can paint it (where controls are drawn, n4):

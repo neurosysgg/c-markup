@@ -2162,8 +2162,256 @@ static void test_outline_box(void) {
                    "where frames are drawn: a frame round it");
 }
 
+/* --- forms: controls as links, the state they're left in, a GET form
+ * sent --- */
+
+static CTUI_WM_MARKUP *g_fm;
+static CTUI_WM_MARKUP_STATE g_fs;
+
+/* the page parsed again with g_fs, laid out at 80 into g_l */
+static void form_parse(const char *page) {
+  ctui_wm_markup_free(g_fm);
+  g_fm = ctui_wm_markup_page_as(page, strlen(page), 0, NULL, NULL, &g_fs);
+  ctui_wm_markup_layout(g_fm, 80, &g_l);
+}
+
+/* the link standing for the element with id=id, -1 none */
+static int ctl_link(const char *id) {
+  const CTUI_WM_DOM *d = ctui_wm_markup_dom(g_fm);
+  for (int l = 0; l < g_l.nlinks; l++) {
+    int e = ctui_wm_markup_control(g_fm, l);
+    const char *v = e >= 0 ? ctui_wm_dom_attr(d, e, "id") : NULL;
+    if (e >= 0 && !v && !strcmp(ctui_wm_dom_name(d, e), "label")) {
+      /* a label round its control: the control's */
+      int c = ctui_wm_markup_label_for(d, e);
+      v = c >= 0 ? ctui_wm_dom_attr(d, c, "id") : NULL;
+    }
+    if (v && !strcmp(v, id)) {
+      return l;
+    }
+  }
+  return -1;
+}
+
+/* control id followed: what it did, the URL (GET / POST) into url */
+static int ctl_do(const char *id, char *url, size_t cap) {
+  CTUI_WM_MARKUP_DID did = {0};
+  int r = ctui_wm_markup_control_do(g_fm, ctl_link(id), &g_fs, &did);
+  snprintf(url, cap, "%s", did.url.s ? did.url.s : "");
+  free(did.url.s);
+  return r;
+}
+
+static int ctl_text(const char *id, const char *text, char *url, size_t cap) {
+  CTUI_WM_MARKUP_DID did = {0};
+  int r = ctui_wm_markup_control_do(g_fm, ctl_link(id), &g_fs, &did);
+  if (r != CTUI_WM_MARKUP_DO_TEXT) {
+    return -1;
+  }
+  r = ctui_wm_markup_control_text(g_fm, did.node, text, &g_fs, &did);
+  snprintf(url, cap, "%s", did.url.s ? did.url.s : "");
+  free(did.url.s);
+  return r;
+}
+
+static void test_forms(void) {
+  const char *page =
+      "<form action='/find?old=1#top'>"
+      "<input id=q name=q placeholder=Words>"
+      "<input type=hidden name=lang value=en>"
+      "<label><input id=cb type=checkbox name=all>All of them</label>"
+      "<input id=r1 type=radio name=k value=a checked>"
+      "<input id=r2 type=radio name=k value=b>"
+      "<select id=s name=s><option>One<option value=2>Two<option disabled>No"
+      "</select>"
+      "<textarea id=ta name=ta>As it came</textarea>"
+      "<input id=off name=off disabled value=x>"
+      "<input id=nothing type=button value=JS>"
+      "<button id=go name=b value=go>Go</button>"
+      "<input id=again type=reset>"
+      "</form>"
+      "<details id=d><summary id=sm>More</summary><p>inside</p></details>";
+  g_fs = (CTUI_WM_MARKUP_STATE){0};
+  CTUI_WM_MARKUP *plain = ctui_wm_markup_html(page, strlen(page));
+  CTUI_TEST_ASSERT(plain && plain->nctls == 0 && plain->nlinks == 0,
+                   "parsed without a state (a mail, a README): no controls "
+                   "as links (%d)",
+                   plain ? plain->nlinks : -1);
+  ctui_wm_markup_free(plain);
+  form_parse(page);
+  CTUI_TEST_ASSERT(ctl_link("q") >= 0 && ctl_link("cb") >= 0 &&
+                       ctl_link("r2") >= 0 && ctl_link("s") >= 0 &&
+                       ctl_link("ta") >= 0 && ctl_link("go") >= 0 &&
+                       ctl_link("again") >= 0 && ctl_link("sm") >= 0 &&
+                       ctl_link("off") < 0 && ctl_link("nothing") < 0,
+                   "the controls are links, a disabled one and a script's "
+                   "button not");
+  CTUI_TEST_ASSERT(run_of(0, "them")->link == ctl_link("cb") &&
+                       run_of(0, "☐")->link == ctl_link("cb") &&
+                       run_of(0, "them")->role == CTUI_WM_MARKUP_TEXT,
+                   "a label round its check box: one link, its text in its "
+                   "own colour");
+  char url[512];
+  CTUI_TEST_ASSERT(ctl_do("cb", url, sizeof url) == CTUI_WM_MARKUP_DO_CHANGED,
+                   "a check box followed: changed");
+  form_parse(page);
+  CTUI_TEST_ASSERT(strstr(line(0), "☑ All of them") != NULL,
+                   "parsed again it's ticked: '%s'", line(0));
+  ctl_do("r2", url, sizeof url);
+  form_parse(page);
+  CTUI_TEST_ASSERT(strstr(line(0), "( ) (•)") != NULL,
+                   "a radio button chosen, the other of its group not: '%s'",
+                   line(0));
+  const CTUI_WM_MARKUP_MENU *mn = ctui_wm_markup_menu_of(g_fm, ctl_link("s"));
+  CTUI_TEST_ASSERT(mn && mn->nitems == 2 &&
+                       !strcmp(mn->items[0].label, "• One") &&
+                       !strcmp(mn->items[1].label, "  Two") &&
+                       ctl_do("s", url, sizeof url) == CTUI_WM_MARKUP_DO_CHOOSE,
+                   "a select: its options its menu (the shown one marked, a "
+                   "disabled one not there), followed: CHOOSE");
+  CTUI_TEST_ASSERT(ctui_wm_markup_control_pick(g_fm, ctl_link("s"), 1, &g_fs) ==
+                       CTUI_WM_MARKUP_DO_CHANGED,
+                   "an option picked: changed");
+  form_parse(page);
+  CTUI_TEST_ASSERT(strstr(line(0), "[ Two ▾ ]") != NULL, "it shows: '%s'",
+                   line(0));
+  CTUI_TEST_ASSERT(ctl_text("ta", "new\ntext", url, sizeof url) ==
+                       CTUI_WM_MARKUP_DO_CHANGED,
+                   "a text area given text: changed, not sent");
+  form_parse(page);
+  CTUI_WM_BUF v = {0}, label = {0};
+  ctui_wm_markup_control_value(
+      g_fm, ctui_wm_markup_control(g_fm, ctl_link("q")), &v, &label);
+  CTUI_TEST_ASSERT(v.s && !strcmp(v.s, "") && label.s &&
+                       !strcmp(label.s, "Words"),
+                   "a field's value and what it is (its placeholder): '%s' "
+                   "'%s'",
+                   v.s ? v.s : "", label.s ? label.s : "");
+  free(v.s);
+  free(label.s);
+  CTUI_TEST_ASSERT(ctl_text("q", "tea & cake", url, sizeof url) ==
+                           CTUI_WM_MARKUP_DO_GET &&
+                       !strcmp(url, "/find?q=tea+%26+cake&lang=en&all=on&k=b&"
+                                    "s=2&ta=new%0Atext&b=go"),
+                   "Enter in a field sends the form by its submit button: "
+                   "the action's query given way, the entries in order: %s",
+                   url);
+  CTUI_TEST_ASSERT(ctl_do("again", url, sizeof url) ==
+                           CTUI_WM_MARKUP_DO_CHANGED &&
+                       g_fs.n == 0,
+                   "reset: the form's edits gone (%d)", g_fs.n);
+  form_parse(page);
+  CTUI_TEST_ASSERT(ctl_do("go", url, sizeof url) == CTUI_WM_MARKUP_DO_GET &&
+                       !strcmp(url, "/find?q=&lang=en&k=a&s=One&ta=As+it+came&"
+                                    "b=go"),
+                   "the button sends it as it came (a select's first option "
+                   "when none is chosen): %s",
+                   url);
+  CTUI_TEST_ASSERT(ctl_do("sm", url, sizeof url) == CTUI_WM_MARKUP_DO_CHANGED,
+                   "a summary followed: changed");
+  form_parse(page);
+  int shown = 0, open = 0;
+  for (int i = 0; i < g_l.nlines; i++) {
+    shown |= strstr(line(i), "inside") != NULL;
+    open |= strstr(line(i), "▾ More") != NULL;
+  }
+  CTUI_TEST_ASSERT(shown && open, "its details open");
+  ctui_wm_markup_state_clear(&g_fs);
+
+  /* one field and no button: Enter sends it; two: it doesn't; POST isn't
+   * sent; an image button says where; formaction */
+  form_parse("<form action=s><input id=a name=a></form>"
+             "<form><input id=b name=b><input id=c name=c></form>"
+             "<form method=post action=/login><input id=p name=p>"
+             "<input type=submit id=ps></form>"
+             "<form action=/x><input type=image name=pic id=im>"
+             "<button formaction=/y id=y>Y</button></form>");
+  int r1 = ctl_text("a", "x y", url, sizeof url);
+  CTUI_TEST_ASSERT(r1 == CTUI_WM_MARKUP_DO_GET && !strcmp(url, "s?a=x+y"),
+                   "a field alone in its form: sent (%s)", url);
+  CTUI_TEST_ASSERT(ctl_text("b", "1", url, sizeof url) ==
+                       CTUI_WM_MARKUP_DO_CHANGED,
+                   "one of two, no button: not sent");
+  CTUI_TEST_ASSERT(ctl_do("ps", url, sizeof url) == CTUI_WM_MARKUP_DO_POST &&
+                       !strcmp(url, "/login"),
+                   "POST: not sent, its action said (%s)", url);
+  CTUI_TEST_ASSERT(ctl_do("im", url, sizeof url) == CTUI_WM_MARKUP_DO_GET &&
+                       !strcmp(url, "/x?pic.x=0&pic.y=0"),
+                   "an image button: where it was clicked (%s)", url);
+  CTUI_TEST_ASSERT(ctl_do("y", url, sizeof url) == CTUI_WM_MARKUP_DO_GET &&
+                       !strcmp(url, "/y?"),
+                   "a button's formaction (%s)", url);
+  ctui_wm_markup_state_clear(&g_fs);
+
+  /* a CSS-only menu toggled by a hidden check box's label */
+  const char *burger =
+      "<style>#t {display:none} .menu {display:none}"
+      "#t:checked ~ .menu {display:block}</style>"
+      "<input type=checkbox id=t><label for=t id=lb>Menu</label>"
+      "<ul class=menu><li><a href=/a>A</a></ul><p>end";
+  form_parse(burger);
+  int a = 0;
+  for (int i = 0; i < g_l.nlinks; i++) {
+    a += !strcmp(g_l.links[i], "/a");
+  }
+  CTUI_TEST_ASSERT(a == 0 && ctl_link("lb") >= 0 &&
+                       ctl_do("lb", url, sizeof url) ==
+                           CTUI_WM_MARKUP_DO_CHANGED,
+                   "the label is a link, the menu hidden");
+  form_parse(burger);
+  for (int i = 0; i < g_l.nlinks; i++) {
+    a += !strcmp(g_l.links[i], "/a");
+  }
+  CTUI_TEST_ASSERT(a == 1, "followed: its box ticked, :checked shows the menu");
+  ctui_wm_markup_state_clear(&g_fs);
+  ctui_wm_markup_lines_free(&g_l);
+  ctui_wm_markup_free(g_fm);
+  g_fm = NULL;
+}
+
+/* ::marker: its content in place of the list's marker, none at all, its
+ * colour's hue; an item that isn't a list-item's has none */
+static void test_marker(void) {
+  int n = html("<style>.arrow li::marker {content: '→ '}"
+               ".red li::marker {color: #d00}"
+               ".none li::marker {content: none}"
+               ".flat li {display: block} .flat li::marker {content: 'x '}"
+               "</style>"
+               "<ul class=arrow><li>one<li>two</ul>"
+               "<ul class=red><li>red</ul>"
+               "<ul class=none><li>bare</ul>"
+               "<ul class=flat><li>flat</ul>"
+               "<ul><li>plain</ul>",
+               40);
+  int arrow = -1, red = -1, bare = -1, flat = -1, plain = -1;
+  for (int i = 0; i < n; i++) {
+    const char *l = line(i);
+    arrow = strstr(l, "one") ? i : arrow;
+    red = strstr(l, "red") ? i : red;
+    bare = strstr(l, "bare") ? i : bare;
+    flat = strstr(l, "flat") ? i : flat;
+    plain = strstr(l, "plain") ? i : plain;
+  }
+  CTUI_TEST_ASSERT(arrow >= 0 &&
+                       !strncmp(line(arrow), "→ one", strlen("→ one")) &&
+                       !strncmp(line(arrow + 1), "→ two", strlen("→ two")),
+                   "content: the item's marker ('%s')", line(arrow));
+  CTUI_TEST_ASSERT(red >= 0 && !strcmp(line(red), "• red") &&
+                       run_of(red, "•")->role == CTUI_WM_MARKUP_RED &&
+                       run_of(red, "red")->role == CTUI_WM_MARKUP_TEXT,
+                   "color: the marker in its hue, the text not");
+  CTUI_TEST_ASSERT(bare >= 0 && !strcmp(line(bare), "bare") && flat >= 0 &&
+                       !strcmp(line(flat), "flat") && plain >= 0 &&
+                       !strcmp(line(plain), "• plain"),
+                   "content none: no marker ('%s'); not a list-item: none "
+                   "('%s'); without ::marker the list's ('%s')",
+                   line(bare), line(flat), line(plain));
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_forms();
+  test_marker();
   test_outline_box();
   test_quiet_blank();
   test_bridged_button();

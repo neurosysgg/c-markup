@@ -77,6 +77,10 @@ struct MU_NODE {
   /* list item: its marker by CSS (list-style-type + 1: 1 none, ...; 0 =
    * the list's own: bullet by depth, or its number) */
   int mark;
+  /* list item: its ::marker's content in place of mark's (NULL none),
+   * its colour's hue (CTUI_WM_CSS_HUE_*, 0 the marks' own) */
+  char *mtext;
+  int mhue;
   int talign; /* paragraph, heading: MU_ALIGN_* (text-align) */
   /* HTML: the element's box by CSS (css.h) when it shows something of
    * its own -- padding, borders, a width, a flex row -- or is a flex
@@ -150,6 +154,13 @@ struct CTUI_WM_MARKUP {
   int nimages, images_cap, img;
   CTUI_WM_MARKUP_MENU *menus;
   int nmenus;
+  /* the links that are form controls, <summary>s and labels (form.c):
+   * each one's element */
+  struct {
+    int link, node;
+  } *ctls;
+  int nctls, ctls_cap;
+  int forms; /* parsed with a state: controls are links (else not) */
   /* HTML: the element tree it was made from, and each node's first span
    * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1
    * for nodes not shown) */
@@ -220,6 +231,19 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t);
  * for code/kbd/tt/samp; 0 and role untouched for anything else */
 int ctui_wm_markup_tag_style(const char *name, int *role);
 
+/* --- form.c --- */
+
+/* a link (URL "") standing for element node, a control (form.c's
+ * ctui_wm_markup_control()): its index, -1 without memory */
+int ctui_wm_markup_control_link(CTUI_WM_MARKUP *m, int node);
+/* select sel's options that can be chosen (not disabled), in order, into
+ * opts: how many (at most cap) */
+int ctui_wm_markup_select_options(const CTUI_WM_DOM *d, int sel, int *opts,
+                                  int cap);
+/* state's edits made to d (those out of its range left out) */
+void ctui_wm_markup_state_apply(CTUI_WM_DOM *d,
+                                const CTUI_WM_MARKUP_STATE *state);
+
 /* --- md_inline.c: s[0..n) (a paragraph, heading or cell) as spans --- */
 void ctui_wm_markup_md_inline(CTUI_WM_MARKUP *m, const char *s, size_t n,
                               int role, int attr);
@@ -228,6 +252,10 @@ void ctui_wm_markup_md_inline(CTUI_WM_MARKUP *m, const char *s, size_t n,
 /* markup_html() with the sheets the page links to (NULL: none) */
 CTUI_WM_MARKUP *ctui_wm_markup_html_linked(const char *text, size_t len,
                                            const CTUI_WM_CSS_LINKED *linked);
+/* ... with state's edits made to its tree first (NULL: none) */
+CTUI_WM_MARKUP *ctui_wm_markup_html_state(const char *text, size_t len,
+                                          const CTUI_WM_CSS_LINKED *linked,
+                                          const CTUI_WM_MARKUP_STATE *state);
 void ctui_wm_markup_html_into(CTUI_WM_MARKUP *m, MU_NODE *parent, const char *s,
                               size_t n);
 

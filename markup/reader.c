@@ -520,6 +520,13 @@ static int choose(R *r, int *pick, int cap) {
 CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
                                     CTUI_WM_MARKUP_PAGE *info,
                                     const CTUI_WM_CSS_LINKED *linked) {
+  return ctui_wm_markup_page_as(text, len, reader, info, linked, NULL);
+}
+
+CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
+                                       CTUI_WM_MARKUP_PAGE *info,
+                                       const CTUI_WM_CSS_LINKED *linked,
+                                       const CTUI_WM_MARKUP_STATE *state) {
   R r = {.s = text, .n = len, .info = info};
   if (info) {
     memset(info, 0, sizeof *info);
@@ -528,14 +535,14 @@ CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
   if (!reader) {
     free(r.el);
     free(r.head.s);
-    return ctui_wm_markup_html_linked(text, len, linked);
+    return ctui_wm_markup_html_state(text, len, linked, state);
   }
   score(&r);
   int pick[64], np = choose(&r, pick, 64);
   if (np == 0) {
     free(r.el);
     free(r.head.s);
-    return ctui_wm_markup_html_linked(text, len, linked);
+    return ctui_wm_markup_html_state(text, len, linked, state);
   }
   CTUI_WM_BUF b = {0};
   ctui_wm_buf_add(&b, "", 0);
@@ -573,8 +580,8 @@ CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
             r.nel, r.el[pick[0]].name, np, np == 1 ? "" : "s", b.len, len,
             ctui_tick_advance());
   free(r.el);
-  CTUI_WM_MARKUP *m = b.s ? ctui_wm_markup_html_linked(b.s, b.len, linked)
-                          : ctui_wm_markup_html_linked(text, len, linked);
+  CTUI_WM_MARKUP *m = b.s ? ctui_wm_markup_html_state(b.s, b.len, linked, state)
+                          : ctui_wm_markup_html_state(text, len, linked, state);
   free(b.s);
   return m;
 }

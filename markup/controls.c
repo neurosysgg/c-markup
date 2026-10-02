@@ -65,6 +65,14 @@ static void control(MU_HTML *h, const CTUI_WM_DOM *d, int e, int kind,
   if (ctui_wm_dom_attr(d, e, "disabled")) {
     kind |= CTUI_WM_MARKUP_CTL_OFF;
   }
+  /* a link to work it by (in a label for it: the label's), unless it's
+   * off or does nothing without the page's scripts */
+  const char *type = ctui_wm_dom_attr(d, e, "type");
+  int was_link = h->link;
+  if (h->link < 0 && h->m->forms && !(kind & CTUI_WM_MARKUP_CTL_OFF) &&
+      !(type && !strcasecmp(type, "button"))) {
+    h->link = ctui_wm_markup_control_link(h->m, e);
+  }
   CTUI_WM_BUF b = {0};
   if (cols > 0) {
     ctui_wm_buf_add(&b, s, n);
@@ -91,6 +99,7 @@ static void control(MU_HTML *h, const CTUI_WM_DOM *d, int e, int kind,
   h->m->ctl = kind | CTUI_WM_MARKUP_CTL_EDGE;
   ctui_wm_markup_html_word(h, close, strlen(close), CTUI_WM_MARKUP_MARK);
   h->m->ctl = 0;
+  h->link = was_link;
 }
 
 /* an attribute as written (entities and all), NULL if it has none */
@@ -199,6 +208,42 @@ static int svg_picture(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   return img;
 }
 
+/* select e's options as the menu of its link, the one shown (pick)
+ * marked */
+static void options(CTUI_WM_MARKUP *m, const CTUI_WM_DOM *d, int e, int link,
+                    int pick) {
+  int opts[CTUI_WM_MARKUP_MENU_ITEMS];
+  int n = ctui_wm_markup_select_options(d, e, opts, CTUI_WM_MARKUP_MENU_ITEMS);
+  int multi = ctui_wm_dom_attr(d, e, "multiple") != NULL;
+  CTUI_WM_MARKUP_MENU *g =
+      n ? realloc(m->menus, sizeof *g * (size_t)(m->nmenus + 1)) : NULL;
+  if (!g) {
+    return;
+  }
+  m->menus = g;
+  CTUI_WM_MARKUP_MENU menu = {.link = link,
+                              .items = calloc((size_t)n, sizeof *menu.items)};
+  for (int i = 0; menu.items && i < n; i++) {
+    CTUI_WM_BUF b = {0};
+    int on = multi ? ctui_wm_dom_attr(d, opts[i], "selected") != NULL
+                   : opts[i] == pick;
+    ctui_wm_buf_add(&b, on ? "• " : "  ", strlen(on ? "• " : "  "));
+    ctui_wm_dom_text(d, opts[i], &b, 158);
+    char *href = strdup("");
+    if (!b.s || !href) {
+      free(b.s);
+      free(href);
+      break;
+    }
+    menu.items[menu.nitems++] = (CTUI_WM_MARKUP_MENU_ITEM){b.s, href};
+  }
+  if (menu.nitems) {
+    m->menus[m->nmenus++] = menu;
+  } else {
+    free(menu.items);
+  }
+}
+
 int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   const char *nm = ctui_wm_dom_name(d, e);
   size_t n;
@@ -266,11 +311,21 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     if (pick >= 0) {
       ctui_wm_dom_text(d, pick, &b, 60);
     }
+    int links = h->m->nlinks;
     control(h, d, e, CTUI_WM_MARKUP_CTL_SELECT, "[ ", b.s ? b.s : "", b.len,
             CTUI_WM_MARKUP_MARK, " ▾ ]", 0);
+    if (h->m->nlinks > links && ctui_wm_markup_control(h->m, links) == e) {
+      options(h->m, d, e, links, pick);
+    }
   } else if (!strcmp(nm, "textarea")) {
     const char *ph = ctui_wm_dom_attr(d, e, "placeholder");
-    ctui_wm_dom_text(d, e, &b, 60);
+    const char *typed = ctui_wm_dom_attr(d, e, "value"); /* form.c's */
+    if (typed) {
+      ctui_wm_buf_add(&b, typed, strlen(typed));
+      ctui_wm_buf_add(&b, "", 0);
+    } else {
+      ctui_wm_dom_text(d, e, &b, 60);
+    }
     int empty = b.len == 0;
     if (empty && ph) {
       ctui_wm_buf_printf(&b, "%s…", ph);

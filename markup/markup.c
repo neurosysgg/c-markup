@@ -56,6 +56,7 @@ void ctui_wm_markup_node_free(MU_NODE *n) {
   free(n->text.s);
   free(n->hues.s);
   free(n->linked.s);
+  free(n->mtext);
   free(n);
 }
 
@@ -96,6 +97,7 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
   for (int i = 0; i < m->nimages; i++) {
     free(m->images[i].src);
   }
+  free(m->ctls);
   for (int i = 0; i < m->nmenus; i++) {
     for (int k = 0; k < m->menus[i].nitems; k++) {
       free(m->menus[i].items[k].label);

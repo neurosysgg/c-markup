@@ -86,7 +86,7 @@ enum {
 enum { COMB_NONE, COMB_DESC, COMB_CHILD, COMB_NEXT, COMB_LATER };
 
 /* pseudo-elements a rule can be for */
-enum { PE_NONE, PE_BEFORE, PE_AFTER, PE_OTHER };
+enum { PE_NONE, PE_BEFORE, PE_AFTER, PE_MARKER, PE_OTHER };
 
 typedef struct {
   uint8_t kind, op, icase;
