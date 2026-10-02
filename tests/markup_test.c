@@ -1598,6 +1598,115 @@ static void test_n5(void) {
   ctui_wm_markup_free(m);
 }
 
+static int source(const char *s, int lang, int width, int flags) {
+  CTUI_WM_MARKUP *m = ctui_wm_markup_source(s, strlen(s), lang);
+  static CTUI_WM_MARKUP *last;
+  ctui_wm_markup_free(last);
+  last = m;
+  ctui_wm_markup_layout_as(m, width, flags, &g_l);
+  return g_l.nlines;
+}
+
+/* View > Document Source: the parsers' reading in Firefox's colours */
+static void test_source(void) {
+  int n = source("<!DOCTYPE html>\r\n<!-- hi -->\n"
+                 "<p class=\"a\" id=xy>a &amp; b</p>\n<style>\n"
+                 ".a, #b { color: #f00 !important; margin: 0 2px }\n"
+                 "@media screen { p { left: auto } } /* n */\n"
+                 "</style>\n\n\tend <b>\n",
+                 CTUI_WM_MARKUP_SOURCE_HTML, 80, CTUI_WM_MARKUP_LAYOUT_FRAMES);
+  const char *want[] = {"<!DOCTYPE html>",
+                        "<!-- hi -->",
+                        "<p class=\"a\" id=xy>a &amp; b</p>",
+                        "<style>",
+                        ".a, #b { color: #f00 !important; margin: 0 2px }",
+                        "@media screen { p { left: auto } } /* n */",
+                        "</style>",
+                        "",
+                        "        end <b>"};
+  int ok = n == 9;
+  for (int i = 0; i < n && i < 9; i++) {
+    if (strcmp(line(i), want[i])) {
+      ok = 0;
+      printf("  line %d: '%s', want '%s'\n", i, line(i), want[i]);
+    }
+  }
+  CTUI_TEST_ASSERT(ok && g_l.nframes == 0 &&
+                       run_of(2, "a ")->role == CTUI_WM_MARKUP_TEXT,
+                   "a source's lines as they are, as text, no field (%d "
+                   "lines, %d frames)",
+                   n, g_l.nframes);
+  struct {
+    int line;
+    const char *s;
+    int hue;
+  } h[] = {
+      {0, "<!DOCTYPE html>", CTUI_WM_CSS_HUE_DIM},
+      {1, "<!-- hi -->", CTUI_WM_CSS_HUE_GREEN},
+      {2, "<p", CTUI_WM_CSS_HUE_MAGENTA},
+      {2, "class", CTUI_WM_CSS_HUE_YELLOW},
+      {2, "\"a\"", CTUI_WM_CSS_HUE_BLUE},
+      {2, "xy", CTUI_WM_CSS_HUE_BLUE},
+      {2, "a ", 0},
+      {2, "&amp;", CTUI_WM_CSS_HUE_RED},
+      {2, "</p>", CTUI_WM_CSS_HUE_MAGENTA},
+      {3, "<style>", CTUI_WM_CSS_HUE_MAGENTA},
+      {4, ".a", CTUI_WM_CSS_HUE_MAGENTA},
+      {4, "#b", CTUI_WM_CSS_HUE_MAGENTA},
+      {4, "color", CTUI_WM_CSS_HUE_YELLOW},
+      {4, "#f00", CTUI_WM_CSS_HUE_CYAN},
+      {4, "!important", CTUI_WM_CSS_HUE_RED},
+      {4, "margin", CTUI_WM_CSS_HUE_YELLOW},
+      {4, "2px", CTUI_WM_CSS_HUE_CYAN},
+      {5, "@media", CTUI_WM_CSS_HUE_RED},
+      {5, "screen", 0},
+      {5, "p", CTUI_WM_CSS_HUE_MAGENTA},
+      {5, "left", CTUI_WM_CSS_HUE_YELLOW},
+      {5, "auto", CTUI_WM_CSS_HUE_BLUE},
+      {5, "/* n */", CTUI_WM_CSS_HUE_GREEN},
+      {6, "</style>", CTUI_WM_CSS_HUE_MAGENTA},
+      {8, "end", 0},
+      {8, "<b>", CTUI_WM_CSS_HUE_MAGENTA},
+  };
+  ok = 1;
+  for (size_t i = 0; i < sizeof h / sizeof *h; i++) {
+    const CTUI_WM_MARKUP_RUN *r = run_of(h[i].line, h[i].s);
+    if (r->hue != h[i].hue) {
+      ok = 0;
+      printf("  line %d '%s': hue %d (%u bytes), want %d\n", h[i].line, h[i].s,
+             r->hue, r->len, h[i].hue);
+    }
+  }
+  CTUI_TEST_ASSERT(ok, "tags, attributes, entities, comments, CSS coloured");
+
+  /* "a < b" and a tag never closed are text, as the page reads them */
+  source("<p>a < b</p><a href='x", CTUI_WM_MARKUP_SOURCE_HTML, 80, 0);
+  CTUI_TEST_ASSERT(run_of(0, "a < b")->hue == 0 &&
+                       run_of(0, "<a href='x")->hue == 0,
+                   "text the DOM reads as text stays plain");
+  source("a{b:c}", CTUI_WM_MARKUP_SOURCE_CSS, 80, 0);
+  CTUI_TEST_ASSERT(run_of(0, "a")->hue == CTUI_WM_CSS_HUE_MAGENTA &&
+                       run_of(0, "b")->hue == CTUI_WM_CSS_HUE_YELLOW &&
+                       run_of(0, "c")->hue == CTUI_WM_CSS_HUE_BLUE,
+                   "a stylesheet on its own");
+  n = source("<a href=one title=two>", CTUI_WM_MARKUP_SOURCE_HTML, 10, 0);
+  ok = n == 3 && !strcmp(line(0), "<a ") && !strcmp(line(1), "href=one ") &&
+       !strcmp(line(2), "title=two>");
+  CTUI_TEST_ASSERT(ok, "wrapped at blanks (%d lines, the last '%s')", n,
+                   line(n - 1));
+  n = source("<a href=one title=two>", CTUI_WM_MARKUP_SOURCE_HTML, 11, 0);
+  ok = n == 2 && !strcmp(line(0), "<a href=one") &&
+       !strcmp(line(1), "title=two>");
+  CTUI_TEST_ASSERT(ok,
+                   "a blank past the line's end dropped (%d lines, the "
+                   "last '%s')",
+                   n, line(n - 1));
+  n = source("> not a quote\n-- \nx", CTUI_WM_MARKUP_SOURCE_PLAIN, 80, 0);
+  CTUI_TEST_ASSERT(n == 3 && !strcmp(line(0), "> not a quote") &&
+                       run_of(2, "x")->role == CTUI_WM_MARKUP_TEXT,
+                   "plain: the lines as they are (%d)", n);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_n5();
@@ -1622,6 +1731,7 @@ int main(void) {
   test_fuzzed();
   test_view();
   test_colours();
+  test_source();
   md("", 10);
   CTUI_TEST_ASSERT(g_l.nlines == 0, "an empty text, no lines");
   ctui_wm_markup_lines_free(&g_l);

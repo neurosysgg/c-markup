@@ -583,12 +583,27 @@ static void prefixed(MU_OUT *o, MU_OUT *sub, const char *first,
   }
 }
 
+/* the columns of the word s starts with (up to a blank) */
+static int word_cols(const char *s, size_t n) {
+  int cols = 0;
+  for (size_t i = 0; i < n && s[i] != ' ';) {
+    int cw;
+    size_t k = ctui_utf8_cluster(s + i, n - i, NULL, &cw);
+    if (k == 0) {
+      break;
+    }
+    cols += cw;
+    i += k;
+  }
+  return cols;
+}
+
 static void code(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   int first = o->nlines;
   const char *s = n->text.s ? n->text.s : "";
   size_t len = n->text.s ? n->text.len : 0;
   size_t skip = 0; /* bytes of n->text before s (for its hues) */
-  if (len && s[0] == '\n' && !n->fence) {
+  if (len && s[0] == '\n' && !n->fence && !n->bare) {
     s++; /* <pre>'s first line break isn't its */
     len--;
     skip = 1;
@@ -596,7 +611,10 @@ static void code(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   while (len && (s[len - 1] == '\n' || s[len - 1] == ' ')) {
     len--;
   }
-  int room = width > 2 ? width - 1 : 1;
+  /* a source is text: no background, no margin, no field */
+  int role = n->bare ? CTUI_WM_MARKUP_TEXT : CTUI_WM_MARKUP_CODE;
+  int pad = !n->bare;
+  int room = width > 1 + pad ? width - pad : 1;
   if (n->info[0]) {
     ctui_wm_markup_line_new(o, CTUI_WM_MARKUP_CODE);
     ctui_wm_markup_run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
@@ -607,8 +625,10 @@ static void code(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   do {
     const char *nl = memchr(s + i, '\n', len - i);
     size_t e = nl ? (size_t)(nl - s) : len;
-    ctui_wm_markup_line_new(o, CTUI_WM_MARKUP_CODE);
-    ctui_wm_markup_run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
+    ctui_wm_markup_line_new(o, role);
+    if (pad) {
+      ctui_wm_markup_run_add(o, " ", 1, role, 0, -1);
+    }
     int col = 0;
     while (i < e) {
       int cw;
@@ -616,20 +636,32 @@ static void code(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
       if (k == 0) {
         break;
       }
-      if (col + cw > room && col > 0) {
-        ctui_wm_markup_line_new(o, CTUI_WM_MARKUP_CODE);
-        ctui_wm_markup_run_add(o, " ", 1, CTUI_WM_MARKUP_CODE, 0, -1);
+      /* a source wraps at blanks: a word that doesn't fit on what's
+       * left of the line starts the next (one longer than a line is cut) */
+      int wrap = col + cw > room;
+      if (n->bare && !wrap && col > 0 && s[i] != ' ' && s[i - 1] == ' ') {
+        wrap = col + word_cols(s + i, e - i) > room;
+      }
+      if (wrap && col > 0) {
+        ctui_wm_markup_line_new(o, role);
+        if (pad) {
+          ctui_wm_markup_run_add(o, " ", 1, role, 0, -1);
+        }
         col = 0;
+        if (n->bare && s[i] == ' ') {
+          i += k; /* the blank it wrapped at */
+          continue;
+        }
       }
       size_t at = skip + i;
       int hue = at < n->hues.len ? (unsigned char)n->hues.s[at] : 0;
-      run_span(o, s + i, k, CTUI_WM_MARKUP_CODE, 0, hue, -1, -1, 0);
+      run_span(o, s + i, k, role, 0, hue, -1, -1, 0);
       col += cw;
       i += k;
     }
     i = e + 1;
   } while (i <= len);
-  if (L->frames && !MEASURING(width)) {
+  if (L->frames && !MEASURING(width) && !n->bare) {
     ctui_wm_markup_frame(o, first, o->nlines - 1, 0, width,
                          CTUI_WM_MARKUP_FRAME_FIELD, 0xf, 2, BOTH);
   }

@@ -60,8 +60,9 @@ struct MU_NODE {
   int titled;  /* alert: its title is in its content (GitHub's HTML) */
   char fence;  /* md code: '`' / '~', 0 = indented */
   int fence_len, fence_indent;
-  char info[32];                    /* code: its language */
-  int ncols;                        /* table */
+  char info[32]; /* code: its language */
+  int bare;      /* code: drawn as text, no field round it (a source) */
+  int ncols;     /* table */
   unsigned char align[MU_MAX_COLS]; /* table: MU_ALIGN_* per column */
   int header;                       /* row: a header row; cell: a <th> */
   int html;                         /* raw: an HTML block, else a table */

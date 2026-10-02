@@ -28,6 +28,16 @@ CTUI_WM_MARKUP *ctui_wm_markup_html(const char *text, size_t len);
 /* plain text (a mail's): its lines kept, "> " quotes nested and coloured
  * by level, bare URLs linked, a signature (after "-- ") dimmed */
 CTUI_WM_MARKUP *ctui_wm_markup_text(const char *text, size_t len);
+/* a document's source (ctui-web's View > Document Source): its lines as
+ * they are, as text, coloured as lang (CTUI_WM_MARKUP_SOURCE_*) by what
+ * the HTML / CSS parsers make of it -- tags, attributes, comments,
+ * entities; selectors, properties, values -- or not at all (PLAIN) */
+enum {
+  CTUI_WM_MARKUP_SOURCE_PLAIN = 0,
+  CTUI_WM_MARKUP_SOURCE_HTML,
+  CTUI_WM_MARKUP_SOURCE_CSS,
+};
+CTUI_WM_MARKUP *ctui_wm_markup_source(const char *text, size_t len, int lang);
 void ctui_wm_markup_free(CTUI_WM_MARKUP *m);
 
 /* the viewport HTML's CSS is told about (@media): a terminal cols x rows
