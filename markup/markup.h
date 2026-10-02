@@ -80,6 +80,9 @@ typedef struct {
   /* its own size once the app knows it (ctui_wm_markup_image_size()),
    * 0 unknown; failed: it won't come (its alt text stays) */
   int nw, nh, failed;
+  /* nothing to say for it (an inline <svg> without a <title>, an
+   * icon's): only where frames are drawn, the text tier leaves it out */
+  int quiet;
 } CTUI_WM_MARKUP_IMAGE;
 
 /* m's pictures in document order (*out the model's): how many */

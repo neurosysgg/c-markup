@@ -2036,15 +2036,17 @@ static void test_button_edges(void) {
                 !(x->ctl & CTUI_WM_MARKUP_CTL_EDGE);
     }
   }
-  CTUI_TEST_ASSERT(n == 9 && !strcmp(line(0), "a  ") &&
-                       !strcmp(line(4), "  b") &&
-                       !strcmp(line(6), "    icon") && !edges && button >= 1 &&
-                       (run_of(2, "Go")->ctl & CTUI_WM_MARKUP_CTL_KIND) ==
-                           CTUI_WM_MARKUP_CTL_BUTTON,
-                   "where controls are drawn: no button edges left without "
-                   "their text, the label still the button's (%d lines, %d "
-                   "edges)",
-                   n, edges);
+  const CTUI_WM_MARKUP_FRAME *pic = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  CTUI_TEST_ASSERT(
+      n == 9 && !strcmp(line(0), "a  ") && !strcmp(line(4), "  b") &&
+          !strcmp(line(6), "       icon") && pic && pic->first == 6 &&
+          pic->col == 2 && !edges && button >= 1 &&
+          (run_of(2, "Go")->ctl & CTUI_WM_MARKUP_CTL_KIND) ==
+              CTUI_WM_MARKUP_CTL_BUTTON,
+      "where controls are drawn: no button edges left without "
+      "their text (the icon's <svg> a picture), the label still "
+      "the button's (%d lines, %d edges)",
+      n, edges);
   const CTUI_WM_MARKUP_RUN *box = run_of(8, "\xe2\x98\x90");
   CTUI_TEST_ASSERT(
       (box->ctl & CTUI_WM_MARKUP_CTL_EDGE) &&

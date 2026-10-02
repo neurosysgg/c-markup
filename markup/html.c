@@ -40,10 +40,17 @@ static void leaf_close(MU_HTML *h) {
   if (h->leaf == NULL) {
     return;
   }
-  /* its last white space goes */
+  /* its last white space goes (that before a quiet picture at its end
+   * too: the text tier leaves the picture out) */
   CTUI_WM_MARKUP *m = h->m;
+  int last = m->nspans - 1;
+  while (last > h->leaf->sp && m->spans[last].img >= 0 &&
+         m->spans[last].img < m->nimages &&
+         m->images[m->spans[last].img].quiet) {
+    last--;
+  }
   if (m->nspans > h->leaf->sp) {
-    MU_SPAN *l = &m->spans[m->nspans - 1];
+    MU_SPAN *l = &m->spans[last];
     while (!l->brk && l->len > 0 && m->text.s[l->off + l->len - 1] == ' ') {
       l->len--;
     }

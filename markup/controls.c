@@ -132,6 +132,72 @@ static void media_link(MU_HTML *h, const char *label, const char *url,
   h->link = keep;
 }
 
+/* the largest inline <svg> made a picture (its source as a data: URI) */
+#define SVG_MAX (256u << 10)
+
+/* inline <svg> e as a picture: its source, an XML namespace given if it
+ * has none, as a base64 data: URI; its size from width / height (CSS's
+ * over them): its index in the model's images, -1 none */
+static int svg_picture(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  const CTUI_WM_DOM_NODE *x = &d->nodes[e];
+  if (x->len < 5 || x->len > SVG_MAX || x->off + x->len > d->len) {
+    return -1;
+  }
+  /* GitHub's alert title: its pictogram is the look's own */
+  if (x->parent > 0 &&
+      ctui_wm_dom_has_class(d, x->parent, "markdown-alert-title")) {
+    return -1;
+  }
+  const char *src = d->src + x->off;
+  CTUI_WM_BUF svg = {0};
+  if (!ctui_wm_dom_attr(d, e, "xmlns")) {
+    /* librsvg wants the namespace HTML lets pages leave out */
+    ctui_wm_buf_add(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\"", 39);
+    ctui_wm_buf_add(&svg, src + 4, x->len - 4);
+  } else {
+    ctui_wm_buf_add(&svg, src, x->len);
+  }
+  if (!svg.s) {
+    return -1;
+  }
+  static const char head[] = "data:image/svg+xml;base64,";
+  size_t n = sizeof head - 1 + ctui_util_base64_len(svg.len) + 1;
+  char *uri = malloc(n);
+  if (!uri) {
+    free(svg.s);
+    return -1;
+  }
+  memcpy(uri, head, sizeof head - 1);
+  size_t k =
+      ctui_util_base64_encode((const unsigned char *)svg.s, svg.len,
+                              uri + sizeof head - 1, n - (sizeof head - 1));
+  free(svg.s);
+  int img = ctui_wm_markup_image(h->m, uri, sizeof head - 1 + k);
+  free(uri);
+  if (img < 0) {
+    return -1;
+  }
+  CTUI_WM_MARKUP_IMAGE *im = &h->m->images[img];
+  size_t wl = 0, hl = 0;
+  const char *w = raw_attr(d, e, "width", &wl);
+  const char *ht = raw_attr(d, e, "height", &hl);
+  int pct = 0;
+  im->w = w ? ctui_wm_markup_px_attr(w, wl, &im->pct) : 0;
+  im->h = ht ? ctui_wm_markup_px_attr(ht, hl, &pct) : 0;
+  im->h = pct ? 0 : im->h;
+  if (h->st) {
+    const CTUI_WM_CSS_BOX *bx = &h->st->box[e];
+    if (bx->width.v >= 0) {
+      im->pct = bx->width.pct;
+      im->w = bx->width.pct ? bx->width.v : bx->width.v * 8;
+    }
+    if (bx->hpx >= 0) {
+      im->h = bx->hpx;
+    }
+  }
+  return img;
+}
+
 int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   const char *nm = ctui_wm_dom_name(d, e);
   size_t n;
@@ -249,17 +315,29 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     }
     media_link(h, b.s, v, n);
   } else if (!strcmp(nm, "svg")) {
-    /* an icon says what it is by its title, if it says anything */
+    /* an icon says what it is by its title, if it says anything; where
+     * frames are drawn it's a picture (the plugin draws an <img>'s) */
     int t = child_named(d, e, "title");
     const char *hid = ctui_wm_dom_attr(d, e, "aria-hidden");
     if (t >= 0 && !(hid && !strcasecmp(hid, "true"))) {
       ctui_wm_buf_add(&b, "[", 1);
       ctui_wm_dom_text(d, t, &b, 60);
       ctui_wm_buf_add(&b, "]", 1);
-      if (b.len > 2) {
-        media_link(h, b.s, NULL, 0);
-      }
     }
+    int img = svg_picture(h, d, e);
+    int saved = h->m->img;
+    h->m->img = img;
+    if (b.len > 2) {
+      media_link(h, b.s, NULL, 0);
+    } else if (img >= 0) {
+      /* nothing to say: there where frames are drawn, and the text as
+       * it was without it (the white space around it too) */
+      int was = h->space;
+      h->m->images[img].quiet = 1;
+      ctui_wm_markup_html_word(h, "[image]", 7, CTUI_WM_MARKUP_DIM);
+      h->space = was;
+    }
+    h->m->img = saved;
   } else {
     return 0;
   }

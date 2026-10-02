@@ -227,12 +227,19 @@ int ctui_wm_markup_line_width(const MU_OUT *o, int li) {
   return w;
 }
 
+/* sp stands for a quiet picture (an icon's inline <svg>) the text tier
+ * leaves out */
+static int quiet(const MU_LAY *L, const MU_SPAN *sp) {
+  return !L->frames && sp->img >= 0 && sp->img < L->m->nimages &&
+         L->m->images[sp->img].quiet;
+}
+
 int ctui_wm_markup_empty(const MU_LAY *L, const MU_NODE *n) {
   switch (n->type) {
   case MU_PARA:
   case MU_HEADING:
     for (int i = n->sp; i < n->sp + n->nsp; i++) {
-      if (L->m->spans[i].len) {
+      if (L->m->spans[i].len && !quiet(L, &L->m->spans[i])) {
         return 0; /* breaks alone draw nothing */
       }
     }
@@ -543,6 +550,7 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
     alt++;
     altn -= 2;
   }
+  altn = im->quiet ? 0 : altn; /* "image" says nothing */
   int cols, rows;
   int known = img_cells(im, w->width, &cols, &rows);
   if (known < 0) {
@@ -631,6 +639,9 @@ static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   int first = o->nlines - 1;
   for (int i = n->sp; i < n->sp + n->nsp; i++) {
     const MU_SPAN *sp = &L->m->spans[i];
+    if (quiet(L, sp)) {
+      continue;
+    }
     if (sp->img >= 0 && L->frames && sp->img < L->m->nimages) {
       /* a picture: its spans as one box */
       int to = i + 1;
