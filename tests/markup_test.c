@@ -1550,14 +1550,13 @@ static void test_n5(void) {
                    f ? line(f->first) : "");
   f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 2);
   int li = f ? f->first : 0;
-  CTUI_TEST_ASSERT(f && f->img == 2 && f->cols == 10 &&
-                       f->last == f->first + 2 && f->col == 0 &&
-                       !strcmp(line(li - 1), "sized") &&
-                       !strncmp(line(li), "   box    ", 10) &&
-                       !strcmp(line(li + 3), "and a spacer end"),
-                   "80 x 48 px: 10 x 3 cells on lines of their own, the alt "
-                   "text in its first, the spacer gone ('%s' / '%s')",
-                   line(li), line(li + 3));
+  CTUI_TEST_ASSERT(
+      f && f->img == 2 && f->cols == 10 && f->last == f->first + 2 &&
+          f->col == 6 && !strncmp(line(li), "         box    ", 16) &&
+          !strcmp(line(li + 2), "sized            and a spacer end"),
+      "80 x 48 px: 10 x 3 cells in the line, risen over it, the "
+      "alt text in its first row, the spacer gone ('%s' / '%s')",
+      line(li), line(li + 2));
   f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 3);
   const CTUI_WM_MARKUP_FRAME *g = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 4);
   CTUI_TEST_ASSERT(f && f->cols == 20 && f->last == f->first + 1 && g &&
@@ -1795,8 +1794,109 @@ static void test_source_links(void) {
   CTUI_TEST_ASSERT(g_l.nlinks == 0, "plain text: no links");
 }
 
+/* markdown's pictures: ![alt](src), a badge in a link, inline <img> */
+static void test_md_pictures(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const char *s = "a ![dot *x*](d.png \"t\") b\n\n"
+                  "[![CI](ci.svg)](https://ci) and ![](e.png)\n\n"
+                  "<img src=\"w.png\" width=\"16\" height=16 alt=w> end\n";
+  CTUI_WM_MARKUP *m = ctui_wm_markup_md(s, strlen(s));
+  const CTUI_WM_MARKUP_IMAGE *im;
+  int n = ctui_wm_markup_images(m, &im);
+  CTUI_TEST_ASSERT(
+      n == 4 && !strcmp(im[0].src, "d.png") && !strcmp(im[1].src, "ci.svg") &&
+          !strcmp(im[2].src, "e.png") && !strcmp(im[3].src, "w.png") &&
+          im[3].w == 16 && im[3].h == 16 && !im[0].w,
+      "the pictures: inline, in a link, without alt, <img>'s "
+      "with its size (%d)",
+      n);
+  ctui_wm_markup_layout_as(m, 40, 0, &g_l);
+  CTUI_TEST_ASSERT(
+      g_l.nframes == 0 && !strcmp(line(0), "a [dot x] b") &&
+          !strcmp(line(2), "[CI] and [image]") && !strcmp(line(4), "[w] end"),
+      "the text tier: alt text as before ('%s' '%s')", line(0), line(2));
+  ctui_wm_markup_layout_as(m, 40, F, &g_l);
+  const CTUI_WM_MARKUP_FRAME *f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  const CTUI_WM_MARKUP_FRAME *ci = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 1);
+  const CTUI_WM_MARKUP_FRAME *w = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 3);
+  CTUI_TEST_ASSERT(f && f->img == 0 && ci && ci->img == 1 && w && w->img == 3 &&
+                       w->cols == 2 && g_l.nframes >= 4,
+                   "where frames are drawn: a box each (%d frames)",
+                   g_l.nframes);
+  CTUI_TEST_ASSERT(ci && run_of(ci->first, "CI")->link == 0,
+                   "a badge in a link keeps its link");
+  ctui_wm_markup_free(m);
+}
+
+/* pictures 2-3 lines high in the line (88x31 buttons): the bottom row on
+ * the text's line, the rows above risen over it */
+static void test_tall_inline(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  html_as("<p>before</p><p>made with <img src=a.gif width=88 height=31 "
+          "alt=vi> and <a href=/n><img src=b.gif width=40 height=40></a> "
+          "<span style=\"border:1px solid\">tag</span> end</p>"
+          "<p>after</p>",
+          60, F);
+  /* by first line: the taller one first */
+  const CTUI_WM_MARKUP_FRAME *b = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  const CTUI_WM_MARKUP_FRAME *a = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 1);
+  int base = a ? a->last : 0;
+  CTUI_TEST_ASSERT(a && b && a->img == 0 && b->img == 1 && a->cols == 11 &&
+                       a->last - a->first == 1 && b->cols == 5 &&
+                       b->last - b->first == 2 && a->last == b->last &&
+                       a->col == 10 && b->col > a->col,
+                   "88x31: 11 x 2 cells, 40x40: 5 x 3, bottoms on one line "
+                   "(a %d-%d col %d, b %d-%d)",
+                   a ? a->first : -1, a ? a->last : -1, a ? a->col : -1,
+                   b ? b->first : -1, b ? b->last : -1);
+  CTUI_TEST_ASSERT(
+      !strcmp(line(0), "before") && !strcmp(line(1), "") &&
+          !strncmp(line(base), "made with ", 10) &&
+          strstr(line(base), " and ") && strstr(line(base), "end") &&
+          !strcmp(line(base + 1), "") && !strcmp(line(base + 2), "after"),
+      "the text on the bottom line ('%s'), the paragraphs "
+      "round it as they were",
+      line(base));
+  CTUI_TEST_ASSERT(
+      b && !strncmp(line(b->first), "                          ", 26) &&
+          strstr(line(b->first), "im"),
+      "the rows above: blank up to the picture ('%s')",
+      b ? line(b->first) : "");
+  CTUI_TEST_ASSERT(a && !strncmp(line(a->first), "             vi", 15),
+                   "and the alt text in a picture's first row ('%s')",
+                   a ? line(a->first) : "");
+  CTUI_TEST_ASSERT((run_of(base, "tag")->ctl & CTUI_WM_MARKUP_CTL_KIND) ==
+                       CTUI_WM_MARKUP_CTL_CHIP,
+                   "a chip on the line stays a chip");
+  CTUI_TEST_ASSERT(b && run_of(b->first, "im")->link == 0 &&
+                       g_l.link_line[0] == b->first,
+                   "a linked picture's rows are the link's, from its top");
+  for (int i = 0; i + 1 < g_l.nlines; i++) {
+    if (g_l.lines[i].run + g_l.lines[i].nrun != g_l.lines[i + 1].run) {
+      CTUI_TEST_ASSERT(0, "line %d's runs don't follow on", i);
+    }
+  }
+  html_as("<p>x <img src=a.gif width=88 height=31> y</p>", 60, 0);
+  CTUI_TEST_ASSERT(g_l.nlines == 1 && !strcmp(line(0), "x [image] y"),
+                   "the text tier: alt text as before");
+  html_as("<p>x <img src=a.gif width=88 height=80> y</p>", 60, F);
+  a = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  CTUI_TEST_ASSERT(a && a->first == 1 && a->last == 5 && !strcmp(line(0), "x"),
+                   "5 lines high: on lines of its own as before");
+  html_as("<p>a long line of words <img src=a.gif width=88 height=31> y</p>",
+          24, F);
+  a = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  CTUI_TEST_ASSERT(a && a->col == 0 && a->last - a->first == 1 &&
+                       !strncmp(line(a->last), "            y", 13),
+                   "one that doesn't fit after the text: on the next line, "
+                   "the text after it beside it ('%s')",
+                   a ? line(a->last) : "");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_tall_inline();
+  test_md_pictures();
   test_source_links();
   test_link_titles();
   test_n5();

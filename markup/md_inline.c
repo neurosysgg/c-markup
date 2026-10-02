@@ -25,6 +25,7 @@ typedef struct {
   char small[8];
   uint8_t role, attr, brk;
   int16_t link;
+  int16_t img; /* the picture it stands for (the model's images), -1 none */
   /* a delimiter run */
   char dch;
   int dcount, dorig;
@@ -55,6 +56,7 @@ static PIECE *piece(PIECES *ps) {
   PIECE *p = &ps->p[ps->n++];
   memset(p, 0, sizeof *p);
   p->link = -1;
+  p->img = -1;
   return p;
 }
 
@@ -100,6 +102,13 @@ static void gen(CTX *c, PIECES *ps, const char *s, int role, int attr,
 }
 
 static int is_space(char c) { return c == ' ' || c == '\n' || c == '\0'; }
+
+/* the pieces from `from` on stand for picture img (-1: none made) */
+static void pictured(PIECES *ps, int from, int img) {
+  for (int i = from; img >= 0 && i < ps->n; i++) {
+    ps->p[i].img = (int16_t)img;
+  }
+}
 static int is_punct(char c) { return ispunct((unsigned char)c); }
 
 /* the text piece before a line break loses its trailing spaces */
@@ -266,6 +275,8 @@ static size_t link_at(CTX *c, PIECES *ps, const char *s, size_t n, int role,
       gen(c, &sub, "image", r, attr, link);
     }
     gen(c, &sub, "]", r, attr, link);
+    /* the picture where frames are drawn */
+    pictured(&sub, 0, ul ? ctui_wm_markup_image(c->m, u, ul) : -1);
   } else {
     int l = ctui_wm_markup_link(c->m, u, ul);
     if (l >= 0 && tl) {
@@ -357,6 +368,7 @@ static size_t html_tag(CTX *c, PIECES *ps, const char *s, size_t n, int role,
     hard_break(ps);
   } else if (strcmp(t.name, "img") == 0 && !t.close) {
     int r = link >= 0 || c->html_link >= 0 ? role : CTUI_WM_MARKUP_DIM;
+    int from = ps->n;
     gen(c, ps, "[", r, attr, link);
     if (t.alt_len) {
       text(c, ps, t.alt, t.alt_len, r, attr, link);
@@ -364,6 +376,15 @@ static size_t html_tag(CTX *c, PIECES *ps, const char *s, size_t n, int role,
       gen(c, ps, "image", r, attr, link);
     }
     gen(c, ps, "]", r, attr, link);
+    int img = t.src_len ? ctui_wm_markup_image(c->m, t.src, t.src_len) : -1;
+    if (img >= 0) {
+      CTUI_WM_MARKUP_IMAGE *im = &c->m->images[img];
+      int pct = 0;
+      im->w = ctui_wm_markup_px_attr(t.width, t.width_len, &im->pct);
+      im->h = ctui_wm_markup_px_attr(t.height, t.height_len, &pct);
+      im->h = pct ? 0 : im->h;
+    }
+    pictured(ps, from, img);
   } else if (strcmp(t.name, "a") == 0) {
     c->html_link = !t.close && t.href && link < 0
                        ? ctui_wm_markup_link(c->m, t.href, t.href_len)
@@ -606,6 +627,7 @@ static void process(PIECES *ps) {
 static void emit(CTUI_WM_MARKUP *m, PIECES *ps) {
   for (int i = 0; i < ps->n; i++) {
     PIECE *p = &ps->p[i];
+    m->img = p->img;
     if (p->brk) {
       ctui_wm_markup_break(m);
     } else if (p->dch) {
@@ -619,6 +641,7 @@ static void emit(CTUI_WM_MARKUP *m, PIECES *ps) {
                           p->link);
     }
   }
+  m->img = -1;
 }
 
 void ctui_wm_markup_md_inline(CTUI_WM_MARKUP *m, const char *s, size_t n,

@@ -249,25 +249,6 @@ static const char *const blocks[] = {
     "html",     "dl",      "dt",      "dd",         "form",
     "fieldset", "address", "caption", "picture",    NULL};
 
-/* a width= / height= attribute: its px (a leading number), *pct when it
- * ends in '%'; 0 for none */
-static int px_attr(const char *s, size_t n, int *pct) {
-  *pct = 0;
-  long v = 0;
-  size_t i = 0;
-  while (i < n && (s[i] == ' ' || s[i] == '"' || s[i] == '\'')) {
-    i++;
-  }
-  for (; i < n && s[i] >= '0' && s[i] <= '9' && v < 100000; i++) {
-    v = v * 10 + (s[i] - '0');
-  }
-  while (i < n && (s[i] == '.' || (s[i] >= '0' && s[i] <= '9'))) {
-    i++;
-  }
-  *pct = i < n && s[i] == '%';
-  return (int)(*pct && v > 100 ? 100 : v);
-}
-
 static void tag(MU_HTML *h, const MU_TAG *t) {
   const char *nm = t->name;
   if (h->code) {
@@ -398,9 +379,9 @@ static void tag(MU_HTML *h, const MU_TAG *t) {
     int img = t->src_len ? ctui_wm_markup_image(h->m, t->src, t->src_len) : -1;
     if (img >= 0) {
       CTUI_WM_MARKUP_IMAGE *im = &h->m->images[img];
-      im->w = px_attr(t->width, t->width_len, &im->pct);
+      im->w = ctui_wm_markup_px_attr(t->width, t->width_len, &im->pct);
       int pct = 0;
-      im->h = px_attr(t->height, t->height_len, &pct);
+      im->h = ctui_wm_markup_px_attr(t->height, t->height_len, &pct);
       im->h = pct ? 0 : im->h;
     }
     h->img = img;

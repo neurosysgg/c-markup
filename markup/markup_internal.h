@@ -178,6 +178,9 @@ void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
 void ctui_wm_markup_break(CTUI_WM_MARKUP *m);
 /* a link's index (URL s[0..n)), -1 without memory or past INT16_MAX */
 int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n);
+/* an <img>'s width= / height= (s[0..n), quotes allowed): its pixels, or
+ * a percentage (*pct set, at most 100); 0 when it isn't a number */
+int ctui_wm_markup_px_attr(const char *s, size_t n, int *pct);
 /* link's title (title= s[0..n), entities decoded, blanks folded; the first
  * said stays, an empty one is none) */
 void ctui_wm_markup_link_title(CTUI_WM_MARKUP *m, int link, const char *s,

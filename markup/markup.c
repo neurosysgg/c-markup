@@ -102,6 +102,23 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
 
 static char *decoded(const char *s, size_t n);
 
+int ctui_wm_markup_px_attr(const char *s, size_t n, int *pct) {
+  *pct = 0;
+  long v = 0;
+  size_t i = 0;
+  while (i < n && (s[i] == ' ' || s[i] == '"' || s[i] == '\'')) {
+    i++;
+  }
+  for (; i < n && s[i] >= '0' && s[i] <= '9' && v < 100000; i++) {
+    v = v * 10 + (s[i] - '0');
+  }
+  while (i < n && (s[i] == '.' || (s[i] >= '0' && s[i] <= '9'))) {
+    i++;
+  }
+  *pct = i < n && s[i] == '%';
+  return (int)(*pct && v > 100 ? 100 : v);
+}
+
 int ctui_wm_markup_image(CTUI_WM_MARKUP *m, const char *src, size_t n) {
   if (m->nimages >= INT16_MAX) {
     return -1;

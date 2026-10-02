@@ -259,6 +259,9 @@ typedef struct {
   const MU_SPAN *glued; /* a chip's right edge, what follows not yet seen */
   SEG *seg;
   int nseg, seg_cap, word_w;
+  /* a picture 2-3 lines high in the line: the line it sits in (the
+   * last) and how many lines above it are its upper rows */
+  int rise_line, rise;
 } WRAP;
 
 #define CTL(sp) ((sp)->ctl | (sp)->ctl_id << 8 | (sp)->bg << 16)
@@ -421,8 +424,106 @@ static void img_row(MU_OUT *o, const MU_SPAN *sp, int32_t span, const char *alt,
   }
 }
 
+/* a picture this many lines high or less sits in the line (an 88x31
+ * button: 2), its bottom row on the text's line */
+#define IMG_INLINE_ROWS 3
+
+/* the scratch line (the last, from line_new) moved to the end of line k's
+ * runs, after the blanks that bring k to col; the lines after k keep
+ * theirs */
+static void scratch_to(MU_OUT *o, int k, int col) {
+  CTUI_WM_MARKUP_LINE sl = o->lines[--o->nlines];
+  int have = 0;
+  for (uint32_t r = o->lines[k].run; r < o->lines[k].run + o->lines[k].nrun;
+       r++) {
+    have += width_n(o->text.s + o->runs[r].off, o->runs[r].len);
+  }
+  size_t n = sl.nrun;
+  CTUI_WM_MARKUP_RUN *moved = malloc((n + 1) * sizeof *moved);
+  if (moved == NULL) {
+    o->nruns = sl.run; /* dropped */
+    return;
+  }
+  memcpy(moved, o->runs + sl.run, n * sizeof *moved);
+  size_t pad = 0;
+  if (have < col) {
+    /* the gap: a run of blanks of its own */
+    pad = 1;
+    size_t at = o->text.len;
+    for (int i = have; i < col; i++) {
+      ctui_wm_buf_add(&o->text, " ", 1);
+    }
+    memmove(moved + 1, moved, n * sizeof *moved);
+    moved[0] = (CTUI_WM_MARKUP_RUN){.off = (uint32_t)at,
+                                    .len = (uint32_t)(col - have),
+                                    .role = CTUI_WM_MARKUP_TEXT,
+                                    .link = -1,
+                                    .span = -1};
+  }
+  o->nruns = sl.run;
+  if (pad && o->nruns == o->runs_cap) {
+    size_t cap = o->runs_cap * 2;
+    CTUI_WM_MARKUP_RUN *r = realloc(o->runs, cap * sizeof *r);
+    if (r == NULL) {
+      free(moved);
+      return;
+    }
+    o->runs = r;
+    o->runs_cap = cap;
+  }
+  size_t at = o->lines[k].run + o->lines[k].nrun, add = n + pad;
+  memmove(o->runs + at + add, o->runs + at, (o->nruns - at) * sizeof *moved);
+  memcpy(o->runs + at, moved, add * sizeof *moved);
+  o->nruns += add;
+  o->lines[k].nrun += (uint32_t)add;
+  for (int j = k + 1; j < o->nlines; j++) {
+    o->lines[j].run += (uint32_t)add;
+  }
+  free(moved);
+}
+
+/* the line being written gets rise lines above it (new empty ones on
+ * top of those it has, painted as it is; what's on them and their frames
+ * moving down) */
+static void rise_to(WRAP *w, int rise) {
+  MU_OUT *o = w->o;
+  int cur = o->nlines - 1;
+  if (w->rise_line != cur) {
+    w->rise = 0;
+  }
+  int more = rise - w->rise;
+  w->rise_line = cur;
+  if (more <= 0) {
+    return;
+  }
+  int fill = o->lines[cur].fill;
+  for (int i = 0; i < more; i++) {
+    ctui_wm_markup_line_new(o, fill);
+  }
+  if (o->nlines != cur + 1 + more) {
+    o->nlines = cur + 1; /* without memory: no rise */
+    return;
+  }
+  int top = cur - w->rise;
+  memmove(o->lines + top + more, o->lines + top,
+          (size_t)(cur + 1 - top) * sizeof *o->lines);
+  for (int i = 0; i < more; i++) {
+    o->lines[top + i] = (CTUI_WM_MARKUP_LINE){.run = o->lines[top + more].run,
+                                              .fill = (uint8_t)fill};
+  }
+  for (int f = 0; f < o->nframes; f++) {
+    if (o->frames[f].first >= top) {
+      o->frames[f].first += more;
+      o->frames[f].last += more;
+    }
+  }
+  w->rise = rise;
+  w->rise_line = cur + more;
+}
+
 /* the picture spans[from..to) stand for (its alt text, "[...]") laid out
- * as its box: inline when it's a line high, else on lines of its own */
+ * as its box: inline when it's up to IMG_INLINE_ROWS lines high (its rows
+ * above the line rising over it), else on lines of its own */
 static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   const MU_SPAN *sp = &L->m->spans[from];
   const CTUI_WM_MARKUP_IMAGE *im = &L->m->images[sp->img];
@@ -446,7 +547,8 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   }
   MU_OUT *o = w->o;
   int32_t span = to - 1;
-  if (rows > 1 && w->col > 0) {
+  int inline_rows = rows > 1 && rows <= IMG_INLINE_ROWS && cols < w->width;
+  if (rows > 1 && !inline_rows && w->col > 0) {
     ctui_wm_markup_line_new(o, 0);
     w->col = 0;
   } else if (w->col > 0 && w->space && w->col + 1 + cols <= w->width) {
@@ -460,6 +562,34 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   }
   w->space = NULL;
   int first = o->nlines - 1, col = w->col;
+  if (inline_rows) {
+    /* its upper rows over the line, each written on a scratch line and
+     * moved into place */
+    rise_to(w, rows - 1);
+    int base = o->nlines - 1;
+    if (w->rise_line == base && w->rise >= rows - 1) {
+      for (int r = 0; r < rows - 1; r++) {
+        ctui_wm_markup_line_new(o, 0);
+        if (o->nlines != base + 2) {
+          break;
+        }
+        img_row(o, sp, span, r == 0 ? alt : NULL, altn, cols);
+        scratch_to(o, base - (rows - 1) + r, col);
+      }
+      first = base - (rows - 1);
+      img_row(o, sp, span, NULL, 0, cols);
+      int nf = o->nframes;
+      ctui_wm_markup_frame(
+          o, first, base, col, cols, CTUI_WM_MARKUP_FRAME_IMAGE, 0xf, 1,
+          CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
+      if (o->nframes > nf) {
+        o->frames[nf].img = sp->img;
+      }
+      w->col = col + cols;
+      return;
+    }
+    rows = 1; /* without memory: a line of it */
+  }
   for (int r = 0; r < rows; r++) {
     if (r) {
       ctui_wm_markup_line_new(o, 0);
@@ -484,7 +614,7 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
  * row one empty line (as in a browser: HTML mail and READMEs pile up
  * <br>s around their blocks) */
 static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
-  WRAP w = {.spans = L->m->spans, .o = o, .width = width};
+  WRAP w = {.spans = L->m->spans, .o = o, .width = width, .rise_line = -1};
   ctui_wm_markup_line_new(o, 0);
   if (o->nlines == 0) {
     return; /* without memory */
