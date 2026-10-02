@@ -55,6 +55,7 @@ void ctui_wm_markup_node_free(MU_NODE *n) {
   free(n->kids);
   free(n->text.s);
   free(n->hues.s);
+  free(n->linked.s);
   free(n);
 }
 

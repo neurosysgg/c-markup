@@ -621,6 +621,8 @@ static void code(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
     ctui_wm_markup_run_add(o, n->info, strlen(n->info), CTUI_WM_MARKUP_DIM, 0,
                            -1);
   }
+  const MU_LINKED *linked = (const MU_LINKED *)n->linked.s;
+  size_t nlk = n->linked.len / sizeof *linked, lk = 0;
   size_t i = 0;
   do {
     const char *nl = memchr(s + i, '\n', len - i);
@@ -655,7 +657,13 @@ static void code(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
       }
       size_t at = skip + i;
       int hue = at < n->hues.len ? (unsigned char)n->hues.s[at] : 0;
-      run_span(o, s + i, k, role, 0, hue, -1, -1, 0);
+      /* a source's link: underlined in its value's colour */
+      while (lk < nlk && linked[lk].to <= at) {
+        lk++;
+      }
+      int link = lk < nlk && linked[lk].from <= at ? linked[lk].link : -1;
+      run_span(o, s + i, k, role, link >= 0 ? CTUI_ATTR_UNDERLINE : 0, hue,
+               link, -1, 0);
       col += cw;
       i += k;
     }

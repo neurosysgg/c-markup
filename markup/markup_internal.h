@@ -37,6 +37,12 @@ enum { MU_ALIGN_NONE, MU_ALIGN_LEFT, MU_ALIGN_CENTER, MU_ALIGN_RIGHT };
  * can't nest without bound (the layout recurses) */
 #define MU_MAX_DEPTH 32
 
+/* a source's link: [from, to) of its code node's text */
+typedef struct {
+  uint32_t from, to;
+  int32_t link;
+} MU_LINKED;
+
 typedef struct MU_NODE MU_NODE;
 struct MU_NODE {
   int type;
@@ -48,17 +54,18 @@ struct MU_NODE {
   /* HTML code: a CTUI_WM_CSS_HUE_* per byte of text, once one isn't 0
    * (those before it 0) */
   CTUI_WM_BUF hues;
-  int sp, nsp; /* a leaf's spans in the document's */
-  int level;   /* heading: 1-6; quote (text.c): its depth, coloured */
-  int ordered; /* list */
-  long start;  /* ordered list: the first number */
-  char marker; /* md list: '-', '+', '*', or '.' / ')' after a number */
-  int loose;   /* list: blank lines between its items */
-  int indent;  /* md item: its content's column */
-  int task;    /* item: -1 none, 0 [ ], 1 [x] */
-  int alert;   /* quote: 0, or a CTUI_WM_MARKUP_NOTE.. role */
-  int titled;  /* alert: its title is in its content (GitHub's HTML) */
-  char fence;  /* md code: '`' / '~', 0 = indented */
+  CTUI_WM_BUF linked; /* code: MU_LINKED, by from (a source's links) */
+  int sp, nsp;        /* a leaf's spans in the document's */
+  int level;          /* heading: 1-6; quote (text.c): its depth, coloured */
+  int ordered;        /* list */
+  long start;         /* ordered list: the first number */
+  char marker;        /* md list: '-', '+', '*', or '.' / ')' after a number */
+  int loose;          /* list: blank lines between its items */
+  int indent;         /* md item: its content's column */
+  int task;           /* item: -1 none, 0 [ ], 1 [x] */
+  int alert;          /* quote: 0, or a CTUI_WM_MARKUP_NOTE.. role */
+  int titled;         /* alert: its title is in its content (GitHub's HTML) */
+  char fence;         /* md code: '`' / '~', 0 = indented */
   int fence_len, fence_indent;
   char info[32]; /* code: its language */
   int bare;      /* code: drawn as text, no field round it (a source) */

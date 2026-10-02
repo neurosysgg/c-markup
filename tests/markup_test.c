@@ -1739,8 +1739,65 @@ static void test_link_titles(void) {
   ctui_wm_markup_view_free(&v);
 }
 
+/* the source's links (href= / src=, url(), @import) and the colours of
+ * a style= value and a <script> */
+static void test_source_links(void) {
+  int n = source("<link href=\"a.css?x=1&amp;y=2\"><img src='p.png'>\n"
+                 "<style>@import \"b.css\"; p { background: url( bg.png ) }"
+                 "</style>\n"
+                 "<body style=\"color: red; margin:0\"><a href=/x>x</a>\n"
+                 "<script>var re = /a\\/b[/]c/g, n = 4 / 2; // c\n"
+                 "return \"s\\\"q\" + `t` + 0x1F</script>\n"
+                 "<script type=text/template>var no</script>\n"
+                 "<a href=\"\">empty</a>",
+                 CTUI_WM_MARKUP_SOURCE_HTML, 120, 0);
+  const char *want[] = {"a.css?x=1&y=2", "p.png", "b.css", "bg.png", "/x"};
+  int ok = g_l.nlinks == 5 && n == 7;
+  for (int i = 0; ok && i < 5; i++) {
+    ok = !strcmp(g_l.links[i], want[i]);
+    if (!ok) {
+      printf("  link %d: '%s', want '%s'\n", i, g_l.links[i], want[i]);
+    }
+  }
+  CTUI_TEST_ASSERT(ok,
+                   "links: href= (entities decoded), src=, @import, url() "
+                   "(blanks dropped), an empty href none (%d links)",
+                   g_l.nlinks);
+  const CTUI_WM_MARKUP_RUN *a = run_of(0, "a.css"), *q = run_of(0, "href");
+  CTUI_TEST_ASSERT(a->link == 0 && a->attr == CTUI_ATTR_UNDERLINE &&
+                       a->hue == CTUI_WM_CSS_HUE_BLUE && q->link == -1 &&
+                       run_of(1, "bg.png")->link == 3 &&
+                       run_of(1, "url(")->link == -1 && g_l.link_line[0] == 0 &&
+                       g_l.link_line[4] == 2,
+                   "the value inside its quotes underlined in its colour, "
+                   "on its line");
+  CTUI_TEST_ASSERT(run_of(2, "color")->hue == CTUI_WM_CSS_HUE_YELLOW &&
+                       run_of(2, "0")->hue == CTUI_WM_CSS_HUE_CYAN,
+                   "a style= value as declarations");
+  CTUI_TEST_ASSERT(run_of(3, "var")->hue == CTUI_WM_CSS_HUE_MAGENTA &&
+                       run_of(3, "/a\\/b[/]c/g")->hue == CTUI_WM_CSS_HUE_BLUE &&
+                       run_of(3, "4")->hue == CTUI_WM_CSS_HUE_CYAN &&
+                       run_of(3, " / ")->hue == 0 &&
+                       run_of(3, "// c")->hue == CTUI_WM_CSS_HUE_GREEN &&
+                       run_of(4, "return")->hue == CTUI_WM_CSS_HUE_MAGENTA &&
+                       run_of(4, "\"s\\\"q\"")->hue == CTUI_WM_CSS_HUE_BLUE &&
+                       run_of(4, "`t`")->hue == CTUI_WM_CSS_HUE_BLUE &&
+                       run_of(4, "0x1F")->hue == CTUI_WM_CSS_HUE_CYAN,
+                   "a script: keywords, a regular expression (a '/' in a "
+                   "class, escaped), division, a comment, strings, numbers");
+  CTUI_TEST_ASSERT(run_of(5, "var no")->hue == 0,
+                   "a template script's text left plain");
+  source("p { background: url(\"i.png\") }", CTUI_WM_MARKUP_SOURCE_CSS, 80, 0);
+  CTUI_TEST_ASSERT(g_l.nlinks == 1 && !strcmp(g_l.links[0], "i.png") &&
+                       run_of(0, "i.png")->link == 0,
+                   "a stylesheet's url(\"...\") a link");
+  source("<a href=x>", CTUI_WM_MARKUP_SOURCE_PLAIN, 80, 0);
+  CTUI_TEST_ASSERT(g_l.nlinks == 0, "plain text: no links");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_source_links();
   test_link_titles();
   test_n5();
   test_blocks();
