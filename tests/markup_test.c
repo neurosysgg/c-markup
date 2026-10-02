@@ -2009,8 +2009,60 @@ static void test_page_menus(void) {
   ctui_wm_markup_free(m);
 }
 
+/* a button whose label sits in a block (GitHub's): no rows of nothing
+ * but its edges, no edges without its text where controls are drawn; a
+ * check box's and an empty field's kept */
+static void test_button_edges(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const char *page = "<p>a <button><div>Go now</div></button> b</p>"
+                     "<p><button><svg></svg></button> icon</p>"
+                     "<p><input type=checkbox> c <input type=text> d</p>";
+  int n = html_as(page, 40, 0);
+  CTUI_TEST_ASSERT(n == 9 && !strcmp(line(0), "a [") && !strcmp(line(4), "] b"),
+                   "the text tier as it was ('%s' / '%s')", line(0), line(4));
+  n = html_as(page, 40, F);
+  int edges = 0, button = 0;
+  for (int i = 0; i < g_l.nlines; i++) {
+    const CTUI_WM_MARKUP_LINE *l = &g_l.lines[i];
+    for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
+      const CTUI_WM_MARKUP_RUN *x = &g_l.runs[r];
+      int kind = x->ctl & CTUI_WM_MARKUP_CTL_KIND;
+      edges += (x->ctl & CTUI_WM_MARKUP_CTL_EDGE) &&
+               kind == CTUI_WM_MARKUP_CTL_BUTTON;
+      button += kind == CTUI_WM_MARKUP_CTL_BUTTON &&
+                !(x->ctl & CTUI_WM_MARKUP_CTL_EDGE);
+    }
+  }
+  CTUI_TEST_ASSERT(n == 9 && !strcmp(line(0), "a  ") &&
+                       !strcmp(line(4), "  b") &&
+                       !strcmp(line(6), "    icon") && !edges && button >= 1 &&
+                       (run_of(2, "Go")->ctl & CTUI_WM_MARKUP_CTL_KIND) ==
+                           CTUI_WM_MARKUP_CTL_BUTTON,
+                   "where controls are drawn: no button edges left without "
+                   "their text, the label still the button's (%d lines, %d "
+                   "edges)",
+                   n, edges);
+  const CTUI_WM_MARKUP_RUN *box = run_of(8, "\xe2\x98\x90");
+  CTUI_TEST_ASSERT(
+      (box->ctl & CTUI_WM_MARKUP_CTL_EDGE) &&
+          (box->ctl & CTUI_WM_MARKUP_CTL_KIND) == CTUI_WM_MARKUP_CTL_CHECK &&
+          strstr(line(8), "[ "),
+      "a check box and an empty field keep theirs ('%s')", line(8));
+  n = html_as("<p>x</p><div><button><div>Go</div></button></div><p>y</p>", 40,
+              0);
+  int text_tier = n;
+  n = html_as("<p>x</p><div><button><div>Go</div></button></div><p>y</p>", 40,
+              F);
+  CTUI_TEST_ASSERT(n == text_tier - 4 && !strcmp(line(1), "") &&
+                       !strcmp(line(2), "Go") && !strcmp(line(4), "y"),
+                   "rows of nothing but its edges dropped, a blank line "
+                   "each with them (%d of %d lines)",
+                   n, text_tier);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_button_edges();
   test_page_menus();
   test_blink_marquee();
   test_tall_inline();
