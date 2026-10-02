@@ -605,6 +605,8 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
     MU_ATTR("width", width)
     MU_ATTR("height", height)
     MU_ATTR("title", title)
+    MU_ATTR("direction", direction)
+    MU_ATTR("behavior", behavior)
 #undef MU_ATTR
   }
   return 0;

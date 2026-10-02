@@ -36,8 +36,9 @@ typedef struct {
   /* lines the next block made leaves above it (its elements' margins,
    * collapsed: the most of them), -1 none said */
   int pend;
-  int legend; /* a fieldset's legend open, its leaf not made yet */
-  int img;    /* the picture the <img> just read made, -1 none */
+  int legend;  /* a fieldset's legend open, its leaf not made yet */
+  int img;     /* the picture the <img> just read made, -1 none */
+  int marquee; /* in a <marquee>: its CTUI_WM_MARKUP_MARQUEE_*, 0 none */
 } MU_HTML;
 
 /* s[0..n) as text of the open leaf (one made where there's none), in the

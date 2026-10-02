@@ -69,6 +69,7 @@ struct MU_NODE {
   int fence_len, fence_indent;
   char info[32]; /* code: its language */
   int bare;      /* code: drawn as text, no field round it (a source) */
+  int marquee;   /* leaf: a <marquee>'s, CTUI_WM_MARKUP_MARQUEE_* (0 none) */
   int ncols;     /* table */
   unsigned char align[MU_MAX_COLS]; /* table: MU_ALIGN_* per column */
   int header;                       /* row: a header row; cell: a <th> */
@@ -204,9 +205,10 @@ typedef struct {
   int self;      /* <x/> */
   /* attribute values, in s (still with their entities) */
   const char *href, *src, *alt, *align, *id, *nm, *role, *cls, *equiv, *content,
-      *width, *height, *title;
+      *width, *height, *title, *direction, *behavior;
   size_t href_len, src_len, alt_len, align_len, id_len, nm_len, role_len,
-      cls_len, equiv_len, content_len, width_len, height_len, title_len;
+      cls_len, equiv_len, content_len, width_len, height_len, title_len,
+      direction_len, behavior_len;
   int hidden; /* hidden, or aria-hidden="true" */
 } MU_TAG;
 /* its length, 0 if s doesn't start one */

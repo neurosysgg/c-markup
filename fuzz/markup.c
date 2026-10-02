@@ -25,6 +25,12 @@ static void check(const CTUI_WM_MARKUP_LINES *l, int nimages) {
   size_t next = 0;
   for (int i = 0; i < l->nlines; i++) {
     FUZZ_CHECK(l->lines[i].run == next, "line %d's runs don't follow on", i);
+    const CTUI_WM_MARKUP_LINE *ln = &l->lines[i];
+    FUZZ_CHECK(!ln->marquee ||
+                   (ln->marquee <= CTUI_WM_MARKUP_MARQUEE_ALTERNATE &&
+                    ln->mq_col >= 0 && ln->mq_w > 0 && ln->mq_len >= 0),
+               "line %d: marquee %d at %d, %d wide, %d long", i, ln->marquee,
+               ln->mq_col, ln->mq_w, ln->mq_len);
     next += l->lines[i].nrun;
   }
   FUZZ_CHECK(next == l->nruns, "runs outside the lines");

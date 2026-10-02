@@ -116,6 +116,10 @@ enum {
   CTUI_WM_CSS_HUE_MAGENTA, /* purple too */
 };
 
+/* text-decoration: blink, in CTUI_WM_CSS_STYLE.attr beside CTUI_ATTR_*
+ * (bits ctui doesn't use) */
+#define CTUI_WM_CSS_ATTR_BLINK 0x80
+
 typedef struct {
   uint8_t display;   /* CTUI_WM_CSS_* above */
   uint8_t gone;      /* not shown at all: display none, or hidden the ways
@@ -127,7 +131,8 @@ typedef struct {
   uint8_t transform; /* text-transform (inherited) */
   uint8_t list;      /* list-style-type (inherited) */
   uint8_t attr;      /* CTUI_ATTR_* from font-weight, -style, -size,
-                      * text-decoration (inherited) */
+                      * text-decoration (inherited), and
+                      * CTUI_WM_CSS_ATTR_BLINK */
   uint8_t mono;      /* font-family ends in monospace (inherited) */
   uint8_t align;     /* text-align: CTUI_WM_CSS_ALIGN_* (inherited) */
   float size;        /* font-size in px (inherited; the root's 16); text

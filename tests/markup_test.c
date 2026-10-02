@@ -1893,8 +1893,90 @@ static void test_tall_inline(void) {
                    a ? line(a->last) : "");
 }
 
+/* the row of a 20 x 3 view's draw, as text */
+static const char *drawn_row(CTUI_COMPOSITOR *comp, int r) {
+  static char buf[64];
+  for (int c = 0; c < 20; c++) {
+    unsigned ch = comp->cells[r * 20 + c].ch;
+    buf[c] = ch >= 32 && ch < 127 ? (char)ch : '?';
+  }
+  buf[20] = '\0';
+  return buf;
+}
+
+/* <blink> and <marquee>: what moves by the view's clock */
+static void test_blink_marquee(void) {
+  html("<p>a <blink>b</blink> <span style='text-decoration:blink'>c</span>"
+       "</p><marquee>scrolling by</marquee>"
+       "<marquee direction=right>r</marquee>"
+       "<marquee behavior=alternate>alt</marquee>",
+       10);
+  CTUI_TEST_ASSERT((run_of(0, "b")->attr & CTUI_WM_MARKUP_ATTR_BLINK) &&
+                       (run_of(0, "c")->attr & CTUI_WM_MARKUP_ATTR_BLINK) &&
+                       !(run_of(0, "a")->attr & CTUI_WM_MARKUP_ATTR_BLINK),
+                   "<blink> and text-decoration: blink set the bit");
+  CTUI_TEST_ASSERT(!strcmp(line(2), "scrolling by") &&
+                       g_l.lines[2].marquee == CTUI_WM_MARKUP_MARQUEE_LEFT &&
+                       g_l.lines[2].mq_col == 0 && g_l.lines[2].mq_w == 10 &&
+                       g_l.lines[2].mq_len == 12 &&
+                       g_l.lines[4].marquee == CTUI_WM_MARKUP_MARQUEE_RIGHT &&
+                       g_l.lines[6].marquee ==
+                           CTUI_WM_MARKUP_MARQUEE_ALTERNATE &&
+                       !g_l.lines[0].marquee,
+                   "a marquee's text on one line, wider than the width, "
+                   "its window the width ('%s')",
+                   line(2));
+  html("<div style='border: 1px solid'><marquee>in a box</marquee></div>", 20);
+  CTUI_TEST_ASSERT(g_l.nlines == 3 && g_l.lines[1].marquee &&
+                       g_l.lines[1].mq_col == 2 && g_l.lines[1].mq_len == 8 &&
+                       g_l.lines[1].mq_w == 16,
+                   "in a box: its window inside the edges (col %d, w %d)",
+                   g_l.lines[1].mq_col, g_l.lines[1].mq_w);
+  /* drawn: 20 x 3 */
+  CTUI_COMPOSITOR *comp = ctui_compositor_create(3, 20);
+  CTUI_WM_MARKUP_VIEW v = {0};
+  CTUI_WIDGET w =
+      ctui_widget_make(0, 0, 20, 3, &v, ctui_wm_markup_view_render, NULL);
+  ctui_widget_init(&w, comp);
+  const char *page = "<p>x <blink>on</blink></p><marquee>go</marquee>";
+  ctui_wm_markup_view_set(&v, ctui_wm_markup_html(page, strlen(page)));
+  ctui_compositor_clear(comp);
+  ctui_wm_markup_view_render(&w, comp);
+  CTUI_TEST_ASSERT(!strncmp(drawn_row(comp, 0), "x on", 4) &&
+                       !strncmp(drawn_row(comp, 2), "go", 2) && !v.moving,
+                   "no clock: blink shown, the marquee still ('%s')",
+                   drawn_row(comp, 2));
+  v.clock_ms = 1000; /* blink on; the marquee 8 steps in: at column 12 */
+  ctui_compositor_clear(comp);
+  ctui_wm_markup_view_render(&w, comp);
+  CTUI_TEST_ASSERT(!strncmp(drawn_row(comp, 0), "x on", 4) &&
+                       !strcmp(drawn_row(comp, 2), "            go      ") &&
+                       v.moving,
+                   "1 s: blink on, the marquee 8 columns in from the right "
+                   "('%s')",
+                   drawn_row(comp, 2));
+  v.clock_ms = 1625; /* blink off (1.5-2 s); 13 steps: column 7 */
+  ctui_compositor_clear(comp);
+  ctui_wm_markup_view_render(&w, comp);
+  CTUI_TEST_ASSERT(!strncmp(drawn_row(comp, 0), "x   ", 4),
+                   "the second half second: blink off ('%s')",
+                   drawn_row(comp, 0));
+  CTUI_TEST_ASSERT(!strcmp(drawn_row(comp, 2), "       go           "),
+                   "the marquee 13 columns in ('%s')", drawn_row(comp, 2));
+  v.clock_ms = 125 * 21; /* 21 steps: half out on the left */
+  ctui_compositor_clear(comp);
+  ctui_wm_markup_view_render(&w, comp);
+  CTUI_TEST_ASSERT(!strcmp(drawn_row(comp, 2), "o                   "),
+                   "going out on the left ('%s')", drawn_row(comp, 2));
+  CTUI_TEST_ASSERT(comp->cells[2].attr == 0 || !(comp->cells[2].attr & 0x80),
+                   "the blink bit never reaches a cell");
+  ctui_wm_markup_view_free(&v);
+  ctui_compositor_free(comp);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_blink_marquee();
   test_tall_inline();
   test_md_pictures();
   test_source_links();

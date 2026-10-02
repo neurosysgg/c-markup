@@ -92,6 +92,7 @@ static MU_NODE *leaf_open(MU_HTML *h, int type, int level) {
               : h->align == CTUI_WM_CSS_ALIGN_END  ? MU_ALIGN_RIGHT
                                                    : MU_ALIGN_NONE;
   n->sp = ctui_wm_markup_leaf(h->m);
+  n->marquee = h->marquee;
   h->leaf = n;
   h->leaf_role = type == MU_HEADING ? (level <= 2 ? CTUI_WM_MARKUP_HEADING
                                                   : CTUI_WM_MARKUP_HEADING3)
@@ -243,11 +244,11 @@ static MU_NODE *push(MU_HTML *h, int type) {
 static const char *const skipped[] = {"script",   "style", "head", "title",
                                       "template", "svg",   "math", NULL};
 static const char *const blocks[] = {
-    "p",        "div",     "section", "article",    "header",
-    "footer",   "main",    "nav",     "aside",      "center",
-    "details",  "summary", "figure",  "figcaption", "body",
-    "html",     "dl",      "dt",      "dd",         "form",
-    "fieldset", "address", "caption", "picture",    NULL};
+    "p",       "div",        "section",  "article", "header",  "footer",
+    "main",    "nav",        "aside",    "center",  "details", "summary",
+    "figure",  "figcaption", "body",     "html",    "dl",      "dt",
+    "dd",      "form",       "fieldset", "address", "caption", "picture",
+    "marquee", NULL};
 
 static void tag(MU_HTML *h, const MU_TAG *t) {
   const char *nm = t->name;
@@ -275,6 +276,16 @@ static void tag(MU_HTML *h, const MU_TAG *t) {
     }
   } else if (is(nm, blocks)) {
     leaf_close(h);
+    if (strcmp(nm, "marquee") == 0) {
+      /* its text scrolls by: right, or back and forth */
+      h->marquee =
+          t->close ? 0
+          : t->behavior_len == 9 && !strncasecmp(t->behavior, "alternate", 9)
+              ? CTUI_WM_MARKUP_MARQUEE_ALTERNATE
+          : t->direction_len == 5 && !strncasecmp(t->direction, "right", 5)
+              ? CTUI_WM_MARKUP_MARQUEE_RIGHT
+              : CTUI_WM_MARKUP_MARQUEE_LEFT;
+    }
     if (!t->close && strcmp(nm, "summary") == 0 && leaf_open(h, MU_PARA, 0)) {
       h->leaf_attr = CTUI_ATTR_BOLD;
     }
@@ -453,6 +464,8 @@ static void as_tag(const CTUI_WM_DOM *d, int e, int close, MU_TAG *t) {
     MU_ATTR("width", width)
     MU_ATTR("height", height)
     MU_ATTR("title", title)
+    MU_ATTR("direction", direction)
+    MU_ATTR("behavior", behavior)
 #undef MU_ATTR
   }
 }

@@ -145,10 +145,15 @@ enum {
   CTUI_WM_MARKUP_CTL_EDGE = 0x40,
 };
 
+/* a run's attr bit of the markup's own, beside CTUI_ATTR_*: <blink>,
+ * CSS's text-decoration: blink -- a view with a clock shows it every
+ * other half second (never passed on to a cell) */
+#define CTUI_WM_MARKUP_ATTR_BLINK CTUI_WM_CSS_ATTR_BLINK
+
 typedef struct {
   uint32_t off, len; /* bytes of the lines' text */
   uint8_t role;      /* CTUI_WM_MARKUP_* */
-  uint8_t attr;      /* CTUI_ATTR_* */
+  uint8_t attr;      /* CTUI_ATTR_*, CTUI_WM_MARKUP_ATTR_BLINK */
   /* what the page's CSS colour says (CTUI_WM_CSS_HUE_*, 0 none): the
    * view draws text and code in its role's colour (HUE_DIM: DIM's) */
   uint8_t hue;
@@ -166,7 +171,19 @@ typedef struct {
   uint32_t run, nrun; /* its runs, left to right */
   uint8_t fill;       /* role the rest of the row is painted in (a code
                        * block's background); TEXT = none */
+  /* a <marquee>'s line (laid out unwrapped): CTUI_WM_MARKUP_MARQUEE_*,
+   * 0 none; a view with a clock scrolls its text (mq_len columns from
+   * mq_col) through the mq_w columns from mq_col, what follows the text
+   * after them */
+  uint8_t marquee;
+  int16_t mq_col, mq_w, mq_len;
 } CTUI_WM_MARKUP_LINE;
+
+enum {
+  CTUI_WM_MARKUP_MARQUEE_LEFT = 1, /* comes in on the right (the default) */
+  CTUI_WM_MARKUP_MARQUEE_RIGHT,
+  CTUI_WM_MARKUP_MARQUEE_ALTERNATE, /* bounces between the sides */
+};
 
 /* what a frame is drawn as: CSS's border styles (CTUI_WM_CSS_BORDER_*,
  * the same numbers), then the layout's own */

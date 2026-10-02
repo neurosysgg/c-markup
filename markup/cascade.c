@@ -26,7 +26,7 @@ static const char UA[] =
     "figcaption, footer, form, header, hr, legend, listing, main, p, "
     "plaintext, pre, search, xmp, article, aside, h1, h2, h3, h4, h5, h6,"
     "hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul, fieldset, details,"
-    "summary, optgroup, option, frameset, frame {display: block}"
+    "summary, optgroup, option, frameset, frame, marquee {display: block}"
     "li {display: list-item}"
     "table {display: table} caption {display: table-caption}"
     "thead, tbody, tfoot {display: table-row-group} tr {display: table-row}"
@@ -35,6 +35,7 @@ static const char UA[] =
     "i, em, cite, var, dfn, address {font-style: italic}"
     "u, ins {text-decoration: underline}"
     "s, strike, del {text-decoration: line-through}"
+    "blink {text-decoration: blink}"
     "small, sub, sup {font-size: smaller}"
     "big {font-size: larger}"
     "pre, xmp, listing, plaintext, textarea {white-space: pre}"
@@ -529,6 +530,7 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   int italic = (st->attr & CTUI_ATTR_ITALIC) != 0;
   int under = (st->attr & CTUI_ATTR_UNDERLINE) != 0;
   int strike = (st->attr & CTUI_ATTR_STRIKE) != 0;
+  int blink = (st->attr & CTUI_WM_CSS_ATTR_BLINK) != 0;
   if (v[P_FONT]) {
     CSS_LEX lx = {.s = v[P_FONT], .n = strlen(v[P_FONT])};
     CSS_TOK t;
@@ -601,7 +603,9 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
         continue;
       }
       if (!strcasecmp(t.v, "none") || !strcasecmp(t.v, "initial")) {
-        under = strike = 0;
+        under = strike = blink = 0;
+      } else if (!strcasecmp(t.v, "blink")) {
+        blink = 1;
       } else if (!strcasecmp(t.v, "underline")) {
         under = 1;
       } else if (!strcasecmp(t.v, "line-through")) {
@@ -632,6 +636,7 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
                 (italic ? CTUI_ATTR_ITALIC : 0) |
                 (under ? CTUI_ATTR_UNDERLINE : 0) |
                 (strike ? CTUI_ATTR_STRIKE : 0) |
+                (blink ? CTUI_WM_CSS_ATTR_BLINK : 0) |
                 (st->size < base * 0.85f && st->size > 0.5f ? CTUI_ATTR_DIM
                                                             : 0));
   if (v[P_TEXT_ALIGN]) {

@@ -180,8 +180,17 @@ void ctui_wm_markup_copy_line(MU_OUT *dst, MU_OUT *src, int li) {
 
 void ctui_wm_markup_copy_line_as(MU_OUT *dst, MU_OUT *src, int li, int ctl) {
   const CTUI_WM_MARKUP_LINE *l = &src->lines[li];
+  int at = dst->nlines ? ctui_wm_markup_line_width(dst, dst->nlines - 1) : 0;
   if (src->nframes && dst->nlines) {
-    frames_move(dst, src, li, ctui_wm_markup_line_width(dst, dst->nlines - 1));
+    frames_move(dst, src, li, at);
+  }
+  if (dst->nlines && l->marquee) {
+    /* its scrolling text where it lands in the line */
+    CTUI_WM_MARKUP_LINE *d = &dst->lines[dst->nlines - 1];
+    d->marquee = l->marquee;
+    d->mq_col = (int16_t)(l->mq_col + at);
+    d->mq_w = l->mq_w;
+    d->mq_len = l->mq_len;
   }
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
     const CTUI_WM_MARKUP_RUN *x = &src->runs[r];
@@ -1163,9 +1172,25 @@ static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   }
 }
 
+/* a <marquee>'s text laid out this wide at most (a line of it) */
+#define MARQUEE_W 2000
+
 /* a paragraph wrapped, each line centred or put right (text-align); not
- * while a table measures its cells */
+ * while a table measures its cells. A <marquee>'s isn't wrapped: its
+ * lines scroll through the width */
 static void aligned(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
+  if (n->marquee && !MEASURING(width) && width > 0) {
+    int first = o->nlines;
+    wrap(L, o, n, MARQUEE_W);
+    for (int i = first; i < o->nlines; i++) {
+      CTUI_WM_MARKUP_LINE *l = &o->lines[i];
+      l->marquee = (uint8_t)n->marquee;
+      l->mq_col = 0;
+      l->mq_w = (int16_t)width;
+      l->mq_len = (int16_t)ctui_wm_markup_line_width(o, i);
+    }
+    return;
+  }
   if ((n->talign != MU_ALIGN_CENTER && n->talign != MU_ALIGN_RIGHT) ||
       MEASURING(width)) {
     wrap(L, o, n, width);
