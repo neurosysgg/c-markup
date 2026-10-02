@@ -326,6 +326,43 @@ static int has_word(const char *s, const char *w) {
   return 0;
 }
 
+/* float's or clear's side in s (NULL: none): CTUI_WM_CSS_FLOAT_*, 0 */
+static int side_word(const char *s) {
+  return !s ? 0
+         : has_word(s, "left") || has_word(s, "inline-start")
+             ? CTUI_WM_CSS_FLOAT_LEFT
+         : has_word(s, "right") || has_word(s, "inline-end")
+             ? CTUI_WM_CSS_FLOAT_RIGHT
+             : 0;
+}
+
+/* vertical-align's word s (NULL: none; HTML's align= on a picture
+ * too: absmiddle, texttop, absbottom): CTUI_WM_CSS_VALIGN_*, 0 unset */
+static int valign_of(const char *s) {
+  static const struct {
+    const char *w;
+    int v;
+  } words[] = {{"top", CTUI_WM_CSS_VALIGN_TOP},
+               {"text-top", CTUI_WM_CSS_VALIGN_TOP},
+               {"texttop", CTUI_WM_CSS_VALIGN_TOP},
+               {"middle", CTUI_WM_CSS_VALIGN_MIDDLE},
+               {"absmiddle", CTUI_WM_CSS_VALIGN_MIDDLE},
+               {"center", CTUI_WM_CSS_VALIGN_MIDDLE},
+               {"bottom", CTUI_WM_CSS_VALIGN_BOTTOM},
+               {"text-bottom", CTUI_WM_CSS_VALIGN_BOTTOM},
+               {"absbottom", CTUI_WM_CSS_VALIGN_BOTTOM}};
+  if (!s || has_word(s, "inherit") || has_word(s, "unset") ||
+      has_word(s, "initial") || has_word(s, "revert")) {
+    return 0;
+  }
+  for (size_t i = 0; i < sizeof words / sizeof *words; i++) {
+    if (has_word(s, words[i].w)) {
+      return words[i].v;
+    }
+  }
+  return CTUI_WM_CSS_VALIGN_BASELINE;
+}
+
 /* flex: none | auto | <grow> [<shrink>] [<basis>] */
 static void flex_of(const CX *c, const char *s, CTUI_WM_CSS_BOX *b) {
   if (has_word(s, "none")) {
@@ -450,7 +487,11 @@ void ctui_wm_css_box(const char *const *v, float font,
   if (v[P_BOX_SHADOW]) {
     b->shadow = (uint8_t)shadow_of(&c, v[P_BOX_SHADOW]);
   }
-  b->floated = v[P_FLOAT] && !has_word(v[P_FLOAT], "none");
+  b->floated = (uint8_t)side_word(v[P_FLOAT]);
+  b->valign = (uint8_t)valign_of(v[P_VERTICAL_ALIGN]);
+  b->clear = (uint8_t)(v[P_CLEAR] && has_word(v[P_CLEAR], "both")
+                           ? CTUI_WM_CSS_FLOAT_LEFT | CTUI_WM_CSS_FLOAT_RIGHT
+                           : side_word(v[P_CLEAR]));
   b->fit = !v[P_OBJECT_FIT]                       ? CTUI_WM_CSS_FIT_FILL
            : has_word(v[P_OBJECT_FIT], "contain") ? CTUI_WM_CSS_FIT_CONTAIN
            : has_word(v[P_OBJECT_FIT], "cover")   ? CTUI_WM_CSS_FIT_COVER

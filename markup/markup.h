@@ -84,6 +84,13 @@ typedef struct {
    * icon's): only where frames are drawn, the text tier leaves it out */
   int quiet;
   int fit; /* CSS's object-fit: CTUI_WM_CSS_FIT_* */
+  /* CSS's float (CTUI_WM_CSS_FLOAT_*, 0 none): where frames are drawn,
+   * beside the text after it */
+  int floated;
+  /* CSS's vertical-align (CTUI_WM_CSS_VALIGN_*, 0 unset): where a picture
+   * 2-3 lines high sits by its line -- its bottom row on it (baseline,
+   * bottom), the middle one, the top one */
+  int valign;
 } CTUI_WM_MARKUP_IMAGE;
 
 /* m's pictures in document order (*out the model's): how many */

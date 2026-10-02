@@ -148,10 +148,10 @@ int ctui_wm_markup_label_for(const CTUI_WM_DOM *d, int node) {
 static const char *type_of(const CTUI_WM_DOM *d, int e) {
   const char *t = ctui_wm_dom_attr(d, e, "type");
   static const char *const types[] = {
-      "text",   "hidden", "checkbox", "radio", "submit",   "image",
-      "reset",  "button", "file",     "password", "search", "email",
-      "url",    "tel",    "number",   "range", "color",    "date",
-      "time",   "month",  "week",     "datetime-local", NULL};
+      "text",  "hidden", "checkbox", "radio",          "submit", "image",
+      "reset", "button", "file",     "password",       "search", "email",
+      "url",   "tel",    "number",   "range",          "color",  "date",
+      "time",  "month",  "week",     "datetime-local", NULL};
   for (int i = 0; t && types[i]; i++) {
     if (!strcasecmp(t, types[i])) {
       return types[i];
@@ -169,10 +169,9 @@ static int is_field(const CTUI_WM_DOM *d, int e) {
   if (!named(d, e, "input")) {
     return 0;
   }
-  static const char *const not[] = {"hidden", "checkbox", "radio",
-                                    "submit", "image",    "reset",
-                                    "button", "file",     "range",
-                                    "color",  NULL};
+  static const char *const not[] = {"hidden", "checkbox", "radio",  "submit",
+                                    "image",  "reset",    "button", "file",
+                                    "range",  "color",    NULL};
   const char *t = type_of(d, e);
   for (int i = 0; not[i]; i++) {
     if (!strcmp(t, not[i])) {
@@ -184,7 +183,8 @@ static int is_field(const CTUI_WM_DOM *d, int e) {
 
 static int is_submit(const CTUI_WM_DOM *d, int e) {
   const char *t = type_of(d, e);
-  return (named(d, e, "input") && (!strcmp(t, "submit") || !strcmp(t, "image"))) ||
+  return (named(d, e, "input") &&
+          (!strcmp(t, "submit") || !strcmp(t, "image"))) ||
          (named(d, e, "button") && !strcmp(t, "submit"));
 }
 
@@ -415,10 +415,10 @@ static int radio(const CTUI_WM_DOM *d, CTUI_WM_MARKUP_STATE *st, int e) {
   int form = form_of(d, e);
   if (name && *name) {
     for (int x = 0; (x = ctui_wm_dom_next(d, x, 0, 0)) >= 0;) {
-      const char *n = x != e && named(d, x, "input") &&
-                              !strcmp(type_of(d, x), "radio")
-                          ? ctui_wm_dom_attr(d, x, "name")
-                          : NULL;
+      const char *n =
+          x != e && named(d, x, "input") && !strcmp(type_of(d, x), "radio")
+              ? ctui_wm_dom_attr(d, x, "name")
+              : NULL;
       if (n && !strcmp(n, name) && form_of(d, x) == form &&
           attr(d, st, x, "checked") &&
           ctui_wm_markup_state_set(st, x, "checked", NULL) != 0) {

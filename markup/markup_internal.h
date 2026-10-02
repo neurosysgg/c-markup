@@ -73,7 +73,8 @@ struct MU_NODE {
   int ncols;     /* table */
   unsigned char align[MU_MAX_COLS]; /* table: MU_ALIGN_* per column */
   int header;                       /* row: a header row; cell: a <th> */
-  int html;                         /* raw: an HTML block, else a table */
+  int valign; /* HTML cell: CTUI_WM_CSS_VALIGN_* (its content in the row) */
+  int html;   /* raw: an HTML block, else a table */
   /* list item: its marker by CSS (list-style-type + 1: 1 none, ...; 0 =
    * the list's own: bullet by depth, or its number) */
   int mark;
@@ -82,6 +83,7 @@ struct MU_NODE {
   char *mtext;
   int mhue;
   int talign; /* paragraph, heading: MU_ALIGN_* (text-align) */
+  int floats; /* paragraph: holds a floated picture */
   /* HTML: the element's box by CSS (css.h) when it shows something of
    * its own -- padding, borders, a width, a flex row -- or is a flex
    * row's item; laid out around the node's own drawing (a div, a list,
@@ -98,6 +100,8 @@ struct MU_NODE {
   int8_t space[2];
   uint8_t panel;
   uint8_t legend;
+  uint8_t clear;    /* HTML: the floats it goes below (CSS's clear:
+                     * CTUI_WM_CSS_FLOAT_* bits) */
   uint8_t fieldset; /* a box for a <fieldset>: 95's group box (a 2 px
                      * groove where frames are drawn, unless it has a
                      * border) */

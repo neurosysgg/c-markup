@@ -225,6 +225,18 @@ enum { /* align-items: start for stretch, baseline, normal too */
        CTUI_WM_CSS_ITEMS_END,
 };
 
+enum { /* float's side (inline-start / -end as left / right), clear's bits */
+       CTUI_WM_CSS_FLOAT_LEFT = 1,
+       CTUI_WM_CSS_FLOAT_RIGHT = 2,
+};
+
+enum { /* vertical-align (0: not said, inherit) */
+       CTUI_WM_CSS_VALIGN_BASELINE = 1, /* baseline, sub, super, a length */
+       CTUI_WM_CSS_VALIGN_TOP,          /* top, text-top */
+       CTUI_WM_CSS_VALIGN_MIDDLE,
+       CTUI_WM_CSS_VALIGN_BOTTOM, /* bottom, text-bottom */
+};
+
 enum {                           /* object-fit: how a picture fills its box */
        CTUI_WM_CSS_FIT_FILL = 0, /* stretched to it */
        CTUI_WM_CSS_FIT_CONTAIN,  /* all of it, its shape kept, room round it */
@@ -251,7 +263,9 @@ typedef struct {
   uint8_t round;           /* border-radius: rounded corners */
   uint8_t auto_margin;     /* margin: auto, a bit per side (1 << side) */
   uint8_t left_set;        /* padding-left or margin-left set, to anything */
-  uint8_t floated;         /* float: left / right (laid out in place, w2b) */
+  uint8_t floated;         /* float: CTUI_WM_CSS_FLOAT_LEFT / _RIGHT, 0 none */
+  uint8_t clear;           /* clear: CTUI_WM_CSS_FLOAT_* bits (both: both) */
+  uint8_t valign;          /* vertical-align: CTUI_WM_CSS_VALIGN_*, 0 unset */
   uint8_t fit;             /* object-fit: CTUI_WM_CSS_FIT_* (a picture's) */
   uint8_t outline;         /* its border is its outline (it has none) */
   uint8_t icon;            /* a background image: its padding holds a picture

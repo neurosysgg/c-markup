@@ -267,6 +267,26 @@ typedef struct {
   int w;
 } SEG;
 
+/* a float (w2b): laid out at its width, its lines put beside those of
+ * the blocks after it (in its container) until they run out */
+typedef struct {
+  MU_OUT f;
+  int side; /* CTUI_WM_CSS_FLOAT_*, 0 none */
+  int cols; /* its own columns (on the left: and the one apart) */
+  int text; /* the columns the text beside it has */
+  int at;   /* on the right: its column */
+  int next; /* its next line to put */
+  int from; /* a picture's (float_beside()): the paragraph's line it
+             * starts beside */
+} MU_FLOAT;
+
+/* the blocks beside a float have at least this many columns, and a
+ * float takes at most FLOAT_MOST percent of the width, else it goes in
+ * among them as a block (an infobox beside 40 columns of text is a
+ * squeeze) */
+#define FLOAT_TEXT 24
+#define FLOAT_MOST 40
+
 typedef struct {
   const MU_SPAN *spans; /* the model's, for a segment's index */
   MU_OUT *o;
@@ -278,7 +298,60 @@ typedef struct {
   /* a picture 2-3 lines high in the line: the line it sits in (the
    * last) and how many lines above it are its upper rows */
   int rise_line, rise;
+  /* beside a float: the first narrow lines (from the paragraph's first,
+   * line first of o) are width wide, those after it wide */
+  int first, narrow, wide;
+  /* where frames are drawn: a floated picture with no float there yet
+   * starts one in it (NULL: laid out in the line) */
+  MU_FLOAT *fl;
+  /* pictures in the line being written whose lower rows hang below it
+   * (vertical-align top, middle): rows of them put on the lines after it
+   * once it ends, in column order */
+  struct {
+    const MU_SPAN *sp;
+    int32_t span;
+    int col, cols, rows;
+  } sink[4];
+  int nsink;
 } WRAP;
+
+/* the columns the line being written has */
+static int ww(const WRAP *w) {
+  return w->o->nlines - 1 - w->first < w->narrow ? w->width : w->wide;
+}
+
+static void img_row(MU_OUT *o, const MU_SPAN *sp, int32_t span, const char *alt,
+                    size_t altn, int cols);
+
+/* the rows hanging below the line just ended, on lines of their own */
+static void sink_flush(WRAP *w) {
+  int most = 0;
+  for (int i = 0; i < w->nsink; i++) {
+    most = w->sink[i].rows > most ? w->sink[i].rows : most;
+  }
+  for (int r = 0; r < most; r++) {
+    ctui_wm_markup_line_new(w->o, 0);
+    int at = 0;
+    for (int i = 0; i < w->nsink; i++) {
+      if (r >= w->sink[i].rows) {
+        continue;
+      }
+      for (; at < w->sink[i].col; at++) {
+        ctui_wm_markup_run_add(w->o, " ", 1, CTUI_WM_MARKUP_TEXT, 0, -1);
+      }
+      img_row(w->o, w->sink[i].sp, w->sink[i].span, NULL, 0, w->sink[i].cols);
+      at += w->sink[i].cols;
+    }
+  }
+  w->nsink = 0;
+}
+
+/* the line being written ends: the next one begins */
+static void wrap_line(WRAP *w) {
+  sink_flush(w);
+  ctui_wm_markup_line_new(w->o, 0);
+  w->col = 0;
+}
 
 #define CTL(sp) ((sp)->ctl | (sp)->ctl_id << 8 | (sp)->bg << 16)
 
@@ -291,7 +364,7 @@ static int same_chip(const MU_SPAN *a, const MU_SPAN *b) {
 
 static void seg_emit(WRAP *w, const SEG *g) {
   int32_t span = (int32_t)(g->sp - w->spans);
-  if (w->col + g->w <= w->width) {
+  if (w->col + g->w <= ww(w)) {
     run_span(w->o, g->s, g->n, g->sp->role, g->sp->attr, g->sp->hue,
              g->sp->link, span, CTL(g->sp));
     w->col += g->w;
@@ -305,9 +378,8 @@ static void seg_emit(WRAP *w, const SEG *g) {
     if (k == 0) {
       break;
     }
-    if (w->col + cw > w->width && w->col > 0) {
-      ctui_wm_markup_line_new(w->o, 0);
-      w->col = 0;
+    if (w->col + cw > ww(w) && w->col > 0) {
+      wrap_line(w);
     }
     run_span(w->o, g->s + i, k, g->sp->role, g->sp->attr, g->sp->hue,
              g->sp->link, span, CTL(g->sp));
@@ -322,16 +394,15 @@ static void word_flush(WRAP *w) {
   }
   if (w->col > 0) {
     int sp = w->space != NULL;
-    if (w->col + sp + w->word_w <= w->width) {
+    if (w->col + sp + w->word_w <= ww(w)) {
       if (sp) {
         run_span(w->o, " ", 1, w->space->role, w->space->attr, w->space->hue,
                  w->space->link, (int32_t)(w->space - w->spans),
                  w->space->bg << 16);
         w->col++;
       }
-    } else if (sp || w->word_w <= w->width) {
-      ctui_wm_markup_line_new(w->o, 0);
-      w->col = 0;
+    } else if (sp || w->word_w <= ww(w)) {
+      wrap_line(w);
     }
   }
   for (int i = 0; i < w->nseg; i++) {
@@ -540,6 +611,47 @@ static void rise_to(WRAP *w, int rise) {
   w->rise_line = cur + more;
 }
 
+/* the picture spans[from..to) stand for, floated: 1 if it went into a
+ * float of its own (w->fl), from the line being written when it's
+ * empty, else from the next; the paragraph's lines beside it narrower */
+static int img_float(const MU_LAY *L, WRAP *w, int from, int to) {
+  const MU_SPAN *sp = &L->m->spans[from];
+  const CTUI_WM_MARKUP_IMAGE *im = &L->m->images[sp->img];
+  MU_FLOAT *fl = w->fl;
+  int cols, rows, full = w->wide;
+  if (!fl || fl->side || !im->floated || w->narrow ||
+      img_cells(im, full, &cols, &rows) <= 0 || cols + 1 + FLOAT_TEXT > full ||
+      cols * 100 > full * FLOAT_MOST) {
+    return 0;
+  }
+  MU_OUT *f = &fl->f;
+  for (int r = 0; r < rows; r++) {
+    ctui_wm_markup_line_new(f, 0);
+    img_row(f, sp, to - 1, NULL, 0, cols);
+  }
+  if (f->nlines != rows) {
+    ctui_wm_markup_out_free(f);
+    return 0;
+  }
+  ctui_wm_markup_frame(f, 0, rows - 1, 0, cols, CTUI_WM_MARKUP_FRAME_IMAGE, 0xf,
+                       1,
+                       CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
+  if (f->nframes) {
+    f->frames[0].img = sp->img;
+  }
+  fl->side = im->floated == CTUI_WM_CSS_FLOAT_LEFT ? CTUI_WM_CSS_FLOAT_LEFT
+                                                   : CTUI_WM_CSS_FLOAT_RIGHT;
+  fl->cols = fl->side == CTUI_WM_CSS_FLOAT_LEFT ? cols + 1 : cols;
+  fl->text = full - cols - 1;
+  fl->at = full - cols;
+  fl->next = 0;
+  fl->from = w->o->nlines - (w->col == 0);
+  w->first = fl->from;
+  w->narrow = rows;
+  w->width = fl->text;
+  return 1;
+}
+
 /* the picture spans[from..to) stand for (its alt text, "[...]") laid out
  * as its box: inline when it's up to IMG_INLINE_ROWS lines high (its rows
  * above the line rising over it), else on lines of its own */
@@ -555,7 +667,7 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   }
   altn = im->quiet ? 0 : altn; /* "image" says nothing */
   int cols, rows;
-  int known = img_cells(im, w->width, &cols, &rows);
+  int known = img_cells(im, ww(w), &cols, &rows);
   if (known < 0) {
     return;
   }
@@ -563,47 +675,64 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
     /* the icon, the alt text: a line */
     rows = 1;
     cols = 3 + width_n(alt, altn) + (altn > 0);
-    cols = cols > w->width ? w->width : cols;
+    cols = cols > ww(w) ? ww(w) : cols;
   }
   MU_OUT *o = w->o;
   int32_t span = to - 1;
   /* a quiet picture (an icon) had its blank after it folded into the one
    * before it: given back after it */
   const MU_SPAN *before = im->quiet ? w->space : NULL;
-  int inline_rows = rows > 1 && rows <= IMG_INLINE_ROWS && cols < w->width;
+  int inline_rows = rows > 1 && rows <= IMG_INLINE_ROWS && cols < ww(w);
   if (rows > 1 && !inline_rows && w->col > 0) {
-    ctui_wm_markup_line_new(o, 0);
-    w->col = 0;
-  } else if (w->col > 0 && w->space && w->col + 1 + cols <= w->width) {
+    wrap_line(w);
+  } else if (w->col > 0 && w->space && w->col + 1 + cols <= ww(w)) {
     run_span(o, " ", 1, w->space->role, w->space->attr, w->space->hue,
              w->space->link, (int32_t)(w->space - w->spans),
              w->space->bg << 16);
     w->col++;
-  } else if (w->col > 0 && w->col + cols > w->width) {
-    ctui_wm_markup_line_new(o, 0);
-    w->col = 0;
+  } else if (w->col > 0 && w->col + cols > ww(w)) {
+    wrap_line(w);
   }
   w->space = NULL;
   int first = o->nlines - 1, col = w->col;
   if (inline_rows) {
-    /* its upper rows over the line, each written on a scratch line and
-     * moved into place */
-    rise_to(w, rows - 1);
+    /* by vertical-align: its rows above the line (each written on a
+     * scratch line and moved into place), its row on it, those below
+     * it hanging (sink_flush()) -- its bottom row on the line unless the
+     * page says otherwise */
+    int va = im->valign;
+    int above = va == CTUI_WM_CSS_VALIGN_TOP      ? 0
+                : va == CTUI_WM_CSS_VALIGN_MIDDLE ? rows / 2
+                                                  : rows - 1;
+    if (above < rows - 1 &&
+        w->nsink == (int)(sizeof w->sink / sizeof *w->sink)) {
+      above = rows - 1;
+    }
+    int below = rows - 1 - above;
+    rise_to(w, above);
     int base = o->nlines - 1;
-    if (w->rise_line == base && w->rise >= rows - 1) {
-      for (int r = 0; r < rows - 1; r++) {
+    if (w->rise_line == base && w->rise >= above) {
+      for (int r = 0; r < above; r++) {
         ctui_wm_markup_line_new(o, 0);
         if (o->nlines != base + 2) {
           break;
         }
         img_row(o, sp, span, r == 0 ? alt : NULL, altn, cols);
-        scratch_to(o, base - (rows - 1) + r, col);
+        scratch_to(o, base - above + r, col);
       }
-      first = base - (rows - 1);
-      img_row(o, sp, span, NULL, 0, cols);
+      first = base - above;
+      img_row(o, sp, span, above == 0 ? alt : NULL, above == 0 ? altn : 0,
+              cols);
+      if (below) {
+        w->sink[w->nsink].sp = sp;
+        w->sink[w->nsink].span = span;
+        w->sink[w->nsink].col = col;
+        w->sink[w->nsink].cols = cols;
+        w->sink[w->nsink++].rows = below;
+      }
       int nf = o->nframes;
       ctui_wm_markup_frame(
-          o, first, base, col, cols, CTUI_WM_MARKUP_FRAME_IMAGE, 0xf, 1,
+          o, first, base + below, col, cols, CTUI_WM_MARKUP_FRAME_IMAGE, 0xf, 1,
           CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
       if (o->nframes > nf) {
         o->frames[nf].img = sp->img;
@@ -629,8 +758,7 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   }
   w->col = col + cols;
   if (rows > 1) {
-    ctui_wm_markup_line_new(o, 0);
-    w->col = 0;
+    wrap_line(w);
   } else {
     w->space = before;
   }
@@ -639,13 +767,21 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
 /* breaks at a leaf's start and end draw nothing, and more than two in a
  * row one empty line (as in a browser: HTML mail and READMEs pile up
  * <br>s around their blocks) */
-static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
-  WRAP w = {.spans = L->m->spans, .o = o, .width = width, .rise_line = -1};
+static void wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width,
+                        int narrow, int wide, MU_FLOAT *fl) {
+  WRAP w = {.spans = L->m->spans,
+            .o = o,
+            .width = width,
+            .rise_line = -1,
+            .narrow = narrow,
+            .wide = wide,
+            .fl = fl};
   ctui_wm_markup_line_new(o, 0);
   if (o->nlines == 0) {
     return; /* without memory */
   }
   int first = o->nlines - 1;
+  w.first = first;
   for (int i = n->sp; i < n->sp + n->nsp; i++) {
     const MU_SPAN *sp = &L->m->spans[i];
     if (quiet(L, sp)) {
@@ -659,7 +795,9 @@ static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
       }
       word_flush(&w);
       w.glued = NULL;
-      img_emit(L, &w, i, to);
+      if (!img_float(L, &w, i, to)) {
+        img_emit(L, &w, i, to);
+      }
       i = to - 1;
       continue;
     }
@@ -671,8 +809,7 @@ static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
            o->lines[o->nlines - 2].nrun == 0)) {
         continue;
       }
-      ctui_wm_markup_line_new(o, 0);
-      w.col = 0;
+      wrap_line(&w);
       w.space = NULL;
       continue;
     }
@@ -719,10 +856,15 @@ static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
     }
   }
   word_flush(&w);
+  sink_flush(&w);
   free(w.seg);
   while (o->nlines - 1 > first && o->lines[o->nlines - 1].nrun == 0) {
     o->nlines--;
   }
+}
+
+static void wrap(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
+  wrap_beside(L, o, n, width, 0, width, NULL);
 }
 
 /* --- blocks --- */
@@ -1144,19 +1286,27 @@ static void table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
       ctui_wm_markup_blocks(L, &cells[c], row->kids[c], w[c], 0);
       h = cells[c].nlines > h ? cells[c].nlines : h;
     }
-    for (int li = 0; li < h; li++) {
+    int down[MU_MAX_COLS] = {0}; /* each cell's lines below the row's top */
+    for (int c = 0; c < row->nkids; c++) {
+      int va = row->kids[c]->valign, room = h - cells[c].nlines;
+      down[c] = va == CTUI_WM_CSS_VALIGN_MIDDLE   ? room / 2
+                : va == CTUI_WM_CSS_VALIGN_BOTTOM ? room
+                                                  : 0;
+    }
+    for (int row_li = 0; row_li < h; row_li++) {
       ctui_wm_markup_line_new(o, 0);
       ctui_wm_markup_run_add(o, bar, strlen(bar), bar_role, 0, -1);
       for (int c = 0; c < ncols; c++) {
-        int lw =
-            li < cells[c].nlines ? ctui_wm_markup_line_width(&cells[c], li) : 0;
+        int li = row_li - down[c];
+        int has = li >= 0 && li < cells[c].nlines;
+        int lw = has ? ctui_wm_markup_line_width(&cells[c], li) : 0;
         int gap = w[c] - lw > 0 ? w[c] - lw : 0;
         int align = n->align[c];
         int before = align == MU_ALIGN_RIGHT    ? gap
                      : align == MU_ALIGN_CENTER ? gap / 2
                                                 : 0;
         ctui_wm_markup_repeat(o, " ", 1 + before, CTUI_WM_MARKUP_TEXT);
-        if (li < cells[c].nlines) {
+        if (has) {
           ctui_wm_markup_copy_line(o, &cells[c], li);
           o->lines[o->nlines - 1].fill = 0;
         }
@@ -1319,12 +1469,141 @@ static int gap(int below, int above) {
   return below > above ? below : above;
 }
 
+static void float_pad(MU_OUT *o, int to) {
+  int w = o->nlines ? ctui_wm_markup_line_width(o, o->nlines - 1) : 0;
+  for (; w < to; w++) {
+    ctui_wm_markup_run_add(o, " ", 1, CTUI_WM_MARKUP_TEXT, 0, -1);
+  }
+}
+
+/* sub's line li (NULL: none) as o's next line, with the float's next one
+ * beside it while it has any */
+static void float_line(MU_OUT *o, MU_FLOAT *fl, MU_OUT *sub, int li) {
+  ctui_wm_markup_line_new(o, 0);
+  int has = sub && sub->lines[li].nrun;
+  if (fl->next >= fl->f.nlines) {
+    if (sub) {
+      ctui_wm_markup_copy_line(o, sub, li);
+    }
+    return;
+  }
+  if (fl->side == CTUI_WM_CSS_FLOAT_LEFT) {
+    ctui_wm_markup_copy_line(o, &fl->f, fl->next);
+    if (has) {
+      float_pad(o, fl->cols);
+      ctui_wm_markup_copy_line(o, sub, li);
+    }
+  } else {
+    if (has) {
+      ctui_wm_markup_copy_line(o, sub, li);
+    }
+    float_pad(o, fl->at);
+    ctui_wm_markup_copy_line(o, &fl->f, fl->next);
+  }
+  o->lines[o->nlines - 1].fill = 0;
+  fl->next++;
+}
+
+/* the float's lines left, alone */
+static void float_end(MU_OUT *o, MU_FLOAT *fl) {
+  while (fl->side && fl->next < fl->f.nlines) {
+    float_line(o, fl, NULL, 0);
+  }
+  ctui_wm_markup_out_free(&fl->f);
+  fl->side = 0;
+  fl->next = 0;
+}
+
+/* 1 if k (a float) went beside what follows: laid out into fl at its
+ * width -- its own, else what it holds --, with room for FLOAT_TEXT
+ * columns of text beside it */
+static int float_start(const MU_LAY *L, const MU_NODE *k, int width,
+                       MU_FLOAT *fl) {
+  if (!ctui_wm_markup_boxed(L, k) || !k->box.floated || MEASURING(width)) {
+    return 0;
+  }
+  const CTUI_WM_CSS_BOX *b = &k->box;
+  int ml = b->margin[CTUI_WM_CSS_LEFT] > 0 ? b->margin[CTUI_WM_CSS_LEFT] : 0;
+  int mr = b->margin[CTUI_WM_CSS_RIGHT] > 0 ? b->margin[CTUI_WM_CSS_RIGHT] : 0;
+  ml = ml > 4 ? 4 : ml;
+  mr = mr > 4 ? 4 : mr;
+  int cols = -1;
+  const CTUI_WM_CSS_SIZE *z[] = {&b->width, &b->max_width};
+  for (int i = 0; i < 2; i++) {
+    if (z[i]->v >= 0) {
+      int c = z[i]->pct ? (int)((long)width * z[i]->v / 100) : z[i]->v;
+      cols = cols < 0 || c < cols ? c : cols;
+    }
+  }
+  cols = cols >= 0 ? cols : ctui_wm_markup_natural(L, k);
+  /* a table: at least room for its grid (table()'s three a column) */
+  const MU_NODE *t = k->nkids ? k->kids[0] : NULL;
+  for (int r = 0; t && t->type == MU_TABLE && r < t->nkids; r++) {
+    int grid = t->kids[r]->nkids * 6 + 1;
+    cols = grid > cols ? grid : cols;
+  }
+  cols += ml + mr;
+  /* the side towards the text keeps a column from it */
+  int side = b->floated == CTUI_WM_CSS_FLOAT_LEFT ? CTUI_WM_CSS_FLOAT_LEFT
+                                                  : CTUI_WM_CSS_FLOAT_RIGHT;
+  int apart = (side == CTUI_WM_CSS_FLOAT_LEFT ? mr : ml) > 0 ? 0 : 1;
+  if (cols < 1 || cols + apart + FLOAT_TEXT > width ||
+      cols * 100 > width * FLOAT_MOST) {
+    return 0;
+  }
+  MU_OUT f = {0};
+  ctui_wm_markup_block(L, &f, k, cols);
+  if (f.nlines == 0) {
+    ctui_wm_markup_out_free(&f);
+    return 0;
+  }
+  fl->f = f;
+  fl->side = side;
+  fl->cols = cols + (side == CTUI_WM_CSS_FLOAT_LEFT ? apart : 0);
+  fl->text = width - cols - apart;
+  fl->at = width - cols;
+  fl->next = 0;
+  return 1;
+}
+
+/* k laid out beside the float, after lines blank ones: a paragraph as
+ * wide as there's room for (wider below the float), anything else in
+ * the columns beside it. With no float there, a paragraph whose picture
+ * floats starts one. */
+static void float_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *k,
+                         int width, MU_FLOAT *fl, int lines) {
+  MU_OUT sub = {0};
+  for (int g = 0; g < lines; g++) {
+    ctui_wm_markup_line_new(&sub, 0);
+  }
+  int was = fl->side;
+  int left = fl->f.nlines - fl->next - lines;
+  fl->from = 0;
+  if (k->type == MU_PARA && !ctui_wm_markup_boxed(L, k) && !k->marquee &&
+      k->talign != MU_ALIGN_CENTER && k->talign != MU_ALIGN_RIGHT) {
+    wrap_beside(L, &sub, k, was ? fl->text : width, was && left > 0 ? left : 0,
+                width, was ? NULL : fl);
+  } else {
+    ctui_wm_markup_block(L, &sub, k, was ? fl->text : width);
+  }
+  for (int i = 0; i < sub.nlines; i++) {
+    if (fl->side && i >= fl->from) {
+      float_line(o, fl, &sub, i);
+    } else {
+      ctui_wm_markup_line_new(o, 0);
+      ctui_wm_markup_copy_line(o, &sub, i);
+    }
+  }
+  ctui_wm_markup_out_free(&sub);
+}
+
 /* n's children one after another, a blank line between (none in a tight
  * list's item; the margins' lines where frames are drawn); a div's
  * children count as n's own. *below: the last block's bottom margin, or
- * those of the empty ones after it (-1 none said); -2 before the first */
+ * those of the empty ones after it (-1 none said); -2 before the first.
+ * A float goes beside the blocks after it (fl). */
 static void kids(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width,
-                 int tight, int *below) {
+                 int tight, int *below, MU_FLOAT *fl) {
   for (int i = 0; i < n->nkids; i++) {
     const MU_NODE *k = n->kids[i];
     if (k == L->skip) {
@@ -1340,17 +1619,56 @@ static void kids(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width,
       }
       continue;
     }
+    if (fl->side && (fl->next >= fl->f.nlines || (k->clear & fl->side))) {
+      float_end(o, fl);
+    }
     if (k->type == MU_DIV && !ctui_wm_markup_boxed(L, k)) {
-      kids(L, o, k, width, tight, below);
+      kids(L, o, k, width, tight, below, fl);
       continue;
     }
+    int lines = 0;
     if (*below > -2 && !tight) {
-      int lines = L->frames ? gap(*below, k->space[0]) : 1;
+      lines = L->frames ? gap(*below, k->space[0]) : 1;
+    }
+    MU_FLOAT next = {0};
+    if (float_start(L, k, width, &next)) {
+      if (fl->side == next.side && next.cols <= fl->cols) {
+        /* under the one still there, a line apart */
+        ctui_wm_markup_line_new(&fl->f, 0);
+        for (int li = 0; li < next.f.nlines; li++) {
+          ctui_wm_markup_line_new(&fl->f, 0);
+          if (fl->side == CTUI_WM_CSS_FLOAT_RIGHT) {
+            float_pad(&fl->f, fl->cols - next.cols);
+          }
+          ctui_wm_markup_copy_line(&fl->f, &next.f, li);
+        }
+        ctui_wm_markup_out_free(&next.f);
+        continue;
+      }
+      float_end(o, fl);
       for (int g = 0; g < lines; g++) {
         ctui_wm_markup_line_new(o, 0);
       }
+      *fl = next;
+      *below = -2; /* the next block starts on its first line */
+      continue;
     }
-    ctui_wm_markup_block(L, o, k, width);
+    if (fl->side && fl->f.nlines - fl->next <= lines) {
+      /* it ends beside the lines before k */
+      for (; fl->next < fl->f.nlines; lines--) {
+        float_line(o, fl, NULL, 0);
+      }
+      float_end(o, fl);
+    }
+    if (fl->side ||
+        (k->floats && L->frames && k->type == MU_PARA && !MEASURING(width))) {
+      float_beside(L, o, k, width, fl, lines);
+    } else {
+      for (int g = 0; g < lines; g++) {
+        ctui_wm_markup_line_new(o, 0);
+      }
+      ctui_wm_markup_block(L, o, k, width);
+    }
     *below = k->space[1];
   }
 }
@@ -1358,7 +1676,9 @@ static void kids(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width,
 void ctui_wm_markup_blocks(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                            int width, int tight) {
   int below = -2;
-  kids(L, o, n, width < 1 ? 1 : width, tight, &below);
+  MU_FLOAT fl = {0};
+  kids(L, o, n, width < 1 ? 1 : width, tight, &below, &fl);
+  float_end(o, &fl);
 }
 
 void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l) {

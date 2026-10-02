@@ -881,7 +881,9 @@ static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
 }
 
 /* HTML's presentational attributes, under any rule of the page's: align=
- * on blocks and cells, <font color>, <body text>, bgcolor= (mails are
+ * on blocks and cells (on a picture or table: left / right float it,
+ * on a picture else its vertical-align), valign= on cells and rows,
+ * <font color>, <body text>, bgcolor= (mails are
  * made of them) */
 static void hints(const CTUI_WM_DOM *d, int e, WORDS *w) {
   static const char *const aligns[] = {"p",  "div", "h1", "h2", "h3", "h4",
@@ -905,6 +907,20 @@ static void hints(const CTUI_WM_DOM *d, int e, WORDS *w) {
   }
   if (ink) {
     w->win[P_COLOR] = ink;
+  }
+  static const char *const valigns[] = {"td",    "th",    "tr", "tbody",
+                                        "thead", "tfoot", NULL};
+  const char *va = ctui_wm_dom_attr(d, e, "valign");
+  for (const char *const *k = valigns; va && *k; k++) {
+    if (!strcmp(nm, *k)) {
+      w->win[P_VERTICAL_ALIGN] = va;
+    }
+  }
+  if (al && (!strcmp(nm, "img") || !strcmp(nm, "table")) &&
+      (!strcasecmp(al, "left") || !strcasecmp(al, "right"))) {
+    w->win[P_FLOAT] = al; /* a picture or table beside the text */
+  } else if (al && !strcmp(nm, "img")) {
+    w->win[P_VERTICAL_ALIGN] = al; /* top, middle, absmiddle, ... */
   }
 }
 

@@ -2408,8 +2408,171 @@ static void test_marker(void) {
                    line(bare), line(flat), line(plain));
 }
 
+/* floats (w2b): a box beside the blocks after it, a paragraph back to
+ * the whole width below it; clear, the room it needs, pictures */
+static void test_floats(void) {
+  const char *para =
+      "<p>one two three four five six seven eight nine ten eleven twelve "
+      "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty "
+      "one two three four five six seven eight nine ten eleven twelve "
+      "thirteen fourteen fifteen sixteen seventeen eighteen nineteen</p>";
+  char buf[1024];
+  snprintf(buf, sizeof buf,
+           "<div style=\"float:right;width:80px;border:1px solid\">a<br>b"
+           "</div>%s<p>after</p>",
+           para);
+  int n = html(buf, 60);
+  CTUI_TEST_ASSERT(
+      n > 4 && !strncmp(line(0), "one two", 7) &&
+          strstr(line(0), "┌────────┐") && strstr(line(1), "│ a      │") &&
+          !strncmp(line(1) + strlen(line(1)) - strlen("│ a      │"),
+                   "│ a      │", strlen("│ a      │")),
+      "a right float: 10 columns at the right, the text beside "
+      "it ('%s')",
+      line(1));
+  int last = -1;
+  for (int i = 0; i < n; i++) {
+    last = strstr(line(i), "after") ? i : last;
+  }
+  CTUI_TEST_ASSERT(strstr(line(3), "└") && !strstr(line(4), "│") &&
+                       ctui_utf8_width(line(4)) > 49 && last > 4 &&
+                       !strcmp(line(last), "after"),
+                   "below it the paragraph takes the whole width again "
+                   "('%s'), what follows as before",
+                   line(4));
+  snprintf(buf, sizeof buf, "<div style=\"float:left;width:80px\">left</div>%s",
+           para);
+  html(buf, 60);
+  CTUI_TEST_ASSERT(!strncmp(line(0), "left", 4) &&
+                       !strncmp(line(0) + 10, " one two", 8),
+                   "a left float: the text after its columns and one apart "
+                   "('%s')",
+                   line(0));
+  html("<div style=\"float:right;width:80px\">a<br>b<br>c<br>d</div>"
+       "<p>x</p><p style=\"clear:both\">cleared</p>",
+       60);
+  int cl = -1;
+  for (int i = 0; i < g_l.nlines; i++) {
+    cl = strstr(line(i), "cleared") ? i : cl;
+  }
+  CTUI_TEST_ASSERT(cl > 3 && !strcmp(line(cl), "cleared"),
+                   "clear: below the float (line %d)", cl);
+  html("<div style=\"float:right;width:80px\">a<br>b<br>c</div>"
+       "<p>x</p><h2>head</h2><p>y</p>",
+       60);
+  CTUI_TEST_ASSERT(
+      strstr(line(0), "x") && strstr(line(0), "a") && strstr(line(2), "c"),
+      "blocks beside it while it lasts ('%s' / '%s')", line(0), line(2));
+  n = html("<div style=\"float:right;width:240px\">wide</div><p>text</p>", 60);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "wide") && strstr(line(n - 1), "text") &&
+                       !strstr(line(n - 1), "wide"),
+                   "wider than 40%% of the width: among the blocks, as before");
+  html("<div style=\"float:right;width:80px\">a</div>"
+       "<div style=\"float:right;width:80px\">b</div><p>x</p>",
+       60);
+  int a = -1, b = -1;
+  for (int i = 0; i < g_l.nlines; i++) {
+    a = strstr(line(i), "a") && a < 0 ? i : a;
+    b = strstr(line(i), " b") ? i : b;
+  }
+  CTUI_TEST_ASSERT(a == 0 && b == 2 && strstr(line(0), "x"),
+                   "two on one side: one under the other, a line apart "
+                   "(%d, %d)",
+                   a, b);
+  html("<table align=right style=\"width:80px\"><tr><td>a</td><td>b</td>"
+       "</tr></table><p>beside</p>",
+       60);
+  CTUI_TEST_ASSERT(strstr(line(0), "beside") && strstr(line(0), "┌"),
+                   "align=right on a table floats it ('%s')", line(0));
+  html("<table align=right style=\"width:80px\"><tr><td>a</td><td>b</td>"
+       "</tr></table><p>beside</p>",
+       30);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "┌───┬───┐"),
+                   "too narrow for text beside it: among the blocks, no "
+                   "margin of its own ('%s')",
+                   line(0));
+  /* pictures */
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  snprintf(buf, sizeof buf,
+           "<p><img src=a.png width=96 height=64 align=right>%s</p>"
+           "<p>after</p>",
+           para + 3);
+  html_as(buf, 60, F);
+  const CTUI_WM_MARKUP_FRAME *im = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  CTUI_TEST_ASSERT(im && im->first == 0 && im->last == 3 && im->col == 48 &&
+                       im->cols == 12,
+                   "a floated picture: 12 x 4 cells at the right, from its "
+                   "line (%d-%d col %d)",
+                   im ? im->first : -1, im ? im->last : -1, im ? im->col : -1);
+  CTUI_TEST_ASSERT(ctui_utf8_width(line(0)) == 60 &&
+                       !strncmp(line(0), "one two", 7) &&
+                       ctui_utf8_width(line(4)) > 47,
+                   "the text beside it, then the whole width ('%s')", line(4));
+  html_as("<p>x <img src=a.png width=96 height=64 align=right> y</p>", 60, 0);
+  CTUI_TEST_ASSERT(g_l.nlines == 1 && !strcmp(line(0), "x [image] y"),
+                   "the text tier: its alt text in the line, as before");
+}
+
+/* vertical-align: a picture 2-3 lines high by its line, a cell's content
+ * in its row (HTML's middle unless said) */
+static void test_valign(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  html_as("<p>a <img src=a.gif width=40 height=40> b <img src=a.gif "
+          "width=40 height=40 align=top> c <img src=a.gif width=40 height=40 "
+          "style=\"vertical-align:middle\"> d</p><p>after</p>",
+          60, F);
+  const CTUI_WM_MARKUP_FRAME *f[3] = {0};
+  for (int i = 0; i < g_l.nframes; i++) {
+    if (g_l.frames[i].style == CTUI_WM_MARKUP_FRAME_IMAGE &&
+        g_l.frames[i].img >= 0 && g_l.frames[i].img < 3) {
+      f[g_l.frames[i].img] = &g_l.frames[i];
+    }
+  }
+  int base = 2;
+  CTUI_TEST_ASSERT(
+      f[0] && f[1] && f[2] && f[0]->first == 0 && f[0]->last == base &&
+          f[1]->first == base && f[1]->last == base + 2 &&
+          f[2]->first == base - 1 && f[2]->last == base + 1,
+      "baseline: its bottom on the line; top: its top; middle: "
+      "its middle (%d-%d, %d-%d, %d-%d)",
+      f[0] ? f[0]->first : -1, f[0] ? f[0]->last : -1, f[1] ? f[1]->first : -1,
+      f[1] ? f[1]->last : -1, f[2] ? f[2]->first : -1, f[2] ? f[2]->last : -1);
+  CTUI_TEST_ASSERT(!strncmp(line(base), "a ", 2) && strstr(line(base), " d") &&
+                       !strcmp(line(base + 3), "") &&
+                       !strcmp(line(base + 4), "after"),
+                   "the text on one line ('%s'), the next paragraph below "
+                   "the hanging rows",
+                   line(base));
+  for (int i = 0; i + 1 < g_l.nlines; i++) {
+    if (g_l.lines[i].run + g_l.lines[i].nrun != g_l.lines[i + 1].run) {
+      CTUI_TEST_ASSERT(0, "line %d's runs don't follow on", i);
+    }
+  }
+  html("<table border=1><tr><td>1<br>2<br>3<br>4<br>5</td><td>mid</td>"
+       "<td valign=top>top</td><td valign=bottom>bot</td>"
+       "<td style=\"vertical-align:baseline\">base</td></tr></table>"
+       "<table border=1><tr style=\"vertical-align:top\"><td>a<br>b<br>c</td>"
+       "<td>row</td></tr></table>",
+       60);
+  CTUI_TEST_ASSERT(strstr(line(1), "top") && strstr(line(1), "base") &&
+                       strstr(line(3), "mid") && strstr(line(5), "bot") &&
+                       !strstr(line(1), "mid"),
+                   "cells: middle unless said, valign=, vertical-align ('%s' "
+                   "/ '%s')",
+                   line(1), line(3));
+  int row = -1;
+  for (int i = 0; i < g_l.nlines; i++) {
+    row = strstr(line(i), "row") ? i : row;
+  }
+  CTUI_TEST_ASSERT(row > 0 && strstr(line(row), "a"),
+                   "a row's vertical-align is its cells' ('%s')",
+                   row > 0 ? line(row) : "");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_floats();
+  test_valign();
   test_forms();
   test_marker();
   test_outline_box();

@@ -350,9 +350,11 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   }
   int avail = width - side[0][0] - side[1][0];
   int w = avail;
-  /* a flex row's item is as wide as the row made it */
-  int item = n->parent && n->parent->boxed &&
-             n->parent->box.flow == CTUI_WM_CSS_FLEX_ROW;
+  /* a flex row's item is as wide as the row made it, a float as the
+   * blocks beside it did (kids()) */
+  int item = (n->parent && n->parent->boxed &&
+              n->parent->box.flow == CTUI_WM_CSS_FLEX_ROW) ||
+             b->floated;
   int sw = item ? -1 : size_in(&b->width, width);
   int mx = item ? -1 : size_in(&b->max_width, width);
   if (sw >= 0 && sw < w) {

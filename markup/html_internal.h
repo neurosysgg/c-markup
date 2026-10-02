@@ -36,9 +36,11 @@ typedef struct {
   /* lines the next block made leaves above it (its elements' margins,
    * collapsed: the most of them), -1 none said */
   int pend;
-  int legend;  /* a fieldset's legend open, its leaf not made yet */
-  int img;     /* the picture the <img> just read made, -1 none */
-  int marquee; /* in a <marquee>: its CTUI_WM_MARKUP_MARQUEE_*, 0 none */
+  int pend_clear; /* and the floats it goes below (clear: CTUI_WM_CSS_FLOAT_*
+                   * bits) */
+  int legend;     /* a fieldset's legend open, its leaf not made yet */
+  int img;        /* the picture the <img> just read made, -1 none */
+  int marquee;    /* in a <marquee>: its CTUI_WM_MARKUP_MARQUEE_*, 0 none */
   int last_a, last_link; /* the last <a> made a link (element, link) */
   /* the open button, <summary> or label that is a control's link
    * (form.c): its element, its link (its text keeps its own role), the

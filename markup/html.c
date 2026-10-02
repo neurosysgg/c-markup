@@ -69,6 +69,10 @@ static void made(MU_HTML *h, MU_NODE *n) {
     n->space[0] = (int8_t)(n->space[0] > h->pend ? n->space[0] : h->pend);
   }
   h->pend = -1;
+  if (n) {
+    n->clear |= (uint8_t)h->pend_clear;
+    h->pend_clear = 0;
+  }
   if (n && h->legend && (n->type == MU_PARA || n->type == MU_HEADING)) {
     n->legend = 1;
     h->legend = 0;
@@ -581,7 +585,7 @@ static int box_shows(const CTUI_WM_CSS_BOX *b) {
   return b->pad[CTUI_WM_CSS_LEFT] > 0 || b->pad[CTUI_WM_CSS_RIGHT] > 0 ||
          b->margin[CTUI_WM_CSS_LEFT] > 0 || b->margin[CTUI_WM_CSS_RIGHT] > 0 ||
          border || limits(&b->width) || limits(&b->max_width) ||
-         b->flow == CTUI_WM_CSS_FLEX_ROW;
+         b->flow == CTUI_WM_CSS_FLEX_ROW || b->floated;
 }
 
 /* e's own background as a panel (CTUI_WM_CSS_PANEL_*): one its parent
@@ -634,13 +638,13 @@ static int flex_item(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   return p >= 0 && h->st->box[p].flow == CTUI_WM_CSS_FLEX_ROW;
 }
 
-/* a width that only makes sense beside something else -- a float's, a
- * percentage outside a flex row -- would only make a narrow column here:
- * floats and inline blocks are laid out one under another (so far) */
+/* a percentage width outside a flex row or a float would only make a
+ * narrow column here (inline blocks are laid out one under another, so
+ * far); a flex item's and a float's are of what they're beside */
 static void unsized(CTUI_WM_CSS_BOX *b, int item) {
   CTUI_WM_CSS_SIZE *z[] = {&b->width, &b->max_width};
   for (int i = 0; i < 2; i++) {
-    if (!item && (b->floated || z[i]->pct)) {
+    if (!item && !b->floated && z[i]->pct) {
       *z[i] = (CTUI_WM_CSS_SIZE){.v = -1};
     }
   }
@@ -663,6 +667,9 @@ static int box_kind(const MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   int list = !strcmp(nm, "ul") || !strcmp(nm, "ol");
   CTUI_WM_CSS_BOX sized = *b;
   unsized(&sized, item);
+  if (b->floated && !strcmp(nm, "table") && is_block(h->st->el[e].display)) {
+    return BOX_AROUND; /* a float round its table (an infobox) */
+  }
   if (is(nm, table_parts) || !is_block(h->st->el[e].display) ||
       (!item && !box_shows(&sized) && !(list && b->left_set) &&
        !box_looks(h, d, e))) {
@@ -680,7 +687,15 @@ static void box_push(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     unsized(&n->box, flex_item(h, d, e));
     int shows = box_shows(&n->box) || flex_item(h, d, e);
     box_mark(h, d, e, n, shows);
-    if (is(ctui_wm_dom_name(d, e), controls)) {
+    if (!strcmp(ctui_wm_dom_name(d, e), "table")) {
+      /* a float round a table: the table draws its own, and among the
+       * blocks it looks as it did without a box */
+      memset(n->box.border, 0, sizeof n->box.border);
+      memset(n->box.pad, 0, sizeof n->box.pad);
+      n->box.margin[CTUI_WM_CSS_LEFT] = n->box.margin[CTUI_WM_CSS_RIGHT] = 0;
+      n->box.shadow = 0;
+      n->panel = 0;
+    } else if (is(ctui_wm_dom_name(d, e), controls)) {
       /* its brackets are its border, the drawn control its looks */
       memset(n->box.border, 0, sizeof n->box.border);
       memset(n->box.pad, 0, sizeof n->box.pad);
@@ -850,6 +865,23 @@ static int hr_styled(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
          (p >= 0 && h->st->el[e].bg != h->st->el[p].bg);
 }
 
+/* cell e's vertical-align: its own, else its row's, its row group's
+ * (CSS's inherit there), else HTML's middle */
+static int cell_valign(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  for (int k = e; k >= 0; k = d->nodes[k].parent) {
+    if (h->st->box[k].valign) {
+      return h->st->box[k].valign;
+    }
+    if (k != e && strcmp(ctui_wm_dom_name(d, k), "tr") &&
+        strcmp(ctui_wm_dom_name(d, k), "tbody") &&
+        strcmp(ctui_wm_dom_name(d, k), "thead") &&
+        strcmp(ctui_wm_dom_name(d, k), "tfoot")) {
+      break;
+    }
+  }
+  return CTUI_WM_CSS_VALIGN_MIDDLE;
+}
+
 /* the lines a vertical gap of px leaves: none under a few px, then a
  * line, two for a wide one */
 static int vlines(int px) { return px < 6 ? 0 : px < 40 ? 1 : 2; }
@@ -934,6 +966,7 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     /* margins in a row collapse: the most of them */
     int top = vspace(h, d, e, 0);
     h->pend = top > h->pend ? top : h->pend;
+    h->pend_clear |= h->st->box[e].clear;
   }
   int alert = h->st && !(mode & W_NOTAG) ? alert_of(d, e) : 0;
   int kind = alert ? BOX_NONE : box_kind(h, d, e, mode);
@@ -982,11 +1015,17 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       im->h = b->hpx;
     }
     im->fit = b->fit;
+    im->floated = b->floated;
+    im->valign = b->valign;
+    if (b->floated && h->leaf) {
+      h->leaf->floats = 1;
+    }
     h->img = -1;
   }
   MU_NODE *last = h->cur->nkids ? h->cur->kids[h->cur->nkids - 1] : NULL;
   if ((!strcmp(el, "td") || !strcmp(el, "th")) && h->cur->type == MU_CELL) {
     h->cur->panel = h->st->el[e].panel; /* its row's and table's too */
+    h->cur->valign = cell_valign(h, d, e);
   } else if (!strcmp(el, "legend") && d->nodes[e].parent >= 0 &&
              h->box[d->nodes[e].parent] &&
              h->box[d->nodes[e].parent]->fieldset) {
