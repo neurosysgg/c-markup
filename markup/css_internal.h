@@ -231,6 +231,10 @@ enum {
   P_GRID_COLUMN_START,
   P_GRID_COLUMN_END,
   P_GRID_AREA,
+  P_GRID_TEMPLATE_ROWS,
+  P_GRID_ROW,
+  P_GRID_ROW_START,
+  P_GRID_ROW_END,
   P_CUSTOM, /* --name: a custom property, for var() */
   P_COUNT
 };

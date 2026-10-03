@@ -1346,6 +1346,56 @@ static void test_grid(void) {
   b = boxed(page, "#b { grid-area: 1 / 2 / 3 / 4; grid-column: auto }", "#b");
   CTUI_TEST_ASSERT(!b->col_start && !b->col_end,
                    "grid-column after grid-area wins");
+
+  /* rows */
+  b = boxed(page, "#b { grid-area: 1 / 2 / 3 / 4 }", "#b");
+  CTUI_TEST_ASSERT(b->row_start == 1 && b->row_end == 3,
+                   "grid-area's four lines: the rows' are the 1st, 3rd");
+  b = boxed(page, "#b { grid-area: main }", "#b");
+  CTUI_TEST_ASSERT(b->row_name[0] == ctui_wm_css_name_hash("main") &&
+                       b->row_name[1] == b->row_name[0],
+                   "grid-area: a name, its rows' start and end too");
+  b = boxed(page, "#b { grid-area: 2 }", "#b");
+  CTUI_TEST_ASSERT(b->row_start == 2 && !b->col_start && !b->col_name[0],
+                   "grid-area: one number is the row's start alone");
+  b = boxed(page, "#b { grid-row: 1 / -1 }", "#b");
+  CTUI_TEST_ASSERT(b->row_start == 1 && b->row_end == -1, "grid-row: lines");
+  b = boxed(page, "#b { grid-row-end: span 2 }", "#b");
+  CTUI_TEST_ASSERT(!b->row_start && b->row_span == 2,
+                   "grid-row-end: span 2 (MDN's footer links)");
+  b = boxed(page, "#b { grid-row: 2; grid-area: auto }", "#b");
+  CTUI_TEST_ASSERT(!b->row_start, "grid-area after grid-row wins");
+  g = grid_of(boxed(page,
+                    "#a { display: grid; grid-template-areas: "
+                    "'side . head' 'side . body' 'foot foot foot' }",
+                    "#a"));
+  int side = 0, body = 0;
+  for (int i = 0; g && i < g->nlines; i++) {
+    const CTUI_WM_CSS_GRID_LINE *l = &g->lines[i];
+    side += l->name == ctui_wm_css_name_hash("side") && l->row &&
+            ((l->kind == 1 && l->line == 1) || (l->kind == 2 && l->line == 3));
+    body += l->name == ctui_wm_css_name_hash("body") && l->row &&
+            ((l->kind == 1 && l->line == 2) || (l->kind == 2 && l->line == 3));
+  }
+  CTUI_TEST_ASSERT(g && g->nrows == 3 && side == 2 && body == 2,
+                   "areas: their rows' lines (side 1-3, body 2-3), 3 rows");
+  g = grid_of(boxed(page,
+                    "#a { display: grid; grid-template-columns: 1fr 1fr; "
+                    "grid-template-rows: [top] auto 1fr auto [bottom] }",
+                    "#a"));
+  int top = 0, bottom = 0;
+  for (int i = 0; g && i < g->nlines; i++) {
+    top |= g->lines[i].name == ctui_wm_css_name_hash("top") &&
+           g->lines[i].row && g->lines[i].line == 1;
+    bottom |= g->lines[i].name == ctui_wm_css_name_hash("bottom") &&
+              g->lines[i].row && g->lines[i].line == 4;
+  }
+  CTUI_TEST_ASSERT(g && g->n == 2 && g->nrows == 3 && top && bottom,
+                   "grid-template-rows: 3 rows, their named lines");
+  g = grid_of(boxed(
+      page, "#a { display: grid; grid-template: auto 1fr / 1fr 1fr }", "#a"));
+  CTUI_TEST_ASSERT(g && g->n == 2 && g->nrows == 2,
+                   "grid-template: the rows before the /");
 }
 
 int main(void) {

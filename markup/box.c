@@ -1155,57 +1155,93 @@ static const char *after_slash(const char *s) {
   return NULL;
 }
 
+/* the line of g's that name's kind of line is on (row: between rows),
+ * NULL if none */
+static CTUI_WM_CSS_GRID_LINE *line_of(CTUI_WM_CSS_GRID *g, uint32_t name,
+                                      int kind, int row) {
+  for (int i = 0; i < g->nlines; i++) {
+    if (g->lines[i].name == name && g->lines[i].kind == kind &&
+        g->lines[i].row == row) {
+      return &g->lines[i];
+    }
+  }
+  return NULL;
+}
+
 /* grid-template-areas' strings ("head head" "side main"): its columns
- * (the first row's), each area's start and end lines named in g */
-static int areas(const char *s, CTUI_WM_CSS_GRID *g) {
+ * (the first row's), each area's start and end lines named in g, those
+ * between columns and those between rows; *rows how many strings */
+static int areas(const char *s, CTUI_WM_CSS_GRID *g, int *rows) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
   int cols = 0;
-  /* an area's lines from the first row it's in */
-  uint32_t seen[CTUI_WM_CSS_GRID_LINES];
-  int nseen = 0;
+  *rows = 0;
   while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type != CSS_STRING) {
       continue;
     }
     CSS_LEX in = {.s = t.v, .n = strlen(t.v)};
     CSS_TOK w;
-    int col = 0;
+    int col = 0, row = ++*rows;
     char prev[128] = "";
     while (next_tok(&in, &w) != CSS_EOF) {
       col++;
       const char *nm = w.type == CSS_IDENT ? w.v : "";
       if (!nm[0] || !strcmp(nm, prev)) {
-        if (nm[0]) {
-          /* the area goes on: its end line moves */
-          uint32_t h = ctui_wm_css_name_hash(nm);
-          for (int i = 0; i < g->nlines; i++) {
-            if (g->lines[i].name == h && g->lines[i].kind == 2 &&
-                g->lines[i].line == col) {
-              g->lines[i].line = (uint8_t)(col + 1);
-            }
-          }
+        CTUI_WM_CSS_GRID_LINE *end =
+            nm[0] ? line_of(g, ctui_wm_css_name_hash(nm), 2, 0) : NULL;
+        if (end && end->line == col) {
+          end->line = (uint8_t)(col + 1); /* the area goes on: its end moves */
         }
         snprintf(prev, sizeof prev, "%s", nm);
         continue;
       }
       snprintf(prev, sizeof prev, "%s", nm);
       uint32_t h = ctui_wm_css_name_hash(nm);
-      int known = 0;
-      for (int i = 0; i < nseen; i++) {
-        known |= seen[i] == h;
-      }
-      if (known || nseen == CTUI_WM_CSS_GRID_LINES ||
-          g->nlines + 2 > CTUI_WM_CSS_GRID_LINES) {
+      CTUI_WM_CSS_GRID_LINE *below = line_of(g, h, 2, 1);
+      if (below) {
+        /* an area seen in a row above: it goes on down */
+        below->line = (uint8_t)(row + 1);
         continue;
       }
-      seen[nseen++] = h;
-      g->lines[g->nlines++] = (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)col, 1};
-      g->lines[g->nlines++] = (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)(col + 1), 2};
+      if (g->nlines + 4 > CTUI_WM_CSS_GRID_LINES) {
+        continue;
+      }
+      g->lines[g->nlines++] = (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)col, 1, 0};
+      g->lines[g->nlines++] =
+          (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)(col + 1), 2, 0};
+      g->lines[g->nlines++] = (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)row, 1, 1};
+      g->lines[g->nlines++] =
+          (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)(row + 1), 2, 1};
     }
     cols = cols ? cols : col;
   }
   return cols;
+}
+
+/* s's part before its '/' at the top (grid-template's rows), in out */
+static void before_slash(const char *s, char *out, size_t cap) {
+  const char *after = after_slash(s);
+  size_t n = after ? (size_t)(after - s - 1) : strlen(s);
+  snprintf(out, cap, "%.*s", (int)n, s);
+}
+
+/* grid-template-rows' (or grid-template's rows') count and line names
+ * into g; sizes aren't kept, strings (areas) not read here */
+static void row_tracks(const CX *c, const char *s, CTUI_WM_CSS_GRID *g) {
+  if (strchr(s, '"') || strchr(s, '\'') || has_word(s, "auto-flow")) {
+    return;
+  }
+  CTUI_WM_CSS_GRID r = {0};
+  CSS_LEX lx = {.s = s, .n = strlen(s)};
+  if (tracks(c, &lx, &r, 0) != 0 || r.fill) {
+    return;
+  }
+  g->nrows = r.n > g->nrows ? r.n : g->nrows;
+  for (int i = 0; i < r.nlines && g->nlines < CTUI_WM_CSS_GRID_LINES; i++) {
+    g->lines[g->nlines] = r.lines[i];
+    g->lines[g->nlines++].row = 1;
+  }
 }
 
 int ctui_wm_css_grid(const char *const *v, float font,
@@ -1225,13 +1261,24 @@ int ctui_wm_css_grid(const char *const *v, float font,
     }
   }
   const char *ar = v[P_GRID_TEMPLATE_AREAS] ? v[P_GRID_TEMPLATE_AREAS] : tmpl;
-  int from_areas = ar ? areas(ar, g) : 0;
+  int rows = 0;
+  int from_areas = ar ? areas(ar, g, &rows) : 0;
   if (cols) {
     CSS_LEX lx = {.s = cols, .n = strlen(cols)};
     if (tracks(&c, &lx, g, 0) != 0) {
       return 0;
     }
-  } else if (from_areas > 1) {
+  }
+  /* the rows: the areas' strings, and those said (their names) */
+  g->nrows = (uint8_t)(rows < 64 ? rows : 64);
+  if (v[P_GRID_TEMPLATE_ROWS]) {
+    row_tracks(&c, v[P_GRID_TEMPLATE_ROWS], g);
+  } else if (tmpl && after_slash(tmpl)) {
+    char r[512];
+    before_slash(tmpl, r, sizeof r);
+    row_tracks(&c, r, g);
+  }
+  if (!cols && from_areas > 1) {
     /* columns from the areas alone: shares alike */
     for (int i = 0; i < from_areas && i < CTUI_WM_CSS_TRACKS; i++) {
       g->t[g->n++] = track_of(100, 0, CTUI_WM_CSS_TRACK_FR);
@@ -1292,11 +1339,16 @@ void ctui_wm_css_grid_item(const char *const *v, CTUI_WM_CSS_BOX *b) {
   size_t len[4];
   if (v[P_GRID_AREA]) {
     /* row-start / column-start / row-end / column-end, or one name for
-     * all four */
+     * all four; an end left out is its start's name, if a name */
     int k = slashes(v[P_GRID_AREA], at, len, 4);
+    grid_line(at[0], len[0], &b->row_start, &b->row_span, &b->row_name[0]);
+    if (k >= 3) {
+      grid_line(at[2], len[2], &b->row_end, &b->row_span, &b->row_name[1]);
+    } else {
+      b->row_name[1] = b->row_name[0];
+    }
     if (k == 1) {
-      grid_line(at[0], len[0], &b->col_start, &b->col_span, &b->col_name[0]);
-      b->col_name[1] = b->col_name[0];
+      b->col_name[0] = b->col_name[1] = b->row_name[0];
     } else {
       grid_line(at[1], len[1], &b->col_start, &b->col_span, &b->col_name[0]);
       if (k >= 4) {
@@ -1305,6 +1357,26 @@ void ctui_wm_css_grid_item(const char *const *v, CTUI_WM_CSS_BOX *b) {
         b->col_name[1] = b->col_name[0];
       }
     }
+  }
+  if (v[P_GRID_ROW]) {
+    int k = slashes(v[P_GRID_ROW], at, len, 2);
+    b->row_start = b->row_end = 0;
+    b->row_span = 0;
+    b->row_name[0] = b->row_name[1] = 0;
+    grid_line(at[0], len[0], &b->row_start, &b->row_span, &b->row_name[0]);
+    if (k == 2) {
+      grid_line(at[1], len[1], &b->row_end, &b->row_span, &b->row_name[1]);
+    } else {
+      b->row_name[1] = b->row_name[0];
+    }
+  }
+  if (v[P_GRID_ROW_START]) {
+    grid_line(v[P_GRID_ROW_START], strlen(v[P_GRID_ROW_START]), &b->row_start,
+              &b->row_span, &b->row_name[0]);
+  }
+  if (v[P_GRID_ROW_END]) {
+    grid_line(v[P_GRID_ROW_END], strlen(v[P_GRID_ROW_END]), &b->row_end,
+              &b->row_span, &b->row_name[1]);
   }
   if (v[P_GRID_COLUMN]) {
     int k = slashes(v[P_GRID_COLUMN], at, len, 2);

@@ -426,6 +426,10 @@ static const char *const props[P_COUNT] = {
     [P_GRID_COLUMN_START] = "grid-column-start",
     [P_GRID_COLUMN_END] = "grid-column-end",
     [P_GRID_AREA] = "grid-area",
+    [P_GRID_TEMPLATE_ROWS] = "grid-template-rows",
+    [P_GRID_ROW] = "grid-row",
+    [P_GRID_ROW_START] = "grid-row-start",
+    [P_GRID_ROW_END] = "grid-row-end",
 };
 
 /* nesting and at-rules deeper than this are skipped */

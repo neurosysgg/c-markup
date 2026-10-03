@@ -181,9 +181,7 @@ static int basis_in(const CTUI_WM_CSS_SIZE *z, int width) {
   return z->pct ? pct_in(z, width) : z->v;
 }
 
-/* the last line's white space at its end gone (the layout's own: padding
- * put after what ended short) */
-static void trim_line(MU_OUT *o) {
+void ctui_wm_markup_trim(MU_OUT *o) {
   if (o->nlines == 0) {
     return;
   }
@@ -667,7 +665,8 @@ void ctui_wm_markup_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     if (measure) {
       spaces(o, pend, CTUI_WM_MARKUP_TEXT);
     } else {
-      trim_line(o); /* measured, the row is as wide as its items say */
+      ctui_wm_markup_trim(
+          o); /* measured, the row is as wide as its items say */
     }
   }
   for (int i = 0; i < k; i++) {

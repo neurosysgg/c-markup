@@ -116,6 +116,9 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
 void ctui_wm_markup_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                         const MU_NODE *const *items, const int *w, int k,
                         int lead, const int *gaps, int measure);
+/* the last line's white space at its end gone (the layout's own: padding
+ * put after what ended short) */
+void ctui_wm_markup_trim(MU_OUT *o);
 /* about the widest word in n (its min-content: what it can't be laid out
  * narrower than without cutting words), at most 24 columns */
 int ctui_wm_markup_longest(const MU_LAY *L, const MU_NODE *n);

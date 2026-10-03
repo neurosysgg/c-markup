@@ -4,22 +4,23 @@
 #include <string.h>
 
 /* CSS grids in cells (w3): a grid's children placed in its columns
- * (grid-template-columns, css.h's CTUI_WM_CSS_GRID) row by row, as CSS's
+ * (grid-template-columns, css.h's CTUI_WM_CSS_GRID) and rows, as CSS's
  * auto-placement does (sparse: a cursor that only goes forward), each
- * item by its grid-column / grid-area if it says (a line, a span, a
- * name); the columns sized from their tracks -- fixed, a percentage, the
- * content's (auto), minmax(), and the shares (fr) of what's left, a
- * share never under its least, no column under its widest word -- then
- * each row laid out as a flex row's
- * items are, at the widths of the columns they take. Rows are as high as
- * their highest item; an item spanning rows takes one. When even the
- * columns' least don't fit, the items go one under another. */
+ * item by its grid-column / grid-row / grid-area if it says (a line, a
+ * span, a name); the columns sized from their tracks -- fixed, a
+ * percentage, the content's (auto), minmax(), and the shares (fr) of
+ * what's left, a share never under its least, no column under its widest
+ * word -- then each row laid out as a flex row's items are, at the widths
+ * of the columns they take. Rows are as high as their highest item; rows
+ * an item spans are laid out together, its lines beside theirs (a table's
+ * rowspan), the last one taller if it needs more. When even the columns'
+ * least don't fit, the items go one under another. */
 
 typedef struct {
   const MU_NODE *n;
   int order, at; /* CSS's order, then the document's */
   int c0, span;  /* the first column (0-based) and how many */
-  int row;
+  int row, rows; /* the same in rows */
 } GI;
 
 static int gi_cmp(const void *a, const void *b) {
@@ -28,13 +29,22 @@ static int gi_cmp(const void *a, const void *b) {
                               : x->at - y->at;
 }
 
+/* placed: by row, then column */
+static int gi_place_cmp(const void *a, const void *b) {
+  const GI *x = a, *y = b;
+  return x->row != y->row ? x->row - y->row
+         : x->c0 != y->c0 ? x->c0 - y->c0
+                          : gi_cmp(a, b);
+}
+
 /* name's line in g (end: an end's; a NAME-start / -end before a line
- * named so): 0 if it has none */
-static int named(const CTUI_WM_CSS_GRID *g, uint32_t name, int end) {
+ * named so; row: between rows): 0 if it has none */
+static int named(const CTUI_WM_CSS_GRID *g, uint32_t name, int end, int row) {
   for (int pass = 0; pass < 2; pass++) {
     int kind = pass ? 0 : end ? 2 : 1;
     for (int i = 0; i < g->nlines; i++) {
-      if (g->lines[i].name == name && g->lines[i].kind == kind) {
+      if (g->lines[i].name == name && g->lines[i].kind == kind &&
+          g->lines[i].row == row) {
         return g->lines[i].line;
       }
     }
@@ -42,10 +52,11 @@ static int named(const CTUI_WM_CSS_GRID *g, uint32_t name, int end) {
   return 0;
 }
 
-/* line v (1 the first, negative from the end) of ncols columns' lines; 0
+/* line v (1 the first, negative from the end) of n tracks' lines; 0
  * auto */
-static int line_at(int v, int ncols) {
-  return v > 0 ? v : v < 0 ? ncols + 2 + v : 0;
+static int line_at(int v, int n) {
+  int l = v < 0 ? n + 2 + v : v;
+  return v == 0 ? 0 : l < 1 ? 1 : l;
 }
 
 /* the track size v of kind (lo or hi; a percentage off columns more) in
@@ -84,54 +95,157 @@ static int columns(const CTUI_WM_CSS_GRID *g, int width, int gap, int k,
   return n > 64 ? 64 / g->n * g->n : n;
 }
 
-/* the items placed in ncols columns (it[].c0, span, row): the rows */
-static int place(const CTUI_WM_CSS_GRID *g, GI *it, int k, int ncols) {
-  int row = 0, col = 0;
-  for (int i = 0; i < k; i++) {
-    const MU_NODE *bx = ctui_wm_markup_item_box(it[i].n);
-    int ls = 0, le = 0, span = 0;
-    if (bx) {
-      ls = line_at(bx->box.col_start, ncols);
-      le = line_at(bx->box.col_end, ncols);
-      span = bx->box.col_span;
-      if (bx->box.col_name[0]) {
-        int l = named(g, bx->box.col_name[0], 0);
-        ls = l ? l : ls;
+/* an item's place along one axis from its lines (s, e: 0 auto, by name
+ * if nm[] is found) and span among n tracks: *at its first track
+ * (0-based; -1 auto), *sp how many */
+static void lines(const CTUI_WM_CSS_GRID *g, int s, int e, int span,
+                  const uint32_t *nm, int row, int n, int *at, int *sp) {
+  int ls = line_at(s, n), le = line_at(e, n);
+  if (nm[0]) {
+    int l = named(g, nm[0], 0, row);
+    ls = l ? l : ls;
+  }
+  if (nm[1]) {
+    int l = named(g, nm[1], 1, row);
+    le = l ? l : le;
+  }
+  *sp = span ? span : 1;
+  if (ls && le) {
+    *sp = le > ls ? le - ls : ls > le ? ls - le : 1;
+    ls = ls < le ? ls : le;
+  } else if (le) {
+    ls = le - *sp > 0 ? le - *sp : 1;
+  }
+  *at = ls ? ls - 1 : -1;
+}
+
+/* the cells taken: rows x ncols, grown as rows are needed */
+typedef struct {
+  char *c;
+  int rows, ncols;
+} TAKEN;
+
+static int taken_grow(TAKEN *t, int rows) {
+  if (rows <= t->rows) {
+    return 0;
+  }
+  int cap = rows > 2 * t->rows ? rows : 2 * t->rows;
+  char *c = realloc(t->c, (size_t)cap * (size_t)t->ncols);
+  if (!c) {
+    return -1;
+  }
+  memset(c + (size_t)t->rows * (size_t)t->ncols, 0,
+         (size_t)(cap - t->rows) * (size_t)t->ncols);
+  t->c = c;
+  t->rows = cap;
+  return 0;
+}
+
+/* 1 if x's cells at row r, column c are free */
+static int fits(TAKEN *t, const GI *x, int r, int c) {
+  if (taken_grow(t, r + x->rows) != 0) {
+    return 1; /* out of memory: overlapping beats looping */
+  }
+  for (int i = r; i < r + x->rows; i++) {
+    for (int j = c; j < c + x->span; j++) {
+      if (t->c[i * t->ncols + j]) {
+        return 0;
       }
-      if (bx->box.col_name[1]) {
-        int l = named(g, bx->box.col_name[1], 1);
-        le = l ? l : le;
-      }
-    }
-    int sp = span ? span : 1;
-    if (ls && le) {
-      sp = le > ls ? le - ls : ls > le ? ls - le : 1;
-      ls = ls < le ? ls : le;
-    } else if (le) {
-      ls = le - sp > 0 ? le - sp : 1;
-    }
-    sp = sp > ncols ? ncols : sp;
-    if (ls) {
-      int c0 = ls - 1 < ncols ? ls - 1 : ncols - 1;
-      sp = c0 + sp > ncols ? ncols - c0 : sp;
-      if (c0 < col) {
-        row++; /* its place is behind the cursor: the next row */
-      }
-      col = c0;
-    } else if (col + sp > ncols) {
-      row++;
-      col = 0;
-    }
-    it[i].c0 = col;
-    it[i].span = sp;
-    it[i].row = row;
-    col += sp;
-    if (col >= ncols) {
-      row++;
-      col = 0;
     }
   }
-  return col ? row + 1 : row;
+  return 1;
+}
+
+static void take(TAKEN *t, GI *x, int r, int c) {
+  x->row = r;
+  x->c0 = c;
+  if (taken_grow(t, r + x->rows) != 0) {
+    return;
+  }
+  for (int i = r; i < r + x->rows; i++) {
+    memset(t->c + i * t->ncols + c, 1, (size_t)x->span);
+  }
+}
+
+/* rows past this many are one more (an item at row 1000 or spanning 64
+ * stays bounded) */
+#define GRID_ROWS 256
+
+/* the items placed in ncols columns (it[].c0, span, row, rows), as CSS's
+ * auto-placement: those whose row is said first (their column too, or
+ * the first free one in it), then the rest by a cursor going forward --
+ * a column said behind it starts a row: the rows */
+static int place(const CTUI_WM_CSS_GRID *g, GI *it, int k, int ncols) {
+  TAKEN t = {.ncols = ncols};
+  int nrow = g->nrows;
+  for (int i = 0; i < k; i++) {
+    static const uint32_t none[2];
+    const MU_NODE *bx = ctui_wm_markup_item_box(it[i].n);
+    const CTUI_WM_CSS_BOX *b = bx ? &bx->box : NULL;
+    lines(g, b ? b->col_start : 0, b ? b->col_end : 0, b ? b->col_span : 0,
+          b ? b->col_name : none, 0, ncols, &it[i].c0, &it[i].span);
+    lines(g, b ? b->row_start : 0, b ? b->row_end : 0, b ? b->row_span : 0,
+          b ? b->row_name : none, 1, nrow, &it[i].row, &it[i].rows);
+    GI *x = &it[i];
+    x->span = x->span > ncols ? ncols : x->span;
+    if (x->c0 >= ncols) {
+      x->c0 = ncols - 1;
+    }
+    if (x->c0 >= 0 && x->c0 + x->span > ncols) {
+      x->span = ncols - x->c0;
+    }
+    x->row = x->row >= GRID_ROWS ? GRID_ROWS - 1 : x->row;
+    x->rows = x->rows > GRID_ROWS / 4 ? GRID_ROWS / 4 : x->rows;
+  }
+  /* the rows said: there (a column said, or each row's own cursor) */
+  int *cur = calloc(GRID_ROWS, sizeof *cur);
+  for (int i = 0; cur && i < k; i++) {
+    GI *x = &it[i];
+    if (x->row < 0) {
+      continue;
+    }
+    int c = x->c0;
+    if (c < 0) {
+      for (c = cur[x->row]; c + x->span <= ncols && !fits(&t, x, x->row, c);
+           c++) {
+      }
+      c = c + x->span <= ncols ? c : ncols - x->span;
+      cur[x->row] = c + x->span;
+    }
+    take(&t, x, x->row, c);
+  }
+  free(cur);
+  /* the rest: from the cursor */
+  int row = 0, col = 0, end = 0;
+  for (int i = 0; i < k; i++) {
+    GI *x = &it[i];
+    if (x->row >= 0 && x->c0 >= 0) {
+      end = x->row + x->rows > end ? x->row + x->rows : end;
+      continue;
+    }
+    if (x->c0 >= 0) {
+      if (x->c0 < col) {
+        row++; /* its place is behind the cursor: the next row */
+      }
+      col = x->c0;
+      while (row < GRID_ROWS && !fits(&t, x, row, col)) {
+        row++;
+      }
+    } else {
+      while (row < GRID_ROWS &&
+             (col + x->span > ncols || !fits(&t, x, row, col))) {
+        if (++col + x->span > ncols) {
+          row++;
+          col = 0;
+        }
+      }
+    }
+    take(&t, x, row < GRID_ROWS ? row : GRID_ROWS - 1, col);
+    end = x->row + x->rows > end ? x->row + x->rows : end;
+    col += x->span;
+  }
+  free(t.c);
+  return end;
 }
 
 /* the fr tracks' widths from left columns: each its share, a share
@@ -285,6 +399,126 @@ out:
   return rc;
 }
 
+/* items it[0..k) of grid n in nr rows from it[0]'s, some spanning more
+ * than one, laid out together: each at its columns' width (pos, cg as
+ * the grid's), the rows as high as their items, one spanning rows making
+ * its last one higher if it needs more, the row gap between; each line
+ * an item's in its area (aligned by align-items) at its column */
+static void band(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, const GI *it,
+                 int k, int nr, const int *pos, const int *cg, int measuring) {
+  MU_OUT *sub = calloc((size_t)k, sizeof *sub);
+  int *h = calloc((size_t)nr, sizeof *h);
+  int *top = calloc((size_t)nr + 1, sizeof *top);
+  int *by = malloc(sizeof *by * (size_t)k); /* by column */
+  if (!sub || !h || !top || !by) {
+    for (int i = 0; i < k; i++) {
+      if (i > 0) {
+        ctui_wm_markup_line_new(o, 0);
+      }
+      ctui_wm_markup_block(L, o, it[i].n, pos[it[i].c0 + it[i].span]);
+    }
+    goto out;
+  }
+  int r0 = it[0].row, gap = n->box.gap[0], right = 0;
+  for (int i = 0; i < k; i++) {
+    int e = it[i].c0 + it[i].span;
+    ctui_wm_markup_block(L, &sub[i], it[i].n,
+                         pos[e] - cg[e - 1] - pos[it[i].c0]);
+    right = pos[e] - cg[e - 1] > right ? pos[e] - cg[e - 1] : right;
+    by[i] = i;
+    for (int j = i; j > 0 && it[by[j - 1]].c0 > it[i].c0; j--) {
+      by[j] = by[j - 1];
+      by[j - 1] = i;
+    }
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < k; i++) {
+      if ((it[i].rows > 1) != pass) {
+        continue;
+      }
+      int a = it[i].row - r0, room = gap * (it[i].rows - 1);
+      for (int r = a; r < a + it[i].rows; r++) {
+        room += h[r];
+      }
+      if (sub[i].nlines > room) {
+        h[a + it[i].rows - 1] += sub[i].nlines - room;
+      }
+    }
+  }
+  for (int r = 0; r < nr; r++) {
+    top[r + 1] = top[r] + h[r] + (r + 1 < nr ? gap : 0);
+  }
+  for (int li = 0; li < top[nr]; li++) {
+    ctui_wm_markup_line_new(o, 0);
+    int at = 0; /* the columns put so far */
+    for (int b = 0; b < k; b++) {
+      const GI *x = &it[by[b]];
+      const MU_OUT *s = &sub[by[b]];
+      int a = x->row - r0, e = a + x->rows;
+      int high = top[e] - top[a] - (e < nr ? gap : 0);
+      int down = n->box.align == CTUI_WM_CSS_ITEMS_CENTER
+                     ? (high - s->nlines) / 2
+                 : n->box.align == CTUI_WM_CSS_ITEMS_END ? high - s->nlines
+                                                         : 0;
+      int sl = li - top[a] - down;
+      if (sl < 0 || sl >= s->nlines) {
+        continue;
+      }
+      ctui_wm_markup_repeat(o, " ", pos[x->c0] - at, CTUI_WM_MARKUP_TEXT);
+      ctui_wm_markup_copy_line(o, &sub[by[b]], sl);
+      o->lines[o->nlines - 1].fill = 0;
+      at = pos[x->c0] + ctui_wm_markup_line_width(s, sl);
+    }
+    if (measuring) {
+      ctui_wm_markup_repeat(o, " ", right - at, CTUI_WM_MARKUP_TEXT);
+    } else {
+      ctui_wm_markup_trim(o);
+    }
+  }
+out:
+  for (int i = 0; sub && i < k; i++) {
+    ctui_wm_markup_out_free(&sub[i]);
+  }
+  free(sub);
+  free(h);
+  free(top);
+  free(by);
+}
+
+/* 1 if c, an item without a box, is only a button's edge ("[ " a
+ * <button> grid's first child, " ]" its last): laid out in *e if so */
+static int edge(const MU_LAY *L, const MU_NODE *c, MU_OUT *e) {
+  if (ctui_wm_markup_item_box(c)) {
+    return 0;
+  }
+  ctui_wm_markup_block(L, e, c, MEASURE);
+  int edges = 0;
+  for (int li = 0; li < e->nlines; li++) {
+    const CTUI_WM_MARKUP_LINE *l = &e->lines[li];
+    for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
+      const CTUI_WM_MARKUP_RUN *x = &e->runs[r];
+      if ((x->ctl & CTUI_WM_MARKUP_CTL_EDGE) &&
+          (x->ctl & CTUI_WM_MARKUP_CTL_KIND) == CTUI_WM_MARKUP_CTL_BUTTON) {
+        edges = 1;
+        continue;
+      }
+      for (uint32_t i = 0; i < x->len; i++) {
+        if (e->text.s[x->off + i] != ' ') {
+          edges = -1;
+        }
+      }
+    }
+  }
+  if (e->nlines != 1 || edges != 1) {
+    ctui_wm_markup_out_free(e);
+    return 0;
+  }
+  return 1;
+}
+
+static void grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, GI *it, int k,
+                 int width);
+
 void ctui_wm_markup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                          int width) {
   const CTUI_WM_CSS_GRID *g = &L->m->grids[n->box.grid - 1];
@@ -306,11 +540,55 @@ void ctui_wm_markup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     it[k++] = (GI){.n = c, .order = bx ? bx->box.order : 0, .at = i};
   }
   qsort(it, (size_t)k, sizeof *it, gi_cmp);
+  /* a button's edges aren't the page's items: the grid between them,
+   * they on its first line and its last */
+  MU_OUT e[2] = {0}, in = {0};
+  int lead = k > 1 && edge(L, it[0].n, &e[0]);
+  int tail = k > 1 + lead && edge(L, it[k - 1].n, &e[1]);
+  if (!lead && !tail) {
+    grid(L, o, n, it, k, width);
+    free(it);
+    return;
+  }
+  /* a column between, as a flex row's items have */
+  int ew[2] = {lead ? ctui_wm_markup_line_width(&e[0], 0) + 1 : 0,
+               tail ? ctui_wm_markup_line_width(&e[1], 0) + 1 : 0};
+  int gw = width - ew[0] - ew[1];
+  grid(L, &in, n, it + lead, k - lead - tail, gw > 1 ? gw : 1);
+  for (int li = 0; li < (in.nlines ? in.nlines : 1); li++) {
+    ctui_wm_markup_line_new(o, 0);
+    int at = 0;
+    if (li == 0 && lead) {
+      ctui_wm_markup_copy_line(o, &e[0], 0);
+      at = ew[0] - 1;
+    }
+    if (li < in.nlines && ctui_wm_markup_line_width(&in, li) > 0) {
+      ctui_wm_markup_repeat(o, " ", ew[0] - at, CTUI_WM_MARKUP_TEXT);
+      ctui_wm_markup_copy_line(o, &in, li);
+      o->lines[o->nlines - 1].fill = 0;
+    }
+    if (li + 1 >= in.nlines && tail) {
+      ctui_wm_markup_repeat(o, " ", 1, CTUI_WM_MARKUP_TEXT);
+      ctui_wm_markup_copy_line(o, &e[1], 0);
+    }
+  }
+  ctui_wm_markup_out_free(&in);
+  ctui_wm_markup_out_free(&e[0]);
+  ctui_wm_markup_out_free(&e[1]);
+  free(it);
+}
+
+/* the items it[0..k) of grid n at width */
+static void grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, GI *it, int k,
+                 int width) {
+  const CTUI_WM_CSS_GRID *g = &L->m->grids[n->box.grid - 1];
   int measuring = MEASURING(width);
   /* at least a column between items, as in a flex row */
   int gap = n->box.gap[1] > 1 ? n->box.gap[1] : 1;
   int ncols = columns(g, width, gap, k, measuring);
-  int nrows = place(g, it, k, ncols);
+  ncols = ncols > 0 ? ncols : 1; /* g has tracks: the caller saw */
+  place(g, it, k, ncols);
+  qsort(it, (size_t)k, sizeof *it, gi_place_cmp);
   int *w = calloc((size_t)ncols, sizeof *w);
   int *pos = calloc((size_t)ncols + 1, sizeof *pos);
   const MU_NODE **items = malloc(sizeof *items * (size_t)(k ? k : 1));
@@ -332,7 +610,9 @@ void ctui_wm_markup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   }
   if (!w || !cg || !pos || !items || !ws || !gaps ||
       widths(L, g, it, k, ncols, width, cg, measuring, w) != 0) {
-    /* the columns don't fit: one under another, as blocks */
+    /* the columns don't fit: one under another, as blocks (in their
+     * order, not their places) */
+    qsort(it, (size_t)k, sizeof *it, gi_cmp);
     for (int i = 0; i < k; i++) {
       if (i > 0) {
         ctui_wm_markup_line_new(o, 0);
@@ -352,9 +632,24 @@ void ctui_wm_markup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     for (int i = 0; i < ncols; i++) {
       pos[i + 1] = pos[i] + w[i] + cg[i];
     }
-    for (int r = 0, i = 0; r < nrows; r++) {
+    /* by rows; rows an item spans are one band, laid out together */
+    for (int i = 0, any = 0; i < k;) {
+      int j = i + 1, end = it[i].row + it[i].rows;
+      while (j < k && it[j].row < end) {
+        end = it[j].row + it[j].rows > end ? it[j].row + it[j].rows : end;
+        j++;
+      }
+      for (int gl = 0; any && gl < n->box.gap[0]; gl++) {
+        ctui_wm_markup_line_new(o, 0);
+      }
+      any = 1;
+      if (end - it[i].row > 1) {
+        band(L, o, n, it + i, j - i, end - it[i].row, pos, cg, measuring);
+        i = j;
+        continue;
+      }
       int m = 0;
-      for (; i < k && it[i].row == r; i++, m++) {
+      for (; i < j; i++, m++) {
         const GI *x = &it[i];
         items[m] = x->n;
         ws[m] = pos[x->c0 + x->span] - cg[x->c0 + x->span - 1] - pos[x->c0];
@@ -362,14 +657,6 @@ void ctui_wm_markup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
           const GI *p = &it[i - 1];
           gaps[m - 1] =
               pos[x->c0] - (pos[p->c0 + p->span] - cg[p->c0 + p->span - 1]);
-        }
-      }
-      if (m == 0) {
-        continue;
-      }
-      if (r > 0) {
-        for (int gl = 0; gl < n->box.gap[0]; gl++) {
-          ctui_wm_markup_line_new(o, 0);
         }
       }
       ctui_wm_markup_row(L, o, n, items, ws, m, pos[it[i - m].c0], gaps,
@@ -382,5 +669,4 @@ void ctui_wm_markup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   free(items);
   free(ws);
   free(gaps);
-  free(it);
 }

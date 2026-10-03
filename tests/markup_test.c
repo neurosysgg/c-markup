@@ -2759,6 +2759,52 @@ static void test_grid(void) {
                    "a fixed column keeps its width, its item's own aside");
 }
 
+/* w3: grid rows -- an item spanning rows beside theirs (areas, grid-row,
+ * span), placed first when its row is said, aligned in its area; a
+ * button's edges round its grid, not items of it */
+static void test_grid_rows(void) {
+  html(
+      "<style>.g{display:grid;grid-template-areas:'side . head' 'side . body';grid-template-columns:12ch 1ch 1fr}.s{grid-area:side}.h{grid-area:head}.b{grid-area:body}</style><div class=g><nav class=s>Side one two three four five six</nav><div class=h>Title</div><div class=b>Body text that goes on for a while to wrap a bit.</div></div>",
+      40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"Side one two  Title",
+                                 "three four    Body text that goes on for",
+                                 "five six      a while to wrap a bit.", NULL}),
+      "MDN's areas: the sidebar beside the title and the body under it");
+  html(
+      "<style>.g{display:grid;grid-template-columns:1fr 1fr 1fr}.t{grid-row:span 2}</style><div class=g><div class=t>tall one two three four five</div><div>b</div><div>c</div><div>d</div><div>e</div><div>f</div></div>",
+      30);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"tall one  b         c",
+                                              "two three d         e",
+                                              "four five", "f", NULL}),
+                   "grid-row: span 2: the next items flow round it");
+  html(
+      "<style>.g{display:grid;grid-template-columns:1fr 1fr;align-items:center}.t{grid-row:1/3;grid-column:2}</style><div class=g><div>a</div><div class=t>T</div><div>b<br>b2<br>b3</div><div>c</div></div>",
+      20);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"a", "b         T", "b2", "b3", "c", NULL}),
+      "grid-row: 1 / 3, centred in the two rows' four lines");
+  html(
+      "<style>.g{display:grid;grid-template-columns:1fr 1fr;row-gap:16px}.x{grid-row:2}</style><div class=g><div class=x>second row</div><div>first</div></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"first", "", "second row", NULL}),
+      "a row said: placed first, the others round it (the gap between)");
+  html(
+      "<style>.f{display:grid;grid-template-areas:'intro links links' 'socials links links';grid-template-columns:2fr 1fr 1fr}.i{grid-area:intro}.s{grid-area:socials}.l{grid-area:links}</style><div class=f><div class=i>Intro</div><div class=s>Socials</div><div class=l>L1<br>L2<br>L3</div></div>",
+      40);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"Intro               L1",
+                                              "Socials             L2",
+                                              "                    L3", NULL}),
+                   "MDN's footer: the links beside intro and socials");
+  html(
+      "<style>.c{display:grid;grid-template:'s a b' / min-content min-content min-content}.s{grid-area:s;display:none}.x{grid-area:a}.y{grid-area:b}</style><button class=c><span class=s></span><span class=x>X</span><span class=y>Y</span></button>",
+      40);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"[ X Y ]", NULL}),
+                   "a grid button (GitHub's menu items): its edges round "
+                   "its areas, as a flex button's");
+}
+
 /* calc() in a box's sizes: a percentage less px */
 static void test_calc(void) {
   html(
@@ -2775,6 +2821,7 @@ int main(void) {
   test_valign();
   test_inline_blocks();
   test_grid();
+  test_grid_rows();
   test_calc();
   test_table_spans();
   test_forms();

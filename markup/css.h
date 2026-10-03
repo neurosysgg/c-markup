@@ -270,15 +270,15 @@ typedef struct {
 } CTUI_WM_CSS_TRACK;
 
 #define CTUI_WM_CSS_TRACKS 16
-#define CTUI_WM_CSS_GRID_LINES 24
+#define CTUI_WM_CSS_GRID_LINES 32
 
 /* a grid's named line: the name's hash (ctui_wm_css_name_hash()), the line
  * (1 the first), and what it is -- 0 a line named so, 1 a NAME-start (a
  * line [content-start], or an area's from grid-template-areas: name is
- * NAME's hash), 2 a NAME-end */
+ * NAME's hash), 2 a NAME-end; row: between rows, not columns */
 typedef struct {
   uint32_t name;
-  uint8_t line, kind;
+  uint8_t line, kind, row;
 } CTUI_WM_CSS_GRID_LINE;
 
 /* a grid's columns (CTUI_WM_CSS_STYLES.grids, a box's grid) */
@@ -287,6 +287,9 @@ typedef struct {
   uint8_t n;    /* tracks (a repeat() spelled out) */
   uint8_t fill; /* 1 repeat(auto-fill, ...), 2 auto-fit: t[0..n) as many
                  * times as fit (auto-fit: no more than there are items) */
+  /* the rows said (grid-template-rows, the areas' strings): only their
+   * count and names -- a row is as high as what it holds */
+  uint8_t nrows;
   CTUI_WM_CSS_GRID_LINE lines[CTUI_WM_CSS_GRID_LINES]; /* its named ones */
   uint8_t nlines;
 } CTUI_WM_CSS_GRID;
@@ -352,6 +355,10 @@ typedef struct {
    * line's and the end line's name hashes (0 none) -- a line named so, or
    * an area's NAME-start / NAME-end */
   uint32_t col_name[2];
+  /* and between rows (grid-row, grid-area's first and third) */
+  int8_t row_start, row_end;
+  uint8_t row_span;
+  uint32_t row_name[2];
 } CTUI_WM_CSS_BOX;
 
 typedef struct {
