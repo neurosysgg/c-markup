@@ -76,6 +76,13 @@ typedef struct {
   int n, cap;
 } BUCKET;
 
+/* an absolute or fixed box with a width and a left (right): where it
+ * starts and ends from that side, in columns */
+typedef struct {
+  uint8_t side; /* CTUI_WM_CSS_FLOAT_*, 0 none */
+  int16_t at, end;
+} ASIDE;
+
 typedef struct {
   const CTUI_WM_DOM *d;
   const CTUI_WM_CSS_MEDIA *media;
@@ -94,6 +101,7 @@ typedef struct {
   float base;       /* body's font size */
   CSS_COUNTERS cnt; /* in scope where the walk is */
   int failed;
+  ASIDE *aside; /* per node: a placed box that may be a float (asides()) */
 } CX;
 
 static uint32_t hash(const char *s) {
@@ -736,6 +744,34 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
         x <= -200))) {
     st->gone = 1;
   }
+  /* left: -25rem; width: 15rem (a slide-in drawer, SCP's sidebar at 767px
+   * or less): the whole box is past an edge */
+  float wd, ht;
+  if (placed && v[P_WIDTH] &&
+      ctui_wm_css_length_of(v[P_WIDTH], st->size, m, &wd) &&
+      ((v[P_LEFT] && ctui_wm_css_length_of(v[P_LEFT], st->size, m, &x) &&
+        x + wd <= 0) ||
+       (v[P_RIGHT] && ctui_wm_css_length_of(v[P_RIGHT], st->size, m, &x) &&
+        x + wd <= 0))) {
+    st->gone = 1;
+  }
+  int sides[] = {P_LEFT, CTUI_WM_CSS_FLOAT_LEFT, P_RIGHT,
+                 CTUI_WM_CSS_FLOAT_RIGHT};
+  for (int i = 0; i < 4 && placed && v[P_WIDTH] && !st->gone; i += 2) {
+    if (v[sides[i]] && ctui_wm_css_length_of(v[P_WIDTH], st->size, m, &wd) &&
+        ctui_wm_css_length_of(v[sides[i]], st->size, m, &x) && x >= 0 &&
+        wd > 0 && x + wd < 8000) {
+      c->aside[e] = (ASIDE){.side = (uint8_t)sides[i + 1],
+                            .at = (int16_t)(x / 8 + 0.25f),
+                            .end = (int16_t)((x + wd) / 8 + 0.25f)};
+      break;
+    }
+  }
+  if (placed && v[P_HEIGHT] && v[P_TOP] &&
+      ctui_wm_css_length_of(v[P_HEIGHT], st->size, m, &ht) &&
+      ctui_wm_css_length_of(v[P_TOP], st->size, m, &x) && x + ht <= 0) {
+    st->gone = 1;
+  }
   if (placed && v[P_CLIP] && strstr(v[P_CLIP], "rect")) {
     /* rect(0 0 0 0), rect(1px, 1px, 1px, 1px): nothing left to see */
     CSS_LEX lx = {.s = v[P_CLIP], .n = strlen(v[P_CLIP])};
@@ -755,7 +791,6 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   }
   if (v[P_WIDTH] && v[P_HEIGHT] && v[P_OVERFLOW] &&
       kw(v[P_OVERFLOW], "hidden")) {
-    float wd, ht;
     CSS_TOK a, b;
     first(v[P_WIDTH], &a);
     first(v[P_HEIGHT], &b);
@@ -1192,6 +1227,40 @@ static void cx_free(CX *c) {
     free(c->blocks[i]);
   }
   free(c->blocks);
+  free(c->aside);
+}
+
+/* l2: a placed box in the gap the next block's margin leaves for it
+ * (SCP's sidebar: left 1.5rem, 13.75rem wide, the article's margin-left
+ * 17rem) floats there, moved over by its left (right), so the block
+ * goes beside it as in a browser. Real positioning (out of flow, drawn
+ * on top) isn't wanted (web-subset.md, w3); the gap keeps dropdowns,
+ * badges and tooltips out of this. */
+static void asides(const CX *c, CTUI_WM_CSS_STYLES *out) {
+  const CTUI_WM_DOM *d = c->d;
+  for (int e = 1; e < d->nnodes; e++) {
+    const ASIDE *a = &c->aside[e];
+    if (!a->side || out->el[e].gone) {
+      continue;
+    }
+    int k = ctui_wm_dom_next_elem(d, e);
+    /* past what isn't laid out here: hidden, or placed itself */
+    while (k >= 0 &&
+           (out->el[k].gone || out->el[k].display == CTUI_WM_CSS_NONE ||
+            c->aside[k].side)) {
+      k = ctui_wm_dom_next_elem(d, k);
+    }
+    int s = a->side == CTUI_WM_CSS_FLOAT_LEFT ? CTUI_WM_CSS_LEFT
+                                              : CTUI_WM_CSS_RIGHT;
+    if (k < 0 || out->box[k].floated || out->box[k].margin[s] < a->end) {
+      continue;
+    }
+    out->box[e].floated = a->side;
+    out->box[e].margin[s] = a->at;
+    if (out->el[e].display != CTUI_WM_CSS_BLOCK) {
+      out->el[e].display = CTUI_WM_CSS_BLOCK;
+    }
+  }
 }
 
 /* a rule shows what it matches: display other than none, visibility
@@ -1271,10 +1340,12 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   c.vars = calloc((size_t)d->nnodes, sizeof *c.vars);
   c.quotes = calloc((size_t)d->nnodes, sizeof *c.quotes);
   c.qdepth = calloc((size_t)d->nnodes, 1);
+  c.aside = calloc((size_t)d->nnodes, sizeof *c.aside);
   /* offset 0 = auto */
   ctui_wm_buf_add(&c.qtext, "", 1);
   if (!ua || !all || !attrs || !out->el || !out->box || !bold || !c.vars ||
-      !c.quotes || !c.qdepth || !c.qtext.s || index_rules(&c, all, n) != 0) {
+      !c.quotes || !c.qdepth || !c.aside || !c.qtext.s ||
+      index_rules(&c, all, n) != 0) {
     free(all);
     ctui_wm_css_sheet_free(ua);
     ctui_wm_css_sheet_free(attrs);
@@ -1313,6 +1384,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     }
   }
   hues(d, out);
+  asides(&c, out);
   dropdowns(&c, out);
   ctui_wm_css_inline_rows(d, out);
   ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - cascade: %d nodes, %d rules @ tick %d\n",

@@ -155,6 +155,7 @@ enum {
   P_POSITION,
   P_LEFT,
   P_TOP,
+  P_RIGHT,
   P_CLIP,
   P_CLIP_PATH,
   P_WIDTH,

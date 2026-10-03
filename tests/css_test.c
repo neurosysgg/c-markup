@@ -518,6 +518,23 @@ static void test_cascade(void) {
   s = styled(page, ".sr-only { position: absolute; top: calc(-1em + 2px) }",
              640, ".sr-only");
   CTUI_TEST_ASSERT(!s->gone, "a little way up: shown");
+  s = styled(page, ".sr-only { position: fixed; left: -25rem; width: 15rem }",
+             640, ".sr-only");
+  CTUI_TEST_ASSERT(s->gone, "a drawer past the left edge: gone (SCP)");
+  s = styled(page,
+             ".sr-only { position: absolute; right: -300px; width: 300px }",
+             640, ".sr-only");
+  CTUI_TEST_ASSERT(s->gone, "past the right edge: gone");
+  s = styled(page,
+             ".sr-only { position: absolute; top: -40px; height: 2.5rem }", 640,
+             ".sr-only");
+  CTUI_TEST_ASSERT(s->gone, "above the top: gone");
+  s = styled(page,
+             ".sr-only { position: absolute; left: -10rem; width: 15rem }", 640,
+             ".sr-only");
+  CTUI_TEST_ASSERT(!s->gone, "partly in sight: shown");
+  s = styled(page, ".sr-only { left: -25rem; width: 15rem }", 640, ".sr-only");
+  CTUI_TEST_ASSERT(!s->gone, "not placed: shown");
   s = styled(page, ".sr-only { clip-path: inset(50%) }", 640, ".sr-only");
   CTUI_TEST_ASSERT(s->gone, "clipped to nothing: gone");
   s = styled(page, ".sr-only { max-height: 0; overflow: hidden }", 640,
@@ -978,6 +995,41 @@ static void test_box(void) {
   CTUI_TEST_ASSERT(b->grow == 0 && b->shrink == 0, "flex: none");
   b = boxed(page, "#c { float: left; background: url(i.png) no-repeat }", "#c");
   CTUI_TEST_ASSERT(b->floated && b->icon, "a float; a background image");
+  /* l2: a placed box in the gap the next block's margin leaves */
+  const char *sides = "<div id=w><div id=side>s</div><script></script>"
+                      "<div id=main>m</div></div>";
+  const char *scp = "#w { position: relative }"
+                    "#side { position: absolute; top: .5rem; left: 1.5rem;"
+                    " width: 13.75rem }"
+                    "#main { margin: 0 1.5rem 0 17rem }";
+  b = boxed(sides, scp, "#side");
+  CTUI_TEST_ASSERT(b->floated == CTUI_WM_CSS_FLOAT_LEFT &&
+                       b->margin[CTUI_WM_CSS_LEFT] == 3,
+                   "SCP's sidebar: a float moved over by its left (%d, %d)",
+                   b->floated, b->margin[CTUI_WM_CSS_LEFT]);
+  b = boxed(sides,
+            "#side { position: absolute; right: 0; width: 200px }"
+            "#main { margin-right: 220px }",
+            "#side");
+  CTUI_TEST_ASSERT(b->floated == CTUI_WM_CSS_FLOAT_RIGHT,
+                   "the same on the right");
+  b = boxed(sides,
+            "#side { position: absolute; left: 1.5rem; width: 13.75rem }"
+            "#main { margin-left: 10rem }",
+            "#side");
+  CTUI_TEST_ASSERT(!b->floated, "a gap too narrow: as it was");
+  b = boxed(sides, "#side { position: absolute; left: 0; width: 100px }",
+            "#side");
+  CTUI_TEST_ASSERT(!b->floated, "no gap (a dropdown, a badge): as it was");
+  b = boxed(sides,
+            "#side { position: absolute; left: 0 }"
+            "#main { margin-left: 17rem }",
+            "#side");
+  CTUI_TEST_ASSERT(!b->floated, "no width: as it was");
+  b = boxed(sides,
+            "#side { left: 0; width: 100px } #main { margin-left: 17rem }",
+            "#side");
+  CTUI_TEST_ASSERT(!b->floated, "not placed: as it was");
   const CTUI_WM_CSS_STYLE *s = styled(page, "#b { display: flex }", 640, "#c");
   CTUI_TEST_ASSERT(s->display == CTUI_WM_CSS_BLOCK,
                    "a flex container's inline child is a block");

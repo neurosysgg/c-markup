@@ -351,6 +351,7 @@ static const char *const props[P_COUNT] = {
     [P_POSITION] = "position",
     [P_LEFT] = "left",
     [P_TOP] = "top",
+    [P_RIGHT] = "right",
     [P_CLIP] = "clip",
     [P_CLIP_PATH] = "clip-path",
     [P_WIDTH] = "width",
