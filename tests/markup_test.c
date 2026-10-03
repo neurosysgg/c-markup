@@ -1508,6 +1508,49 @@ static void test_github_bits(void) {
   CTUI_TEST_ASSERT(!strcmp(line(0), "[ Go ]"), "a button still: '%s'", line(0));
 }
 
+/* <iframe>s: where frames are drawn a box their size (300 x 150 px
+ * unsaid), the framed page's address the box's picture; as their link
+ * lines in the text tier and once told so (an empty one); <embed>s and
+ * <object>s link lines only */
+static void test_iframes(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const char *page =
+      "<p>above</p><iframe src=\"gb.html\" title=Guestbook width=160 "
+      "height=48></iframe><p>between</p><iframe src=\"https://x.test/e\">"
+      "</iframe><embed src=\"a.swf\"><p>below</p>";
+  CTUI_WM_MARKUP *m = ctui_wm_markup_html(page, strlen(page));
+  const CTUI_WM_MARKUP_IMAGE *im;
+  int n = ctui_wm_markup_images(m, &im);
+  CTUI_TEST_ASSERT(n == 2 && !strcmp(im[0].src, "gb.html") && im[0].w == 160 &&
+                       im[0].h == 48 &&
+                       im[0].iframe == CTUI_WM_MARKUP_IFRAME_BOX &&
+                       im[1].w == 300 && im[1].h == 150,
+                   "two iframes as boxes, the second 300 x 150 (%d)", n);
+  ctui_wm_markup_layout_as(m, 30, 0, &g_l);
+  CTUI_TEST_ASSERT(g_l.nframes == 0 &&
+                       !strcmp(line(2), "[embedded: Guestbook]"),
+                   "the text tier: link lines ('%s')", line(2));
+  ctui_wm_markup_layout_as(m, 30, F, &g_l);
+  const CTUI_WM_MARKUP_FRAME *f = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0);
+  const CTUI_WM_MARKUP_FRAME *g = frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 1);
+  CTUI_TEST_ASSERT(f && f->img == 0 && f->cols == 20 &&
+                       f->last - f->first + 1 == 3 && g && g->img == 1 &&
+                       g->cols == 30 && g->last - g->first + 1 == 9,
+                   "boxes: 20 x 3 cells, a wide one cut to the column keeps "
+                   "its 9 rows");
+  ctui_wm_markup_iframe_text(m, 1);
+  ctui_wm_markup_iframe_text(m, 5); /* none such: nothing */
+  ctui_wm_markup_layout_as(m, 30, F, &g_l);
+  int lines = 0;
+  for (int i = 0; i < g_l.nlines; i++) {
+    lines += !strncmp(line(i), "[embedded: x.test]", 18);
+  }
+  CTUI_TEST_ASSERT(frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 0) &&
+                       !frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, 1) && lines == 1,
+                   "one told to: its link line, the other still a box");
+  ctui_wm_markup_free(m);
+}
+
 /* n5: a page's pictures where frames are drawn -- boxes of cells their
  * size (8 x 16 px a cell), inline a line high, on lines of their own
  * taller; their alt text in a box while the size isn't known; spacers
@@ -2881,6 +2924,7 @@ int main(void) {
   test_source_links();
   test_link_titles();
   test_n5();
+  test_iframes();
   test_blocks();
   test_lists();
   test_quotes();

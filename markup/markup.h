@@ -92,11 +92,26 @@ typedef struct {
    * 2-3 lines high sits by its line -- its bottom row on it (baseline,
    * bottom), the middle one, the top one */
   int valign;
+  /* an <iframe>'s box (CTUI_WM_MARKUP_IFRAME_*), 0 a picture: its src
+   * the framed page's, its size the page's (300 x 150 px unsaid) */
+  int iframe;
 } CTUI_WM_MARKUP_IMAGE;
+
+enum {
+  /* its box laid out where frames are drawn: the app draws the page
+   * in it (its link line under it) */
+  CTUI_WM_MARKUP_IFRAME_BOX = 1,
+  /* its link line alone ("[embedded: ...]"), as in the text tier: an
+   * app that doesn't draw it, a page that came back empty */
+  CTUI_WM_MARKUP_IFRAME_TEXT,
+};
 
 /* m's pictures in document order (*out the model's): how many */
 int ctui_wm_markup_images(const CTUI_WM_MARKUP *m,
                           const CTUI_WM_MARKUP_IMAGE **out);
+/* iframe i (a picture of m's that is one) shown as its link line from
+ * the next layout on (CTUI_WM_MARKUP_IFRAME_TEXT) */
+void ctui_wm_markup_iframe_text(CTUI_WM_MARKUP *m, int i);
 /* picture i's own size, w x h px (0 / negative: it failed), for the
  * layouts from now on */
 void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h);

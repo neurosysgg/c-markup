@@ -369,7 +369,36 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     } else {
       ctui_wm_buf_printf(&b, "[embedded: %.*s]", (int)hl, host);
     }
+    /* an <iframe>: a box its size where frames are drawn, the page in it
+     * the app's to draw (its link line under it) */
+    int img = nm[0] == 'i' ? ctui_wm_markup_image(h->m, v, n) : -1;
+    int saved = h->m->img;
+    if (img >= 0) {
+      CTUI_WM_MARKUP_IMAGE *im = &h->m->images[img];
+      size_t wl = 0, hl2 = 0;
+      const char *w = raw_attr(d, e, "width", &wl);
+      const char *ht = raw_attr(d, e, "height", &hl2);
+      int pct = 0;
+      im->w = w ? ctui_wm_markup_px_attr(w, wl, &im->pct) : 0;
+      im->h = ht ? ctui_wm_markup_px_attr(ht, hl2, &pct) : 0;
+      im->h = pct ? 0 : im->h;
+      if (h->st) {
+        const CTUI_WM_CSS_BOX *bx = &h->st->box[e];
+        if (bx->width.v >= 0) {
+          im->pct = bx->width.pct;
+          im->w = bx->width.pct ? bx->width.v : bx->width.v * 8;
+        }
+        if (bx->hpx >= 0) {
+          im->h = bx->hpx;
+        }
+      }
+      im->w = im->w > 0 ? im->w : (im->pct = 0, 300);
+      im->h = im->h > 0 ? im->h : 150;
+      im->iframe = CTUI_WM_MARKUP_IFRAME_BOX;
+      h->m->img = img;
+    }
     media_link(h, b.s, v, n);
+    h->m->img = saved;
   } else if (!strcmp(nm, "svg")) {
     /* an icon says what it is by its title, if it says anything; where
      * frames are drawn it's a picture (the plugin draws an <img>'s) */

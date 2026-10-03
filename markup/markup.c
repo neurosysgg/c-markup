@@ -175,6 +175,12 @@ int ctui_wm_markup_images(const CTUI_WM_MARKUP *m,
   return m->nimages;
 }
 
+void ctui_wm_markup_iframe_text(CTUI_WM_MARKUP *m, int i) {
+  if (i >= 0 && i < m->nimages && m->images[i].iframe) {
+    m->images[i].iframe = CTUI_WM_MARKUP_IFRAME_TEXT;
+  }
+}
+
 void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h) {
   if (i >= 0 && i < m->nimages) {
     m->images[i].nw = w > 0 ? w : 0;

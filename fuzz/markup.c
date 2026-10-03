@@ -170,6 +170,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
       unsigned char a = data[(size_t)i % size],
                     b = data[(size_t)(i * 7) % size];
       ctui_wm_markup_image_size(m, i, a % 5 ? a * 13 : 0, b * 11 + 1);
+      if (b % 3 == 0) {
+        /* an iframe back to its link line (an empty page came) */
+        ctui_wm_markup_iframe_text(m, i);
+      }
     }
     if (ni && ctui_wm_markup_layout_as(m, width,
                                        CTUI_WM_MARKUP_LAYOUT_CHIPS |

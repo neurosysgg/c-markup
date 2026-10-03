@@ -465,7 +465,7 @@ static int img_cells(const CTUI_WM_MARKUP_IMAGE *im, int width, int *cols,
   if (w <= 0 || h <= 0) {
     return 0;
   }
-  if (h > 16 && h <= 24) {
+  if (h > 16 && h <= 24 && !im->iframe) {
     /* an icon, a badge: a line high, in the line */
     w = w * 16 / h;
     h = 16;
@@ -474,7 +474,8 @@ static int img_cells(const CTUI_WM_MARKUP_IMAGE *im, int width, int *cols,
   c = c < 1 ? 1 : c;
   r = r < 1 ? 1 : r;
   if (c > width) {
-    r = r * width / c;
+    /* a picture keeps its shape, a framed page its height */
+    r = im->iframe ? r : r * width / c;
     c = width;
   }
   if (r > IMG_ROWS) {
@@ -788,7 +789,8 @@ static void wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width,
     if (quiet(L, sp)) {
       continue;
     }
-    if (sp->img >= 0 && L->frames && sp->img < L->m->nimages) {
+    if (sp->img >= 0 && L->frames && sp->img < L->m->nimages &&
+        L->m->images[sp->img].iframe != CTUI_WM_MARKUP_IFRAME_TEXT) {
       /* a picture: its spans as one box */
       int to = i + 1;
       while (to < n->sp + n->nsp && L->m->spans[to].img == sp->img) {
