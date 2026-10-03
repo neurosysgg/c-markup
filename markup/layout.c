@@ -1226,6 +1226,11 @@ void ctui_wm_markup_content(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     ctui_wm_markup_flex(L, o, n, width);
     return;
   }
+  if (n->boxed == 1 && n->box.flow == CTUI_WM_CSS_GRID_FLOW &&
+      n->box.grid > 0 && n->box.grid <= L->m->ngrids) {
+    ctui_wm_markup_grid(L, o, n, width);
+    return;
+  }
   switch (n->type) {
   case MU_PARA:
     aligned(L, o, n, width);

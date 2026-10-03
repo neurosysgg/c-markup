@@ -2645,11 +2645,113 @@ static void test_valign(void) {
                    row > 0 ? line(row) : "");
 }
 
+/* w3: grids -- tracks, repeat, minmax, fr, auto-fill / -fit, named lines
+ * and areas, spans, the stacking when the columns don't fit */
+static void test_grid(void) {
+  html(
+      "<style>.c{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}</style><div class=c><div>one</div><div>two</div><div>three</div><div>four</div></div>",
+      40);
+  CTUI_TEST_ASSERT(
+      lines_are(
+          (const char *[]){"one          two          three", "four", NULL}),
+      "auto-fill: as many 96px columns as fit (3 in 40), the rest on the next row");
+  html(
+      "<style>.c{display:grid;grid-template-columns:100px 1fr;grid-gap:8px}</style><div class=c><div>Name</div><div>A value long enough to wrap in its column.</div><div>Next</div><div>Short</div></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){
+          "Name         A value long", "             enough to wrap in",
+          "             its column.", "Next         Short", NULL}),
+      "100px 1fr: labels in a column, values wrapping beside them (grid-gap)");
+  html(
+      "<style>.c{display:grid;grid-template-columns:[full-start] minmax(16px,1fr) [content-start] minmax(0,160px) [content-end] minmax(16px,1fr) [full-end]}.c>*{grid-column:content}.c>.w{grid-column:full}</style><div class=c><p>In the middle column.</p><p class=w>Across all of it.</p></div>",
+      40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"          In the middle", "          column.",
+                                 "Across all of it.", NULL}),
+      "named lines: content in the middle column, full across");
+  html(
+      "<style>.c{display:grid;grid-template-areas:'head head' 'side main';grid-template-columns:64px 1fr}header{grid-area:head}nav{grid-area:side}main{grid-area:main}</style><div class=c><header>Head</header><nav>Side</nav><main>Main text</main></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"Head", "Side     Main text", NULL}),
+      "areas: the head across both, side and main beside");
+  html(
+      "<style>.c{display:grid;grid-template-columns:repeat(12,minmax(0,1fr))}.a{grid-column:span 8/span 8}.b{grid-column:span 4/span 4}.f{grid-column:1/-1}</style><div class=c><div class=a>eight</div><div class=b>four</div><div class=f>all</div></div>",
+      48);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){
+                       "eight                           four", "all", NULL}),
+                   "spans of twelve shares; 1 / -1 across");
+  html(
+      "<style>.c{display:grid;grid-template-columns:200px 200px}</style><div class=c><div>first</div><div>second</div></div>",
+      30);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"first", "", "second", NULL}),
+                   "columns whose least don't fit: one under another");
+  html(
+      "<style>.c{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr))}</style><div class=c><div>a</div><div>b</div></div>",
+      40);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"a                   b", NULL}),
+                   "auto-fit: two items share the whole width");
+  html(
+      "<style>.c{display:grid;grid-template-columns:1fr 1fr 1fr}.x{grid-column:1}.o{order:-1}</style><div class=c><div>a</div><div class=x>b</div><div>c</div><div class=o>first</div></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"first     a", "b         c", NULL}),
+      "a place behind the cursor starts a row; order first");
+  html(
+      "<style>.c{display:grid;grid-template:auto / 1fr 2fr}</style><div class=c><div>one</div><div>two</div></div>",
+      30);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"one       two", NULL}),
+                   "grid-template's columns: 1fr 2fr");
+  html(
+      "<style>.c{display:grid;grid-template-columns:1fr 1fr}</style><div class=c><div>unbreakablewordnumberone</div><div>b</div></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"unbreakablewordnumberone b", NULL}),
+      "a share never under its widest word");
+  html(
+      "<style>.c{display:grid;gap:16px}</style><div class=c><div>one</div><div>two</div></div>",
+      30);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"one", "", "two", NULL}),
+                   "a grid without columns: stacked as before");
+  html(
+      "<style>.g{display:grid;grid-template-columns:8em 1fr}.c{display:contents}</style><div class=g><main class=c><div>side</div><div><p>one</p><p>two</p></div></main></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"side             one", "",
+                                 "                 two", NULL}),
+      "display: contents: its children are the grid's items (a div's paragraphs stay in it)");
+  html(
+      "<style>.g{display:grid;grid-template-columns:min-content 0 1fr}</style><div class=g><b>logo</b><nav></nav><div>search box</div></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"logo  search box", NULL}),
+      "an empty item keeps its cell: the next one in its own column");
+  html(
+      "<style>.r{display:flex}.b{display:grid;grid-template-columns:min-content minmax(0,auto) min-content;grid-template-areas:'l t r'}.t{grid-area:t}</style><div class=r><div class=b><span class=t>Go to file</span></div><span>|after</span></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"Go to file |after", NULL}),
+      "a grid measured, then laid out at that: no gaps round empty columns (no wrap)");
+  html(
+      "<style>.g{display:grid;grid-template-columns:40px 1fr}</style><div class=g><img alt='[avatar]'><span>Name here</span></div>",
+      30);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"[[avatar]] Name here", NULL}),
+      "a column never under its widest word; a picture's alt text unbroken");
+  html(
+      "<style>.g{display:grid;grid-template-columns:auto auto;justify-content:center}</style><div class=g><span>a</span><span>b</span></div>",
+      20);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"        a b", NULL}),
+                   "justify-content: narrower columns centred");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_floats();
   test_valign();
   test_inline_blocks();
+  test_grid();
   test_table_spans();
   test_forms();
   test_marker();

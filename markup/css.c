@@ -418,6 +418,14 @@ static const char *const props[P_COUNT] = {
     [P_OUTLINE_STYLE] = "outline-style",
     [P_OUTLINE_WIDTH] = "outline-width",
     [P_OUTLINE_COLOR] = "outline-color",
+    [P_GRID_TEMPLATE_COLUMNS] = "grid-template-columns",
+    [P_GRID_TEMPLATE_AREAS] = "grid-template-areas",
+    [P_GRID_TEMPLATE] = "grid-template",
+    [P_GRID] = "grid",
+    [P_GRID_COLUMN] = "grid-column",
+    [P_GRID_COLUMN_START] = "grid-column-start",
+    [P_GRID_COLUMN_END] = "grid-column-end",
+    [P_GRID_AREA] = "grid-area",
 };
 
 /* nesting and at-rules deeper than this are skipped */
@@ -544,7 +552,11 @@ static int prop_of(const char *name) {
       return p;
     }
   }
-  return -1;
+  /* CSS Grid's first names for the gaps, still around */
+  return !strcmp(name, "grid-gap")          ? P_GAP
+         : !strcmp(name, "grid-row-gap")    ? P_ROW_GAP
+         : !strcmp(name, "grid-column-gap") ? P_COLUMN_GAP
+                                            : -1;
 }
 
 /* one declaration, s[a..b) */
@@ -655,6 +667,100 @@ static int px(const CSS_TOK *t, double *v) {
   return 1;
 }
 
+/* --- calc() in a feature's value: lengths in px, numbers --- */
+
+static int calc_sum(MQ *q, double *v, int depth);
+
+/* a calc()-like function's arguments after its '(' (calc, min, max,
+ * clamp), the ')' taken: 1 with *v */
+static int calc_fn(MQ *q, const char *name, double *v, int depth) {
+  double a[3];
+  int n = 0;
+  CSS_TOK t;
+  for (;;) {
+    if (n == 3 || !calc_sum(q, &a[n++], depth + 1)) {
+      return 0;
+    }
+    int type = mq_tok(q, &t);
+    if (type == CSS_RPAREN) {
+      break;
+    }
+    if (type != CSS_COMMA || !strcasecmp(name, "calc")) {
+      return 0;
+    }
+  }
+  if (!strcasecmp(name, "calc")) {
+    *v = a[0];
+  } else if (!strcasecmp(name, "min") || !strcasecmp(name, "max")) {
+    int mx = !strcasecmp(name, "max");
+    *v = a[0];
+    for (int i = 1; i < n; i++) {
+      *v = mx ? (a[i] > *v ? a[i] : *v) : (a[i] < *v ? a[i] : *v);
+    }
+  } else if (!strcasecmp(name, "clamp") && n == 3) {
+    *v = a[1] < a[0] ? a[0] : a[1] > a[2] ? a[2] : a[1];
+  } else {
+    return 0;
+  }
+  return 1;
+}
+
+/* a number, a length, ( ... ) or a calc()-like function */
+static int calc_one(MQ *q, double *v, int depth) {
+  CSS_TOK t;
+  int type = mq_tok(q, &t);
+  if (depth > 16) {
+    return 0;
+  }
+  if (type == CSS_NUMBER) {
+    *v = t.num;
+    return 1;
+  }
+  if (type == CSS_LPAREN) {
+    return calc_sum(q, v, depth + 1) && mq_tok(q, &t) == CSS_RPAREN;
+  }
+  if (type == CSS_FUNCTION) {
+    char name[16];
+    snprintf(name, sizeof name, "%s", t.v);
+    return calc_fn(q, name, v, depth + 1);
+  }
+  return px(&t, v);
+}
+
+/* products and quotients */
+static int calc_prod(MQ *q, double *v, int depth) {
+  if (!calc_one(q, v, depth)) {
+    return 0;
+  }
+  CSS_TOK t;
+  while (mq_peek(q, &t) == CSS_DELIM && (t.delim == '*' || t.delim == '/')) {
+    mq_tok(q, &t);
+    double w;
+    if (!calc_one(q, &w, depth) || (t.delim == '/' && w == 0)) {
+      return 0;
+    }
+    *v = t.delim == '*' ? *v * w : *v / w;
+  }
+  return 1;
+}
+
+/* sums and differences */
+static int calc_sum(MQ *q, double *v, int depth) {
+  if (!calc_prod(q, v, depth)) {
+    return 0;
+  }
+  CSS_TOK t;
+  while (mq_peek(q, &t) == CSS_DELIM && (t.delim == '+' || t.delim == '-')) {
+    mq_tok(q, &t);
+    double w;
+    if (!calc_prod(q, &w, depth)) {
+      return 0;
+    }
+    *v = t.delim == '+' ? *v + w : *v - w;
+  }
+  return 1;
+}
+
 /* a < b by op ("<", "<=", ">", ">=", "=") */
 static int compare(double a, const char *op, double b) {
   return !strcmp(op, "<")    ? a < b
@@ -728,6 +834,22 @@ static int mq_feature(MQ *q) {
         }
       }
       continue;
+    }
+    if (type == CSS_FUNCTION) {
+      /* calc() (min, max, clamp): its value as a length in px */
+      char name[16];
+      snprintf(name, sizeof name, "%s", x.v);
+      size_t at = q->lx.at;
+      double cv;
+      if (calc_fn(q, name, &cv, 0)) {
+        x = (CSS_TOK){.type = CSS_DIMENSION, .num = cv};
+        snprintf(x.unit, sizeof x.unit, "px");
+        if (n < 6) {
+          t[n++] = x;
+        }
+        continue;
+      }
+      q->lx.at = at;
     }
     if (type == CSS_LPAREN || type == CSS_FUNCTION) {
       ctui_wm_css_skip_block(&q->lx, CSS_RPAREN);

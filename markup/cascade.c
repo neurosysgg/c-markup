@@ -415,7 +415,12 @@ static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
        P_BORDER_WIDTH, P_BORDER_STYLE, P_BORDER_COLOR, -1},
       {P_FLEX, P_FLEX_GROW, P_FLEX_SHRINK, P_FLEX_BASIS, -1},
       {P_FLEX_FLOW, P_FLEX_DIRECTION, P_FLEX_WRAP, -1},
-      {P_GAP, P_ROW_GAP, P_COLUMN_GAP, -1}};
+      {P_GAP, P_ROW_GAP, P_COLUMN_GAP, -1},
+      {P_GRID, P_GRID_TEMPLATE, P_GRID_TEMPLATE_COLUMNS, P_GRID_TEMPLATE_AREAS,
+       -1},
+      {P_GRID_TEMPLATE, P_GRID_TEMPLATE_COLUMNS, P_GRID_TEMPLATE_AREAS, -1},
+      {P_GRID_AREA, P_GRID_COLUMN, P_GRID_COLUMN_START, P_GRID_COLUMN_END, -1},
+      {P_GRID_COLUMN, P_GRID_COLUMN_START, P_GRID_COLUMN_END, -1}};
   if (dl->prop == P_CUSTOM) {
     *vars = var_new(c, sh->pool.s + dl->name, v, *vars);
     return;
@@ -772,6 +777,17 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   /* the box; a flex or grid container's children are blocks */
   int pe = c->d->nodes[e].parent;
   ctui_wm_css_box(v, st->size, m, &out->box[e]);
+  CTUI_WM_CSS_GRID g;
+  if (out->ngrids < 0xfffe && ctui_wm_css_grid(v, st->size, m, &g)) {
+    CTUI_WM_CSS_GRID *gs =
+        realloc(out->grids, sizeof *gs * (size_t)(out->ngrids + 1));
+    if (gs) {
+      out->grids = gs;
+      gs[out->ngrids++] = g;
+      out->box[e].grid = (uint16_t)out->ngrids;
+      out->box[e].flow = CTUI_WM_CSS_GRID_FLOW;
+    }
+  }
   /* the border's colour: border-color's first, else a drawn side's or
    * the shorthand's (none given: nothing said) */
   const char *ink = v[P_BORDER_COLOR];
@@ -807,6 +823,10 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
                 alpha > 0
             ? ctui_wm_css_blend(rgb, alpha, st->bg) | 1u << 24
             : 0;
+  }
+  /* through display: contents, whose children are its parent's */
+  while (pe >= 0 && out->el[pe].display == CTUI_WM_CSS_CONTENTS) {
+    pe = c->d->nodes[pe].parent;
   }
   if (pe >= 0 && out->box[pe].flow != CTUI_WM_CSS_FLOW &&
       st->display == CTUI_WM_CSS_INLINE) {
@@ -1146,6 +1166,7 @@ void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st) {
   free(st->el);
   free(st->box);
   free(st->text.s);
+  free(st->grids);
   memset(st, 0, sizeof *st);
 }
 

@@ -108,6 +108,25 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
 /* n's children as a flex row's items */
 void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                          int width);
+/* items[0..k) of container n laid out at widths w[] side by side, gaps[i]
+ * columns after the i-th (and lead before the first) -- their lines
+ * zipped like a table's cells, each aligned in the row by n's
+ * align-items; measure: the blanks after the last kept (the row's width
+ * is what it measures) */
+void ctui_wm_markup_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                        const MU_NODE *const *items, const int *w, int k,
+                        int lead, const int *gaps, int measure);
+/* about the widest word in n (its min-content: what it can't be laid out
+ * narrower than without cutting words), at most 24 columns */
+int ctui_wm_markup_longest(const MU_LAY *L, const MU_NODE *n);
+/* the node holding a flex or grid item c's box: its own, or a list
+ * item's (its box is inside it, the marker outside); NULL when it has
+ * none */
+const MU_NODE *ctui_wm_markup_item_box(const MU_NODE *c);
+
+/* layout_grid.c: n's children placed in its grid's columns (w3) */
+void ctui_wm_markup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                         int width);
 
 /* layout_table.c: table n's rows and cells (colspan, rowspan) */
 void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,

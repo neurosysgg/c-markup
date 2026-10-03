@@ -1,0 +1,25 @@
+<!doctype html><title>grids</title>
+<style>
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px}
+.cards div{border:1px solid #ccc;padding:8px}
+.two{display:grid;grid-template-columns:200px 1fr;gap:8px}
+.page{display:grid;grid-template-columns:[full-start] minmax(1em,1fr) [content-start] minmax(0,40em) [content-end] minmax(1em,1fr) [full-end]}
+.page > *{grid-column:content}
+.page > .wide{grid-column:full}
+.areas{display:grid;grid-template-areas:"head head" "side main";grid-template-columns:120px 1fr}
+.areas header{grid-area:head} .areas nav{grid-area:side} .areas main{grid-area:main}
+.tw{display:grid;grid-template-columns:repeat(12,minmax(0,1fr))}
+.s8{grid-column:span 8/span 8} .s4{grid-column:span 4/span 4} .full{grid-column:1/-1}
+@media (width < calc(1rem * 2 + (15rem + 2rem) * 2 + 31rem)){.two{grid-template-columns:1fr}} .x{display:contents} .h{display:grid;grid-template:"a a" auto "b c" 1fr / minmax(4em,1fr) 2fr} .h>:first-child{grid-area:a} .h>:last-child{grid-area:c}
+</style>
+<h2>auto-fill cards</h2>
+<div class="cards"><div>One card with some words</div><div>Two</div><div>Three is longer than the others by a fair bit</div><div>Four</div><div>Five</div></div>
+<h2>200px 1fr</h2>
+<div class="two"><div>Label</div><div>The value here, which is long enough to wrap around a couple of times in a terminal of eighty columns or so.</div><div>Second</div><div>Another</div></div>
+<h2>full-bleed</h2>
+<div class="page"><p>Content column text goes here and should sit in the middle column.</p><p class="wide">Wide one across all.</p></div>
+<h2>areas</h2>
+<div class="areas"><header>Header across</header><nav>Side nav</nav><main>Main content of the page, long enough to wrap in its column.</main></div>
+<h2>tailwind 12</h2>
+<div class="tw"><div class="s8">Eight of twelve columns: the main text.</div><div class="s4">Four: aside.</div><div class="full">Footer full</div></div>
+<div class=h><p>head</p><div class=x><nav></nav><p>x</p></div><p>main</p></div>

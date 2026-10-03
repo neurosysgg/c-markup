@@ -585,7 +585,8 @@ static int box_shows(const CTUI_WM_CSS_BOX *b) {
   return b->pad[CTUI_WM_CSS_LEFT] > 0 || b->pad[CTUI_WM_CSS_RIGHT] > 0 ||
          b->margin[CTUI_WM_CSS_LEFT] > 0 || b->margin[CTUI_WM_CSS_RIGHT] > 0 ||
          border || limits(&b->width) || limits(&b->max_width) ||
-         b->flow == CTUI_WM_CSS_FLEX_ROW || b->floated;
+         b->flow == CTUI_WM_CSS_FLEX_ROW || b->flow == CTUI_WM_CSS_GRID_FLOW ||
+         b->floated;
 }
 
 /* e's own background as a panel (CTUI_WM_CSS_PANEL_*): one its parent
@@ -635,7 +636,12 @@ static void box_mark(const MU_HTML *h, const CTUI_WM_DOM *d, int e, MU_NODE *n,
 
 static int flex_item(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   int p = d->nodes[e].parent;
-  return p >= 0 && h->st->box[p].flow == CTUI_WM_CSS_FLEX_ROW;
+  /* through display: contents, whose children are its parent's */
+  while (p >= 0 && h->st->el[p].display == CTUI_WM_CSS_CONTENTS) {
+    p = d->nodes[p].parent;
+  }
+  return p >= 0 && (h->st->box[p].flow == CTUI_WM_CSS_FLEX_ROW ||
+                    h->st->box[p].flow == CTUI_WM_CSS_GRID_FLOW);
 }
 
 /* a percentage width outside a flex row or a float would only make a
@@ -1411,6 +1417,35 @@ void ctui_wm_markup_set_viewport(int cols, int rows, int dark) {
                                 .dark = dark};
 }
 
+/* st's grids appended to m's (a document's HTML blocks each bring
+ * theirs), its boxes' grid numbers made m's: 0, or -1 without memory */
+static int grids_take(CTUI_WM_MARKUP *m, CTUI_WM_CSS_STYLES *st, int n) {
+  if (st->ngrids == 0) {
+    return 0;
+  }
+  if (m->ngrids + st->ngrids > 0xfffe) {
+    for (int e = 0; e < n; e++) {
+      st->box[e].grid = 0;
+      st->box[e].flow = st->box[e].flow == CTUI_WM_CSS_GRID_FLOW
+                            ? CTUI_WM_CSS_FLEX_COLUMN
+                            : st->box[e].flow;
+    }
+    return 0;
+  }
+  CTUI_WM_CSS_GRID *g =
+      realloc(m->grids, sizeof *g * (size_t)(m->ngrids + st->ngrids));
+  if (!g) {
+    return -1;
+  }
+  memcpy(g + m->ngrids, st->grids, sizeof *g * (size_t)st->ngrids);
+  for (int e = 0; e < n && m->ngrids; e++) {
+    st->box[e].grid += st->box[e].grid ? (uint16_t)m->ngrids : 0;
+  }
+  m->grids = g;
+  m->ngrids += st->ngrids;
+  return 0;
+}
+
 static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
                      int32_t *span, const CTUI_WM_CSS_LINKED *linked) {
   MU_HTML h = {.m = m,
@@ -1433,7 +1468,7 @@ static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
   if (ns >= 0 && ctui_wm_css_cascade(d, sheets, ns, &g_media, &st) == 0) {
     h.st = &st;
     h.box = calloc((size_t)d->nnodes, sizeof *h.box);
-    if (!h.box) {
+    if (!h.box || grids_take(m, &st, d->nnodes) != 0) {
       ctui_wm_css_styles_free(&st);
       h.st = NULL;
     }

@@ -353,7 +353,8 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   /* a flex row's item is as wide as the row made it, a float as the
    * blocks beside it did (kids()) */
   int item = (n->parent && n->parent->boxed &&
-              n->parent->box.flow == CTUI_WM_CSS_FLEX_ROW) ||
+              (n->parent->box.flow == CTUI_WM_CSS_FLEX_ROW ||
+               n->parent->box.flow == CTUI_WM_CSS_GRID_FLOW)) ||
              b->floated;
   int sw = item ? -1 : size_in(&b->width, width);
   int mx = item ? -1 : size_in(&b->max_width, width);
@@ -565,9 +566,7 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   ctui_wm_markup_out_free(&sub);
 }
 
-/* about the widest word in n (its min-content: what it can't be laid
- * out narrower than without cutting words), at most 24 columns */
-static int longest(const MU_LAY *L, const MU_NODE *n) {
+int ctui_wm_markup_longest(const MU_LAY *L, const MU_NODE *n) {
   int w = 0;
   if (n->type == MU_PARA || n->type == MU_HEADING) {
     int cur = 0;
@@ -580,7 +579,10 @@ static int longest(const MU_LAY *L, const MU_NODE *n) {
         if (c == 0) {
           break;
         }
-        cur = t[k] == ' ' && sp->role != CTUI_WM_MARKUP_CODE ? 0 : cur + cw;
+        /* a picture's alt text stands for one box: not broken */
+        cur = t[k] == ' ' && sp->role != CTUI_WM_MARKUP_CODE && sp->img < 0
+                  ? 0
+                  : cur + cw;
         w = cur > w ? cur : w;
         k += (uint32_t)c;
       }
@@ -590,7 +592,7 @@ static int longest(const MU_LAY *L, const MU_NODE *n) {
     w = 12;
   } else {
     for (int i = 0; i < n->nkids; i++) {
-      int k = longest(L, n->kids[i]);
+      int k = ctui_wm_markup_longest(L, n->kids[i]);
       w = k > w ? k : w;
     }
     w += n->type == MU_LIST ? 3 : n->type == MU_QUOTE ? 2 : 0;
@@ -604,9 +606,7 @@ static int longest(const MU_LAY *L, const MU_NODE *n) {
   return w > 24 ? 24 : w;
 }
 
-/* the node holding a flex item c's box: its own, or a list item's (its
- * box is inside it, the marker outside); NULL when it has none */
-static const MU_NODE *item_box(const MU_NODE *c) {
+const MU_NODE *ctui_wm_markup_item_box(const MU_NODE *c) {
   if (!c->boxed && c->type == MU_ITEM && c->nkids == 1) {
     c = c->kids[0];
   }
@@ -626,19 +626,16 @@ static int item_cmp(const void *a, const void *b) {
                               : x->at - y->at;
 }
 
-/* items[0..k) laid out at their widths side by side, gap columns between
- * (and lead before) -- their lines zipped like a table's cells, each
- * item's aligned in the row (align-items) */
-static void flex_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                     const ITEM *it, int k, int lead, const int *gaps,
-                     int measure) {
+void ctui_wm_markup_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                        const MU_NODE *const *items, const int *w, int k,
+                        int lead, const int *gaps, int measure) {
   MU_OUT *sub = k > 0 ? calloc((size_t)k, sizeof *sub) : NULL;
   if (!sub) {
     return;
   }
   int h = 0;
   for (int i = 0; i < k; i++) {
-    ctui_wm_markup_block(L, &sub[i], it[i].n, it[i].w);
+    ctui_wm_markup_block(L, &sub[i], items[i], w[i]);
     h = sub[i].nlines > h ? sub[i].nlines : h;
   }
   for (int li = 0; li < h; li++) {
@@ -658,7 +655,7 @@ static void flex_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
         o->lines[o->nlines - 1].fill = 0;
         lw = ctui_wm_markup_line_width(&sub[i], at);
       }
-      pend += it[i].w - lw + (i + 1 < k ? gaps[i] : 0);
+      pend += w[i] - lw + (i + 1 < k ? gaps[i] : 0);
     }
     if (measure) {
       spaces(o, pend, CTUI_WM_MARKUP_TEXT);
@@ -700,7 +697,7 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       continue;
     }
     ITEM x = {.n = c, .at = n->box.reverse ? -i : i};
-    const MU_NODE *bx = item_box(c);
+    const MU_NODE *bx = ctui_wm_markup_item_box(c);
     x.order = bx ? bx->box.order : 0;
     x.nat = ctui_wm_markup_natural(L, c);
     int bs = bx ? basis_in(&bx->box.basis, width) : -1;
@@ -717,7 +714,7 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       x.basis = mx;
     }
     /* never under its widest word: a flex item's automatic minimum */
-    int lo = longest(L, c);
+    int lo = ctui_wm_markup_longest(L, c);
     x.basis = x.basis < lo ? lo : x.basis;
     x.basis = x.basis < 1 ? 1 : x.basis > width ? width : x.basis;
     it[k++] = x;
@@ -750,7 +747,7 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       ctui_wm_markup_share(nat, m, room, nat);
       int need = 0;
       for (int i = 0; i < m; i++) {
-        int lo = longest(L, it[a + i].n);
+        int lo = ctui_wm_markup_longest(L, it[a + i].n);
         it[a + i].nat = lo < it[a + i].basis ? lo : it[a + i].basis;
         need += it[a + i].nat;
       }
@@ -779,13 +776,13 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       int free_cols = width - sum;
       float grow = 0;
       for (int i = 0; i < m; i++) {
-        const MU_NODE *c = item_box(it[a + i].n);
+        const MU_NODE *c = ctui_wm_markup_item_box(it[a + i].n);
         grow += c ? c->box.grow : 0;
       }
       if (grow > 0) {
         int given = 0, last = -1;
         for (int i = 0; i < m; i++) {
-          const MU_NODE *c = item_box(it[a + i].n);
+          const MU_NODE *c = ctui_wm_markup_item_box(it[a + i].n);
           if (c && c->box.grow > 0) {
             int g = (int)((float)free_cols * c->box.grow / grow);
             it[a + i].w += g;
@@ -835,7 +832,17 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
         ctui_wm_markup_block(L, o, it[i].n, width);
       }
     } else {
-      flex_row(L, o, n, it + a, m, lead, gaps, measuring);
+      const MU_NODE **items = malloc(sizeof *items * (size_t)m);
+      int *ws = malloc(sizeof *ws * (size_t)m);
+      for (int i = 0; items && ws && i < m; i++) {
+        items[i] = it[a + i].n;
+        ws[i] = it[a + i].w;
+      }
+      if (items && ws) {
+        ctui_wm_markup_row(L, o, n, items, ws, m, lead, gaps, measuring);
+      }
+      free(items);
+      free(ws);
     }
     a = b;
   }

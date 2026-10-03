@@ -213,6 +213,8 @@ enum { /* how a container lays out its children */
        CTUI_WM_CSS_FLEX_ROW,    /* display: flex, a row: side by side */
        CTUI_WM_CSS_FLEX_COLUMN, /* flex in a column, grid: stacked, each
                                  * child a block of its own */
+       CTUI_WM_CSS_GRID_FLOW,   /* display: grid with columns (box.grid):
+                                 * its children placed in them, row by row */
 };
 
 enum { /* justify-content */
@@ -248,6 +250,48 @@ enum {                           /* object-fit: how a picture fills its box */
        CTUI_WM_CSS_FIT_NONE,     /* its own size, cut */
        CTUI_WM_CSS_FIT_SCALE_DOWN, /* contain, but never made bigger */
 };
+
+enum {                              /* a grid track's end (CTUI_WM_CSS_TRACK) */
+       CTUI_WM_CSS_TRACK_CELLS = 0, /* columns */
+       CTUI_WM_CSS_TRACK_PCT,       /* a percentage of the grid's width */
+       CTUI_WM_CSS_TRACK_FR,   /* a share of the room left, in hundredths */
+       CTUI_WM_CSS_TRACK_AUTO, /* its content's: lo its widest word, hi
+                                * all of it on one line */
+       CTUI_WM_CSS_TRACK_MIN,  /* hi only: min-content (its widest word) */
+};
+
+/* one column of a grid (grid-template-columns): the least it takes and
+ * the most it grows to -- 200px is 25 and 25 columns, 1fr auto and a
+ * share, minmax(0, 1fr) 0 and a share */
+typedef struct {
+  int16_t lo, hi;
+  uint8_t lo_kind, hi_kind; /* CTUI_WM_CSS_TRACK_* */
+} CTUI_WM_CSS_TRACK;
+
+#define CTUI_WM_CSS_TRACKS 16
+#define CTUI_WM_CSS_GRID_LINES 24
+
+/* a grid's named line: the name's hash (ctui_wm_css_name_hash()), the line
+ * (1 the first), and what it is -- 0 a line named so, 1 a NAME-start (a
+ * line [content-start], or an area's from grid-template-areas: name is
+ * NAME's hash), 2 a NAME-end */
+typedef struct {
+  uint32_t name;
+  uint8_t line, kind;
+} CTUI_WM_CSS_GRID_LINE;
+
+/* a grid's columns (CTUI_WM_CSS_STYLES.grids, a box's grid) */
+typedef struct {
+  CTUI_WM_CSS_TRACK t[CTUI_WM_CSS_TRACKS];
+  uint8_t n;    /* tracks (a repeat() spelled out) */
+  uint8_t fill; /* 1 repeat(auto-fill, ...), 2 auto-fit: t[0..n) as many
+                 * times as fit (auto-fit: no more than there are items) */
+  CTUI_WM_CSS_GRID_LINE lines[CTUI_WM_CSS_GRID_LINES]; /* its named ones */
+  uint8_t nlines;
+} CTUI_WM_CSS_GRID;
+
+/* a grid line's or area's name as kept (FNV-1a; never 0) */
+uint32_t ctui_wm_css_name_hash(const char *s);
 
 /* a width: cells, or a percentage of the containing block's; -1 none */
 typedef struct {
@@ -295,7 +339,17 @@ typedef struct {
   uint8_t align;      /* CTUI_WM_CSS_ITEMS_* */
   int16_t gap[2];     /* row gap (lines), column gap (columns) */
   float grow, shrink; /* as a flex item (0 and 1 unset) */
-  int16_t order;      /* as a flex item */
+  int16_t order;      /* as a flex item (a grid item too) */
+  uint16_t grid;      /* flow CTUI_WM_CSS_GRID_FLOW: its columns, index + 1 in
+                       * the styles' grids (0 none) */
+  /* as a grid item: the lines it starts and ends at (grid-column; 1 the
+   * first, -1 the last, 0 auto) and the columns it spans (0: 1) */
+  int8_t col_start, col_end;
+  uint8_t col_span;
+  /* the same by name (grid-column: content, grid-area: main): the start
+   * line's and the end line's name hashes (0 none) -- a line named so, or
+   * an area's NAME-start / NAME-end */
+  uint32_t col_name[2];
 } CTUI_WM_CSS_BOX;
 
 typedef struct {
@@ -304,6 +358,8 @@ typedef struct {
   CTUI_WM_CSS_BOX *box;  /* per node (text nodes: none) */
   int n;
   CTUI_WM_BUF text; /* generated contents, NUL after each; offset 0 = "" */
+  CTUI_WM_CSS_GRID *grids; /* the grids' columns (a box's grid - 1) */
+  int ngrids;
 } CTUI_WM_CSS_STYLES;
 
 /* the tree's computed styles from the user agent's sheet (HTML's own

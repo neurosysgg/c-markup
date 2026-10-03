@@ -403,6 +403,16 @@ static void test_sheet(void) {
       {"((min-width: 100px) and (max-width: 200px)) or (width > 600px)", 1},
       {"not ((min-width: 100px) and (max-width: 200px))", 1},
       {"(min-resolution: 2dppx)", 0},
+      /* calc() and its kin as lengths (MDN's layout breakpoints) */
+      {"(width < calc(1rem * 2 + (15rem + 2rem) * 2 + 31rem))", 1},
+      {"(width >= calc(1rem * 2 + (15rem + 2rem) * 2 + 31rem))", 0},
+      {"(max-width: calc(600px + 100px))", 1},
+      {"(min-width: calc(100px - 2 * 10px))", 1},
+      {"(width < min(500px, 50em))", 0},
+      {"(width < max(500px, 50em))", 1},
+      {"(width < clamp(100px, 700px, 900px))", 1},
+      {"(width < calc(100px / 0))", 0},
+      {"(width < calc(1px +))", 0},
       {"(frobnicate)", 0},
       {"screen and (", 0}};
   for (size_t i = 0; i < sizeof mq / sizeof *mq; i++) {
@@ -1175,6 +1185,108 @@ static void test_fit(void) {
       "object-fit: its words; none said, fill");
 }
 
+/* w3: a grid's columns (grid-template-columns and its shorthands, repeat,
+ * minmax, names, areas) and its items' places */
+static const CTUI_WM_CSS_GRID *grid_of(const CTUI_WM_CSS_BOX *b) {
+  return b->flow == CTUI_WM_CSS_GRID_FLOW && b->grid > 0 &&
+                 b->grid <= g_st.ngrids
+             ? &g_st.grids[b->grid - 1]
+             : NULL;
+}
+
+static void test_grid(void) {
+  const char *page = "<div id=a><p id=b>x</p><p id=c>y</p></div>";
+  const CTUI_WM_CSS_BOX *b = boxed(
+      page, "#a { display: grid; grid-template-columns: 200px 1fr 25% auto }",
+      "#a");
+  const CTUI_WM_CSS_GRID *g = grid_of(b);
+  CTUI_TEST_ASSERT(
+      g && g->n == 4 && !g->fill && g->t[0].lo == 25 && g->t[0].hi == 25 &&
+          g->t[0].lo_kind == CTUI_WM_CSS_TRACK_CELLS &&
+          g->t[1].hi_kind == CTUI_WM_CSS_TRACK_FR && g->t[1].hi == 100 &&
+          g->t[1].lo_kind == CTUI_WM_CSS_TRACK_AUTO &&
+          g->t[2].lo_kind == CTUI_WM_CSS_TRACK_PCT && g->t[2].lo == 25 &&
+          g->t[3].hi_kind == CTUI_WM_CSS_TRACK_AUTO,
+      "tracks: 200px in columns, 1fr a share from its content up, 25%%, "
+      "auto");
+  g = grid_of(boxed(page,
+                    "#a { display: grid; grid-template-columns: "
+                    "repeat(3, minmax(0, 1fr)) 2.5fr }",
+                    "#a"));
+  CTUI_TEST_ASSERT(g && g->n == 4 && g->t[2].lo == 0 &&
+                       g->t[2].lo_kind == CTUI_WM_CSS_TRACK_CELLS &&
+                       g->t[3].hi == 250,
+                   "repeat(3, minmax(0, 1fr)) spelled out, 2.5fr");
+  g = grid_of(boxed(page,
+                    "#a { display: grid; grid-template-columns: [a] 1fr "
+                    "repeat(auto-fill, minmax(12rem, 1fr)) }",
+                    "#a"));
+  CTUI_TEST_ASSERT(g && g->fill == 1 && g->n == 1 && g->t[0].lo == 24,
+                   "auto-fill: its pattern is the grid (12rem: 24 columns)");
+  g = grid_of(boxed(page,
+                    "#a { display: grid; grid-template-columns: "
+                    "[full-start] 1fr [content-start] 40em [content-end] 1fr "
+                    "[full-end] }",
+                    "#a"));
+  int starts = 0, ends = 0;
+  for (int i = 0; g && i < g->nlines; i++) {
+    starts += g->lines[i].name == ctui_wm_css_name_hash("content") &&
+              g->lines[i].kind == 1 && g->lines[i].line == 2;
+    ends += g->lines[i].name == ctui_wm_css_name_hash("content") &&
+            g->lines[i].kind == 2 && g->lines[i].line == 3;
+  }
+  CTUI_TEST_ASSERT(g && g->n == 3 && starts == 1 && ends == 1,
+                   "named lines: content-start at 2, content-end at 3");
+  g = grid_of(boxed(page,
+                    "#a { display: grid; grid-template: 'h h h' auto "
+                    "'s m m' 1fr / 10em 1fr 1fr }",
+                    "#a"));
+  int h_end = 0, m_start = 0;
+  for (int i = 0; g && i < g->nlines; i++) {
+    h_end |= g->lines[i].name == ctui_wm_css_name_hash("h") &&
+             g->lines[i].kind == 2 && g->lines[i].line == 4;
+    m_start |= g->lines[i].name == ctui_wm_css_name_hash("m") &&
+               g->lines[i].kind == 1 && g->lines[i].line == 2;
+  }
+  CTUI_TEST_ASSERT(g && g->n == 3 && g->t[0].lo == 20 && h_end && m_start,
+                   "grid-template: areas and the columns after the /");
+  g = grid_of(boxed(
+      page, "#a { display: grid; grid-template-areas: 'a b' 'c c' }", "#a"));
+  CTUI_TEST_ASSERT(g && g->n == 2 && g->t[1].hi_kind == CTUI_WM_CSS_TRACK_FR,
+                   "areas alone: their columns as shares");
+  b = boxed(page, "#a { display: grid; grid: auto-flow / 1fr 1fr }", "#a");
+  CTUI_TEST_ASSERT(grid_of(b) && grid_of(b)->n == 2, "grid: rows / columns");
+  b = boxed(page, "#a { display: grid; grid-template-columns: subgrid }", "#a");
+  CTUI_TEST_ASSERT(!grid_of(b) && b->flow == CTUI_WM_CSS_FLEX_COLUMN,
+                   "subgrid (and one column, none): stacked as before");
+  b = boxed(page, "#a { display: grid; grid-template-columns: 1fr }", "#a");
+  CTUI_TEST_ASSERT(!grid_of(b), "a single column is no grid of columns");
+  b = boxed(page, "#a { grid-template-columns: 1fr 1fr }", "#a");
+  CTUI_TEST_ASSERT(!grid_of(b), "columns without display: grid: nothing");
+  b = boxed(page, "#a { display: grid; grid-gap: 16px 24px }", "#a");
+  CTUI_TEST_ASSERT(b->gap[0] == 1 && b->gap[1] == 3,
+                   "grid-gap: gap's old name");
+
+  b = boxed(page, "#b { grid-column: 2 / -1 }", "#b");
+  CTUI_TEST_ASSERT(b->col_start == 2 && b->col_end == -1 && !b->col_span,
+                   "grid-column: lines, the last counted from the end");
+  b = boxed(page, "#b { grid-column: span 3 / span 3 }", "#b");
+  CTUI_TEST_ASSERT(!b->col_start && b->col_span == 3, "a span");
+  b = boxed(page, "#b { grid-column-start: 2; grid-column-end: span 2 }", "#b");
+  CTUI_TEST_ASSERT(b->col_start == 2 && b->col_span == 2,
+                   "-start and -end apart");
+  b = boxed(page, "#b { grid-area: main }", "#b");
+  CTUI_TEST_ASSERT(b->col_name[0] == ctui_wm_css_name_hash("main") &&
+                       b->col_name[1] == b->col_name[0],
+                   "grid-area: a name, its start and end");
+  b = boxed(page, "#b { grid-area: 1 / 2 / 3 / 4 }", "#b");
+  CTUI_TEST_ASSERT(b->col_start == 2 && b->col_end == 4,
+                   "grid-area's four lines: the columns' are the 2nd, 4th");
+  b = boxed(page, "#b { grid-area: 1 / 2 / 3 / 4; grid-column: auto }", "#b");
+  CTUI_TEST_ASSERT(!b->col_start && !b->col_end,
+                   "grid-column after grid-area wins");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_fit();
@@ -1192,6 +1304,7 @@ int main(void) {
   test_counters();
   test_box();
   test_n4();
+  test_grid();
   ctui_wm_dom_free(g_d);
   return ctui_test_summary();
 }

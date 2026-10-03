@@ -171,6 +171,9 @@ struct CTUI_WM_MARKUP {
    * for nodes not shown) */
   CTUI_WM_DOM *dom;
   int32_t *dom_span;
+  /* HTML: the grids' columns (a box's grid - 1) */
+  CTUI_WM_CSS_GRID *grids;
+  int ngrids;
 };
 
 /* --- markup.c --- */

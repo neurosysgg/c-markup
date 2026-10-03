@@ -223,6 +223,14 @@ enum {
   P_OUTLINE_STYLE,
   P_OUTLINE_WIDTH,
   P_OUTLINE_COLOR,
+  P_GRID_TEMPLATE_COLUMNS,
+  P_GRID_TEMPLATE_AREAS,
+  P_GRID_TEMPLATE,
+  P_GRID,
+  P_GRID_COLUMN,
+  P_GRID_COLUMN_START,
+  P_GRID_COLUMN_END,
+  P_GRID_AREA,
   P_CUSTOM, /* --name: a custom property, for var() */
   P_COUNT
 };
@@ -276,6 +284,14 @@ int ctui_wm_css_length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
  * unset; var() already substituted), font: the element's font size */
 void ctui_wm_css_box(const char *const *v, float font,
                      const CTUI_WM_CSS_MEDIA *m, CTUI_WM_CSS_BOX *b);
+/* a grid container's columns from the same words: 1 with g filled
+ * (display grid or inline-grid, its columns said, more than one or an
+ * auto-fill / auto-fit repeat), else 0 */
+int ctui_wm_css_grid(const char *const *v, float font,
+                     const CTUI_WM_CSS_MEDIA *m, CTUI_WM_CSS_GRID *g);
+/* a grid item's place from the same words (grid-column, -start, -end,
+ * grid-area): b's col_start, col_end, col_span, col_name */
+void ctui_wm_css_grid_item(const char *const *v, CTUI_WM_CSS_BOX *b);
 /* rows of inline boxes (inline-block, ...) that hold blocks or have a
  * width -- cards, a gallery's pictures with their captions -- as a
  * wrapping flex row of their parent's: the row by its text-align, the
