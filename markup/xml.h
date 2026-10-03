@@ -1,7 +1,7 @@
 #ifndef CTUI_WM_MARKUP_XML_H
 #define CTUI_WM_MARKUP_XML_H
 
-#include "base/json.h"
+#include "base/buf.h"
 
 #include <stddef.h>
 

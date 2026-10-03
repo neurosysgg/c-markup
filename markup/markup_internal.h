@@ -11,7 +11,7 @@
 #include "markup/dom.h"
 #include "markup/markup.h"
 
-#include "base/json.h"
+#include "base/buf.h"
 
 enum {
   MU_DOC,
@@ -234,7 +234,8 @@ typedef struct {
   size_t href_len, src_len, alt_len, align_len, id_len, nm_len, role_len,
       cls_len, equiv_len, content_len, width_len, height_len, title_len,
       direction_len, behavior_len, target_len;
-  int hidden; /* hidden, or aria-hidden="true" */
+  int hidden; /* hidden, aria-hidden="true", or a style of display: none /
+               * visibility: hidden */
 } MU_TAG;
 /* its length, 0 if s doesn't start one */
 size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t);

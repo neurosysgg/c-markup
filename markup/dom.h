@@ -1,7 +1,7 @@
 #ifndef CTUI_WM_MARKUP_DOM_H
 #define CTUI_WM_MARKUP_DOM_H
 
-#include "base/json.h"
+#include "base/buf.h"
 
 #include <stddef.h>
 #include <stdint.h>

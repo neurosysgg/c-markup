@@ -465,6 +465,9 @@ static void test_reader(void) {
       "<p>First paragraph, with commas, and some words to score it.</p>"
       "<aside>an aside</aside><div hidden>hidden</div>"
       "<span aria-hidden=\"true\">icon</span>"
+      "<div style=\"color: red; Display : None\">styled away</div>"
+      "<div style='visibility:hidden'>invisible</div>"
+      "<div style=\"x-display:none\">kept-in</div>"
       "<p>Second <a href=\"x\">paragraph</a>.</p><form><button>Like</button>"
       "</form><div class=\"share-bar\"><a href=/s>share</a></div>"
       "<div role=navigation>prev next</div>"
@@ -480,7 +483,7 @@ static void test_reader(void) {
                    g_page.base, g_page.refresh);
   CTUI_TEST_ASSERT(!strcmp(line(0), "My & post") && strstr(t, "The post") &&
                        strstr(t, "by me") && strstr(t, "First paragraph") &&
-                       strstr(t, "Second paragraph."),
+                       strstr(t, "Second paragraph.") && strstr(t, "kept-in"),
                    "the article, its header (it has a heading) and the title "
                    "as the first heading (the nav's h1 doesn't count):\n%s",
                    t);
@@ -488,8 +491,10 @@ static void test_reader(void) {
       !strstr(t, "Site") && !strstr(t, "Popular") && !strstr(t, "aside") &&
           !strstr(t, "hidden") && !strstr(t, "icon") && !strstr(t, "Like") &&
           !strstr(t, "share") && !strstr(t, "prev") && !strstr(t, "tags") &&
-          !strstr(t, "comment") && !strstr(t, "(c)"),
-      "nav, sidebar, aside, hidden, aria-hidden, form, share, "
+          !strstr(t, "comment") && !strstr(t, "(c)") &&
+          !strstr(t, "styled away") && !strstr(t, "invisible"),
+      "nav, sidebar, aside, hidden, aria-hidden, display: none / "
+      "visibility: hidden in a style, form, share, "
       "role=navigation, footers, comments: gone");
   page(doc, strlen(doc), 0, 60);
   CTUI_TEST_ASSERT(strstr(all_lines(), "Popular") &&

@@ -537,6 +537,41 @@ static int name_char(char c) {
   return isalnum((unsigned char)c) || c == '-' || c == ':' || c == '_';
 }
 
+/* a style attribute's value hides its element: `display: none` or
+ * `visibility: hidden` among its declarations (Wikidot's hidden help
+ * strings, a page's script-shown boxes) */
+static int style_hides(const char *v, size_t n) {
+  static const char *const hides[][2] = {{"display", "none"},
+                                         {"visibility", "hidden"}};
+  for (size_t i = 0; i < n; i++) {
+    if (i && v[i - 1] != ';' && v[i - 1] != ' ' && v[i - 1] != '\t' &&
+        v[i - 1] != '\n') {
+      continue;
+    }
+    for (size_t h = 0; h < sizeof hides / sizeof *hides; h++) {
+      size_t pn = strlen(hides[h][0]), vn = strlen(hides[h][1]);
+      if (n - i < pn || strncasecmp(v + i, hides[h][0], pn)) {
+        continue;
+      }
+      size_t k = i + pn;
+      while (k < n && (v[k] == ' ' || v[k] == '\t' || v[k] == '\n')) {
+        k++;
+      }
+      if (k >= n || v[k++] != ':') {
+        continue;
+      }
+      while (k < n && (v[k] == ' ' || v[k] == '\t' || v[k] == '\n')) {
+        k++;
+      }
+      if (n - k >= vn && !strncasecmp(v + k, hides[h][1], vn) &&
+          (n - k == vn || !name_char(v[k + vn]))) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
   memset(t, 0, sizeof *t);
   if (n < 3 || s[0] != '<') {
@@ -634,6 +669,10 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
     }
     if (alen == 11 && strncasecmp(s + an, "aria-hidden", 11) == 0 &&
         vlen == 4 && strncasecmp(v, "true", 4) == 0) {
+      t->hidden = 1;
+    }
+    if (alen == 5 && strncasecmp(s + an, "style", 5) == 0 &&
+        style_hides(v, vlen)) {
       t->hidden = 1;
     }
 #define MU_ATTR(nm, field)                                                     \
