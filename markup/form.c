@@ -238,13 +238,61 @@ static void urlencode(CTUI_WM_BUF *b, const char *s) {
   }
 }
 
-static void pair(CTUI_WM_BUF *b, const char *name, const char *value) {
-  if (b->len) {
-    ctui_wm_buf_add(b, "&", 1);
+/* how a form's entries are written: urlencoded (a query, a POST's
+ * default), multipart/form-data (between boundary lines) or text/plain */
+enum { ENC_URL, ENC_MULTI, ENC_TEXT };
+
+typedef struct {
+  CTUI_WM_BUF b;
+  int how;
+  char boundary[48];
+} ENC;
+
+/* a multipart name: '"' and line breaks escaped as the HTML spec says */
+static void quoted(CTUI_WM_BUF *b, const char *s) {
+  for (; *s; s++) {
+    if (*s == '"') {
+      ctui_wm_buf_add(b, "%22", 3);
+    } else if (*s == '\r') {
+      ctui_wm_buf_add(b, "%0D", 3);
+    } else if (*s == '\n') {
+      ctui_wm_buf_add(b, "%0A", 3);
+    } else {
+      ctui_wm_buf_add(b, s, 1);
+    }
   }
-  urlencode(b, name);
-  ctui_wm_buf_add(b, "=", 1);
-  urlencode(b, value);
+}
+
+/* an entry; file: a file input's (sent empty: there's no picking one) */
+static void entry(ENC *q, const char *name, const char *value, int file) {
+  CTUI_WM_BUF *b = &q->b;
+  if (q->how == ENC_MULTI) {
+    ctui_wm_buf_printf(b, "--%s\r\nContent-Disposition: form-data; name=\"",
+                       q->boundary);
+    quoted(b, name);
+    ctui_wm_buf_add(b, "\"", 1);
+    if (file) {
+      const char f[] = "; filename=\"\"\r\nContent-Type: "
+                       "application/octet-stream";
+      ctui_wm_buf_add(b, f, sizeof f - 1);
+    }
+    ctui_wm_buf_add(b, "\r\n\r\n", 4);
+    ctui_wm_buf_add(b, value, strlen(value));
+    ctui_wm_buf_add(b, "\r\n", 2);
+  } else if (q->how == ENC_TEXT) {
+    ctui_wm_buf_printf(b, "%s=%s\r\n", name, value);
+  } else if (!file) {
+    if (b->len) {
+      ctui_wm_buf_add(b, "&", 1);
+    }
+    urlencode(b, name);
+    ctui_wm_buf_add(b, "=", 1);
+    urlencode(b, value);
+  }
+}
+
+static void pair(ENC *q, const char *name, const char *value) {
+  entry(q, name, value, 0);
 }
 
 /* a textarea's text now: its value edit, else its content */
@@ -271,8 +319,7 @@ int ctui_wm_markup_select_options(const CTUI_WM_DOM *d, int sel, int *opts,
 }
 
 /* an option's value: its value=, else its text */
-static void option_pair(const CTUI_WM_DOM *d, int o, const char *name,
-                        CTUI_WM_BUF *q) {
+static void option_pair(const CTUI_WM_DOM *d, int o, const char *name, ENC *q) {
   const char *v = ctui_wm_dom_attr(d, o, "value");
   CTUI_WM_BUF t = {0};
   if (!v) {
@@ -285,7 +332,7 @@ static void option_pair(const CTUI_WM_DOM *d, int o, const char *name,
 /* the select's entries: its options chosen (the first one when none is,
  * unless it's multiple) */
 static void select_pairs(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
-                         int e, const char *name, CTUI_WM_BUF *q) {
+                         int e, const char *name, ENC *q) {
   int opts[256];
   int n = ctui_wm_markup_select_options(d, e, opts, 256);
   int multi = ctui_wm_dom_attr(d, e, "multiple") != NULL, any = 0;
@@ -303,8 +350,61 @@ static void select_pairs(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
   }
 }
 
+/* form's entries (sent by submitter, -1 none) onto q */
+static void entries(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
+                    int form, int submitter, ENC *q) {
+  for (int e = 0; (e = ctui_wm_dom_next(d, e, 0, 0)) >= 0;) {
+    if (!owned(d, form, e) || disabled(d, e)) {
+      continue;
+    }
+    const char *name = ctui_wm_dom_attr(d, e, "name");
+    const char *t = type_of(d, e);
+    int image = named(d, e, "input") && !strcmp(t, "image");
+    if (image && e == submitter) {
+      /* where it was clicked: its corner */
+      CTUI_WM_BUF k = {0};
+      ctui_wm_buf_printf(&k, "%s%sx", name ? name : "", name ? "." : "");
+      pair(q, k.s, "0");
+      k.s[k.len - 1] = 'y';
+      pair(q, k.s, "0");
+      free(k.s);
+      continue;
+    }
+    if (!name || !*name) {
+      continue;
+    }
+    if (named(d, e, "select")) {
+      select_pairs(d, st, e, name, q);
+    } else if (named(d, e, "textarea")) {
+      CTUI_WM_BUF a = {0};
+      area_text(d, st, e, &a);
+      pair(q, name, a.s ? a.s : "");
+      free(a.s);
+    } else if (named(d, e, "button") ||
+               (named(d, e, "input") &&
+                (!strcmp(t, "submit") || !strcmp(t, "reset") ||
+                 !strcmp(t, "button") || image))) {
+      /* the button that sent it alone */
+      if (e == submitter && is_submit(d, e)) {
+        const char *v = ctui_wm_dom_attr(d, e, "value");
+        pair(q, name, v ? v : "");
+      }
+    } else if (!strcmp(t, "checkbox") || !strcmp(t, "radio")) {
+      if (attr(d, st, e, "checked")) {
+        const char *v = ctui_wm_dom_attr(d, e, "value");
+        pair(q, name, v ? v : "on");
+      }
+    } else if (!strcmp(t, "file")) {
+      entry(q, name, "", 1);
+    } else {
+      const char *v = attr(d, st, e, "value");
+      pair(q, name, v ? v : "");
+    }
+  }
+}
+
 /* form sent by submitter (-1: by Enter in a field, none): GET / POST
- * with did->url, NONE when there's no form */
+ * with did->url (and a POST's body and type), NONE when there's no form */
 static int submit(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
                   int form, int submitter, CTUI_WM_MARKUP_DID *did) {
   if (form < 0) {
@@ -317,65 +417,51 @@ static int submit(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
       submitter >= 0 ? ctui_wm_dom_attr(d, submitter, "formaction") : NULL;
   action = action ? action : ctui_wm_dom_attr(d, form, "action");
   action = action ? action : "";
-  CTUI_WM_BUF q = {0};
-  for (int e = 0; (e = ctui_wm_dom_next(d, e, 0, 0)) >= 0;) {
-    if (!owned(d, form, e) || disabled(d, e)) {
-      continue;
-    }
-    const char *name = ctui_wm_dom_attr(d, e, "name");
-    const char *t = type_of(d, e);
-    int image = named(d, e, "input") && !strcmp(t, "image");
-    if (image && e == submitter) {
-      /* where it was clicked: its corner */
-      CTUI_WM_BUF k = {0};
-      ctui_wm_buf_printf(&k, "%s%sx", name ? name : "", name ? "." : "");
-      pair(&q, k.s, "0");
-      k.s[k.len - 1] = 'y';
-      pair(&q, k.s, "0");
-      free(k.s);
-      continue;
-    }
-    if (!name || !*name) {
-      continue;
-    }
-    if (named(d, e, "select")) {
-      select_pairs(d, st, e, name, &q);
-    } else if (named(d, e, "textarea")) {
-      CTUI_WM_BUF a = {0};
-      area_text(d, st, e, &a);
-      pair(&q, name, a.s ? a.s : "");
-      free(a.s);
-    } else if (named(d, e, "button") ||
-               (named(d, e, "input") &&
-                (!strcmp(t, "submit") || !strcmp(t, "reset") ||
-                 !strcmp(t, "button") || image))) {
-      /* the button that sent it alone */
-      if (e == submitter && is_submit(d, e)) {
-        const char *v = ctui_wm_dom_attr(d, e, "value");
-        pair(&q, name, v ? v : "");
-      }
-    } else if (!strcmp(t, "checkbox") || !strcmp(t, "radio")) {
-      if (attr(d, st, e, "checked")) {
-        const char *v = ctui_wm_dom_attr(d, e, "value");
-        pair(&q, name, v ? v : "on");
-      }
-    } else if (strcmp(t, "file")) {
-      const char *v = attr(d, st, e, "value");
-      pair(&q, name, v ? v : "");
-    }
-  }
-  /* the action's own query (and fragment) give way to the form's */
-  size_t cut = strcspn(action, "?#");
-  ctui_wm_buf_add(&did->url, action, cut);
+  const char *enc =
+      submitter >= 0 ? ctui_wm_dom_attr(d, submitter, "formenctype") : NULL;
+  enc = enc ? enc : ctui_wm_dom_attr(d, form, "enctype");
   int post = method && !strcasecmp(method, "post");
+  ENC q = {.how = !post || !enc                             ? ENC_URL
+                  : !strcasecmp(enc, "multipart/form-data") ? ENC_MULTI
+                  : !strcasecmp(enc, "text/plain")          ? ENC_TEXT
+                                                            : ENC_URL};
+  entries(d, st, form, submitter, &q);
+  if (q.how == ENC_MULTI) {
+    /* the boundary from what's sent (no randomness: the same form makes
+     * the same body), so it can't be in it */
+    ENC u = {.how = ENC_URL};
+    entries(d, st, form, submitter, &u);
+    unsigned long long h = 0xcbf29ce484222325ULL;
+    for (size_t i = 0; i < u.b.len; i++) {
+      h = (h ^ (unsigned char)u.b.s[i]) * 0x100000001b3ULL;
+    }
+    free(u.b.s);
+    free(q.b.s);
+    q.b = (CTUI_WM_BUF){0};
+    snprintf(q.boundary, sizeof q.boundary, "----ctui-web-%016llx", h);
+    entries(d, st, form, submitter, &q);
+    ctui_wm_buf_printf(&q.b, "--%s--\r\n", q.boundary);
+  }
+  /* a GET's query is the form's, the action's own (and its fragment)
+   * give way; a POST keeps the action's query */
+  size_t cut = strcspn(action, post ? "#" : "?#");
+  ctui_wm_buf_add(&did->url, action, cut);
   if (!post) {
     ctui_wm_buf_add(&did->url, "?", 1);
-    if (q.len) {
-      ctui_wm_buf_add(&did->url, q.s, q.len);
+    if (q.b.len) {
+      ctui_wm_buf_add(&did->url, q.b.s, q.b.len);
     }
+    free(q.b.s);
+  } else {
+    did->body = q.b;
+    ctui_wm_buf_add(&did->body, "", 0);
+    snprintf(did->type, sizeof did->type, "%s%s",
+             q.how == ENC_MULTI  ? "multipart/form-data; boundary="
+             : q.how == ENC_TEXT ? "text/plain; charset=UTF-8"
+                                 : "application/x-www-form-urlencoded",
+             q.how == ENC_MULTI ? q.boundary : "");
   }
   ctui_wm_buf_add(&did->url, "", 0);
-  free(q.s);
   return post ? CTUI_WM_MARKUP_DO_POST : CTUI_WM_MARKUP_DO_GET;
 }
 

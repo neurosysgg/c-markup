@@ -2193,12 +2193,18 @@ static int ctl_link(const char *id) {
   return -1;
 }
 
+/* a POST's body and type, the last ctl_do() */
+static char g_body[512], g_type[96];
+
 /* control id followed: what it did, the URL (GET / POST) into url */
 static int ctl_do(const char *id, char *url, size_t cap) {
   CTUI_WM_MARKUP_DID did = {0};
   int r = ctui_wm_markup_control_do(g_fm, ctl_link(id), &g_fs, &did);
   snprintf(url, cap, "%s", did.url.s ? did.url.s : "");
+  snprintf(g_body, sizeof g_body, "%s", did.body.s ? did.body.s : "");
+  snprintf(g_type, sizeof g_type, "%s", did.type);
   free(did.url.s);
+  free(did.body.s);
   return r;
 }
 
@@ -2333,8 +2339,10 @@ static void test_forms(void) {
                        CTUI_WM_MARKUP_DO_CHANGED,
                    "one of two, no button: not sent");
   CTUI_TEST_ASSERT(ctl_do("ps", url, sizeof url) == CTUI_WM_MARKUP_DO_POST &&
-                       !strcmp(url, "/login"),
-                   "POST: not sent, its action said (%s)", url);
+                       !strcmp(url, "/login") &&
+                       !strcmp(g_type, "application/x-www-form-urlencoded"),
+                   "POST: its action, its body urlencoded (%s %s %s)", url,
+                   g_body, g_type);
   CTUI_TEST_ASSERT(ctl_do("im", url, sizeof url) == CTUI_WM_MARKUP_DO_GET &&
                        !strcmp(url, "/x?pic.x=0&pic.y=0"),
                    "an image button: where it was clicked (%s)", url);

@@ -178,13 +178,19 @@ enum {
                              * the one picked ctui_wm_markup_control_pick() */
   CTUI_WM_MARKUP_DO_GET,    /* a form sent: go to did->url (as written,
                              * relative to the page; its query the form's) */
-  CTUI_WM_MARKUP_DO_POST,   /* a form sent by POST: not done (did->url
-                             * its action) */
+  CTUI_WM_MARKUP_DO_POST,   /* a form sent by POST: did->url its action
+                             * (its query kept), did->body what to send,
+                             * did->type its Content-Type */
 };
 
 typedef struct {
   int node;        /* the control it acted on (a label's: its control) */
   CTUI_WM_BUF url; /* GET / POST's (the caller frees url.s) */
+  /* POST's: the form's entries as its enctype says -- urlencoded,
+   * multipart/form-data (a file input sent empty), text/plain -- in
+   * UTF-8 (the caller frees body.s) */
+  CTUI_WM_BUF body;
+  char type[96];
 } CTUI_WM_MARKUP_DID;
 
 /* control link followed (a click, Enter) in m, a page parsed with state:

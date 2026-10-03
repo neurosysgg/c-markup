@@ -96,7 +96,11 @@ static CTUI_WM_MARKUP *work(CTUI_WM_MARKUP *m, const char *buf, size_t n,
     FUZZ_CHECK((r != CTUI_WM_MARKUP_DO_GET && r != CTUI_WM_MARKUP_DO_POST) ||
                    (did.url.s && strlen(did.url.s) == did.url.len),
                "a form sent without its URL");
+    FUZZ_CHECK(r != CTUI_WM_MARKUP_DO_POST ||
+                   (did.type[0] && (!did.body.len || did.body.s)),
+               "a POST without its type or body");
     free(did.url.s);
+    free(did.body.s);
   }
   ctui_wm_markup_lines_free(&l);
   CTUI_WM_MARKUP *again = ctui_wm_markup_page_as(buf, n, 0, NULL, NULL, st);
