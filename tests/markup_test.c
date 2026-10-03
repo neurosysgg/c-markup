@@ -1572,6 +1572,39 @@ static void test_list_items_in_a_row(void) {
                    line(0));
 }
 
+/* pictures at their own size in the screen's cells (set_cell()): a 320
+ * x 160 px one is 40 x 10 cells of 8 x 16, 32 x 8 of 10 x 21; a
+ * percentage stays the column's share; the CSS's own cells unchanged */
+static void test_cell_size(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  const char *page = "<p><img src=a.png width=320 height=160 alt=a></p>"
+                     "<p><img src=b.png width=50% height=32 alt=b></p>"
+                     "<div style=\"width:160px;border:1px solid\">box</div>";
+  int at8[3][2] = {{0}}, at10[3][2] = {{0}};
+  for (int k = 0; k < 2; k++) {
+    ctui_wm_markup_set_cell(k ? 10 : 8, k ? 21 : 16);
+    html_as(page, 60, F);
+    int (*at)[2] = k ? at10 : at8;
+    for (int i = 0; i < 3; i++) {
+      const CTUI_WM_MARKUP_FRAME *f =
+          i < 2 ? frame_of(CTUI_WM_MARKUP_FRAME_IMAGE, i)
+                : frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+      at[i][0] = f ? f->cols : -1;
+      at[i][1] = f ? f->last - f->first + 1 : -1;
+    }
+  }
+  ctui_wm_markup_set_cell(0, 0);
+  CTUI_TEST_ASSERT(at8[0][0] == 40 && at8[0][1] == 10 && at10[0][0] == 32 &&
+                       at10[0][1] == 8,
+                   "320 x 160 px: %d x %d cells of 8 x 16, %d x %d of 10 x 21",
+                   at8[0][0], at8[0][1], at10[0][0], at10[0][1]);
+  CTUI_TEST_ASSERT(at8[1][0] == 30 && at10[1][0] == 30 && at8[1][1] == 2,
+                   "50%%: half the column either way (%d, %d)", at8[1][0],
+                   at10[1][0]);
+  CTUI_TEST_ASSERT(at8[2][0] > 0 && at8[2][0] == at10[2][0],
+                   "a CSS box keeps its cells (%d, %d)", at8[2][0], at10[2][0]);
+}
+
 /* n5: a page's pictures where frames are drawn -- boxes of cells their
  * size (8 x 16 px a cell), inline a line high, on lines of their own
  * taller; their alt text in a box while the size isn't known; spacers
@@ -2947,6 +2980,7 @@ int main(void) {
   test_n5();
   test_iframes();
   test_list_items_in_a_row();
+  test_cell_size();
   test_blocks();
   test_lists();
   test_quotes();

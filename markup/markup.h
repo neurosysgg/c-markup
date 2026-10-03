@@ -44,6 +44,11 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m);
  * big (8 x 16 px a cell; 0 = 80 x 25), its paper dark or not. For the
  * documents parsed from then on (the whole program's: one terminal). */
 void ctui_wm_markup_set_viewport(int cols, int rows, int dark);
+/* a cell's size in px on screen (0: 8 x 16): pictures are laid out at
+ * their own size in it -- 320 px wide, 32 columns of 10 px -- while the
+ * page's CSS keeps its 8 x 16 px a cell. For the layouts from then on
+ * (the whole program's: one terminal) */
+void ctui_wm_markup_set_cell(int cw, int ch);
 /* the media pages are styled for (what set_viewport() made of it) */
 CTUI_WM_CSS_MEDIA ctui_wm_markup_media(void);
 
@@ -71,7 +76,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
 
 /* a picture in a page (an <img>): where frames are drawn
  * (CTUI_WM_MARKUP_LAYOUT_FRAMES) laid out as a box of cells its size
- * (CTUI_WM_MARKUP_FRAME_IMAGE), 8 x 16 px a cell, no wider than its
+ * (CTUI_WM_MARKUP_FRAME_IMAGE), a cell set_cell()'s px, no wider than its
  * column; elsewhere its alt text, "[a cat]" */
 typedef struct {
   char *src; /* as written */

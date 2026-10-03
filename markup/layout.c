@@ -440,14 +440,23 @@ static void seg_add(WRAP *w, const MU_SPAN *sp, const char *s, size_t n,
 /* the most lines a picture takes */
 #define IMG_ROWS 200
 
-/* picture im's box at width, 8 x 16 px a cell: 1 with *cols x *rows, 0
- * when its size isn't known (its alt text then, in a box of its own),
+/* a cell on screen, px (set_cell()) */
+static int g_cw = 8, g_ch = 16;
+
+void ctui_wm_markup_set_cell(int cw, int ch) {
+  int ok = cw > 0 && ch > 0 && cw < 256 && ch < 512;
+  g_cw = ok ? cw : 8;
+  g_ch = ok ? ch : 16;
+}
+
+/* picture im's box at width, a cell g_cw x g_ch px: 1 with *cols x *rows,
+ * 0 when its size isn't known (its alt text then, in a box of its own),
  * -1 when there's nothing to see (a spacer, a tracking pixel) */
 static int img_cells(const CTUI_WM_MARKUP_IMAGE *im, int width, int *cols,
                      int *rows) {
   long w = im->pct ? 0 : im->w, h = im->h;
   if (im->pct && im->w > 0 && !MEASURING(width)) {
-    w = (long)im->w * width * 8 / 100;
+    w = (long)im->w * width * g_cw / 100;
   }
   if (w > 0 && h > 0) {
     /* the page's own */
@@ -465,12 +474,12 @@ static int img_cells(const CTUI_WM_MARKUP_IMAGE *im, int width, int *cols,
   if (w <= 0 || h <= 0) {
     return 0;
   }
-  if (h > 16 && h <= 24 && !im->iframe) {
+  if (h > g_ch && h <= g_ch * 3 / 2 && !im->iframe) {
     /* an icon, a badge: a line high, in the line */
-    w = w * 16 / h;
-    h = 16;
+    w = w * g_ch / h;
+    h = g_ch;
   }
-  long c = (w + 4) / 8, r = (h + 8) / 16;
+  long c = (w + g_cw / 2) / g_cw, r = (h + g_ch / 2) / g_ch;
   c = c < 1 ? 1 : c;
   r = r < 1 ? 1 : r;
   if (c > width) {
