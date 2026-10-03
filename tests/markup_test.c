@@ -1551,6 +1551,27 @@ static void test_iframes(void) {
   ctui_wm_markup_free(m);
 }
 
+/* a list's items as a flex row's (GitHub's pinned cards: <ol
+ * class=d-flex><li class=col-6><div class=Box>): an item's width counts
+ * once, as the row's -- not again inside it for the box it holds */
+static void test_list_items_in_a_row(void) {
+  html("<ol style=\"display:flex;flex-wrap:wrap;list-style:none\">"
+       "<li style=\"width:50%\"><div style=\"border:1px solid\">"
+       "<p>The official source code repository for the calibre ebook "
+       "manager</p></div></li><li style=\"width:50%\"><p>second</p></li>"
+       "</ol>",
+       80);
+  int half = 0, second = 0;
+  for (int i = 0; i < g_l.nlines; i++) {
+    /* 36 columns: more than a quarter of 80 holds */
+    half |= strstr(line(i), "The official source code repository") != NULL;
+    second |= strstr(line(i), "second") != NULL;
+  }
+  CTUI_TEST_ASSERT(half && second,
+                   "the card's text takes its half, not a quarter: '%s'",
+                   line(0));
+}
+
 /* n5: a page's pictures where frames are drawn -- boxes of cells their
  * size (8 x 16 px a cell), inline a line high, on lines of their own
  * taller; their alt text in a box while the size isn't known; spacers
@@ -2925,6 +2946,7 @@ int main(void) {
   test_link_titles();
   test_n5();
   test_iframes();
+  test_list_items_in_a_row();
   test_blocks();
   test_lists();
   test_quotes();

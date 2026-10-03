@@ -357,9 +357,14 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   int w = avail;
   /* a flex row's item is as wide as the row made it, a float as the
    * blocks beside it did (kids()) */
-  int item = (n->parent && n->parent->boxed &&
-              (n->parent->box.flow == CTUI_WM_CSS_FLEX_ROW ||
-               n->parent->box.flow == CTUI_WM_CSS_GRID_FLOW)) ||
+  /* (an <li>'s box is inside its item: the item is the row's) */
+  const MU_NODE *up = n->parent;
+  if (up && up->type == MU_ITEM && ctui_wm_markup_item_box(up) == n) {
+    up = up->parent;
+  }
+  int item = (up && up->boxed &&
+              (up->box.flow == CTUI_WM_CSS_FLEX_ROW ||
+               up->box.flow == CTUI_WM_CSS_GRID_FLOW)) ||
              b->floated;
   int sw = item ? -1 : size_in(&b->width, width);
   int mx = item ? -1 : size_in(&b->max_width, width);
