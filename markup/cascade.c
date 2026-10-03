@@ -724,10 +724,13 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
                (kw(v[P_POSITION], "absolute") || kw(v[P_POSITION], "fixed"));
   float x;
   CSS_TOK t;
-  if (placed && ((v[P_LEFT] && first(v[P_LEFT], &t) &&
-                  ctui_wm_css_length(&t, st->size, m, &x) && x <= -500) ||
-                 (v[P_TOP] && first(v[P_TOP], &t) &&
-                  ctui_wm_css_length(&t, st->size, m, &x) && x <= -500))) {
+  /* left: -9999px; top: calc(20em * -1) (MDN's skip links): a dozen
+   * lines up is out of sight above the page */
+  if (placed &&
+      ((v[P_LEFT] && ctui_wm_css_length_of(v[P_LEFT], st->size, m, &x) &&
+        x <= -500) ||
+       (v[P_TOP] && ctui_wm_css_length_of(v[P_TOP], st->size, m, &x) &&
+        x <= -200))) {
     st->gone = 1;
   }
   if (placed && v[P_CLIP] && strstr(v[P_CLIP], "rect")) {
@@ -770,8 +773,8 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   if (v[P_OPACITY] && first(v[P_OPACITY], &t) == CSS_NUMBER && t.num <= 0) {
     st->gone = 1;
   }
-  if (v[P_TEXT_INDENT] && first(v[P_TEXT_INDENT], &t) &&
-      ctui_wm_css_length(&t, st->size, m, &x) && x <= -500) {
+  if (v[P_TEXT_INDENT] &&
+      ctui_wm_css_length_of(v[P_TEXT_INDENT], st->size, m, &x) && x <= -500) {
     st->gone = 1;
   }
   /* the box; a flex or grid container's children are blocks */
@@ -1463,7 +1466,10 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     say(out, "  border: %d %d %d %d px\n", b->border_px[0], b->border_px[1],
         b->border_px[2], b->border_px[3]);
   }
-  if (b->width.v >= 0) {
+  if (b->width.v >= 0 && b->width.pct && b->width.off) {
+    say(out, "  width: calc(%d%% %c %dpx)\n", b->width.v,
+        b->width.off < 0 ? '-' : '+', abs(b->width.off) * 8);
+  } else if (b->width.v >= 0) {
     say(out, "  width: %d%s\n", b->width.pct ? b->width.v : b->width.v * 8,
         b->width.pct ? "%" : "px");
   }

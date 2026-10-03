@@ -265,6 +265,7 @@ enum {                              /* a grid track's end (CTUI_WM_CSS_TRACK) */
  * share, minmax(0, 1fr) 0 and a share */
 typedef struct {
   int16_t lo, hi;
+  int16_t lo_off, hi_off;   /* a percentage's columns more (a calc()) */
   uint8_t lo_kind, hi_kind; /* CTUI_WM_CSS_TRACK_* */
 } CTUI_WM_CSS_TRACK;
 
@@ -293,9 +294,10 @@ typedef struct {
 /* a grid line's or area's name as kept (FNV-1a; never 0) */
 uint32_t ctui_wm_css_name_hash(const char *s);
 
-/* a width: cells, or a percentage of the containing block's; -1 none */
+/* a width: cells, or a percentage of the containing block's and off
+ * cells more (calc(100% - 2rem): 100, -4); -1 none */
 typedef struct {
-  int16_t v;
+  int16_t v, off;
   uint8_t pct;
 } CTUI_WM_CSS_SIZE;
 

@@ -156,13 +156,20 @@ static void memo_put(MU_MEMO *mm, const MU_NODE *n, int w) {
 
 /* --- CSS boxes (w2) --- */
 
+/* a percentage size z of width in columns (its off columns more) */
+static int pct_in(const CTUI_WM_CSS_SIZE *z, int width) {
+  int c = (int)((long)width * z->v / 100) + z->off;
+  return c > 0 ? c : 0;
+}
+
 /* the size z of a box in width columns (-1: none; a percentage of a
  * width being measured is none too) */
 static int size_in(const CTUI_WM_CSS_SIZE *z, int width) {
-  if (z->v < 0 || (z->pct && (z->v >= 100 || MEASURING(width)))) {
+  if (z->v < 0 ||
+      (z->pct && ((z->v >= 100 && z->off >= 0) || MEASURING(width)))) {
     return -1;
   }
-  return z->pct ? (int)((long)width * z->v / 100) : z->v;
+  return z->pct ? pct_in(z, width) : z->v;
 }
 
 /* a flex item's size z in width columns: as size_in(), but 100% is the
@@ -171,7 +178,7 @@ static int basis_in(const CTUI_WM_CSS_SIZE *z, int width) {
   if (z->v < 0 || (z->pct && MEASURING(width))) {
     return -1;
   }
-  return z->pct ? (int)((long)width * z->v / 100) : z->v;
+  return z->pct ? pct_in(z, width) : z->v;
 }
 
 /* the last line's white space at its end gone (the layout's own: padding

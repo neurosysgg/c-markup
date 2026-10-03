@@ -2744,6 +2744,29 @@ static void test_grid(void) {
       20);
   CTUI_TEST_ASSERT(lines_are((const char *[]){"        a b", NULL}),
                    "justify-content: narrower columns centred");
+  html(
+      "<style>.L{display:grid;--w:80px;grid-template-columns:auto 0 minmax(0,calc(100% - var(--w) - 16px));gap:16px}.s{width:var(--w)}.m{grid-column:2/span 2}</style><div class=L><div class=s>A sidebar of a few words</div><div class=m>Main text beside it</div></div>",
+      40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"A sidebar   Main text beside it", "of a few",
+                                 "words", NULL}),
+      "GitHub's Layout: an auto column as wide as its item's width, the "
+      "main one calc(100%% - the sidebar - the gap)");
+  html(
+      "<style>.g{display:grid;grid-template-columns:64px 1fr}.w{width:200px}</style><div class=g><div class=w>left side</div><div>right</div></div>",
+      40);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"left     right", "side", NULL}),
+                   "a fixed column keeps its width, its item's own aside");
+}
+
+/* calc() in a box's sizes: a percentage less px */
+static void test_calc(void) {
+  html(
+      "<style>.r{display:flex}.a{flex:none;width:calc(100% - 80px)}</style><div class=r><div class=a>one two three four five six</div><div>side</div></div>",
+      30);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"one two three four   side",
+                                              "five six", NULL}),
+                   "width: calc(100%% - 80px) in a row of 30: 20 columns");
 }
 
 int main(void) {
@@ -2752,6 +2775,7 @@ int main(void) {
   test_valign();
   test_inline_blocks();
   test_grid();
+  test_calc();
   test_table_spans();
   test_forms();
   test_marker();

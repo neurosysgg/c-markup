@@ -510,6 +510,14 @@ static void test_cascade(void) {
   s = styled(page, ".sr-only { position: absolute; left: -9999px }", 640,
              ".sr-only");
   CTUI_TEST_ASSERT(s->gone, "off-screen text gone");
+  s = styled(page,
+             ".sr-only { --o: 20em; position: absolute;"
+             " top: calc(var(--o) * -1) }",
+             640, ".sr-only");
+  CTUI_TEST_ASSERT(s->gone, "moved up by a calc(): gone (MDN's skip links)");
+  s = styled(page, ".sr-only { position: absolute; top: calc(-1em + 2px) }",
+             640, ".sr-only");
+  CTUI_TEST_ASSERT(!s->gone, "a little way up: shown");
   s = styled(page, ".sr-only { clip-path: inset(50%) }", 640, ".sr-only");
   CTUI_TEST_ASSERT(s->gone, "clipped to nothing: gone");
   s = styled(page, ".sr-only { max-height: 0; overflow: hidden }", 640,
@@ -1194,6 +1202,59 @@ static const CTUI_WM_CSS_GRID *grid_of(const CTUI_WM_CSS_BOX *b) {
              : NULL;
 }
 
+/* calc(), min(), max(), clamp() in lengths: px, a percentage and px
+ * more, numbers only as factors */
+static void test_calc(void) {
+  const char *page = "<div id=a><p id=b>x</p></div>";
+  const CTUI_WM_CSS_BOX *b = boxed(
+      page, "#a { width: calc(100% - 2rem); max-width: calc(600px + 2 * 1em) }",
+      "#a");
+  CTUI_TEST_ASSERT(b->width.v == 100 && b->width.pct && b->width.off == -4 &&
+                       b->max_width.v == 79 && !b->max_width.pct,
+                   "widths: 100%% less 4 columns, 632 px (%d %d %d)",
+                   b->width.v, b->width.off, b->max_width.v);
+  b = boxed(page,
+            "#a { padding: calc(8px * 2) 0; margin-left: calc((20px - 4px) / "
+            "2) }",
+            "#a");
+  CTUI_TEST_ASSERT(b->pad[0] == 1 && b->pad[3] == 0 && b->margin[3] == 1,
+                   "sides: products, quotients, brackets (%d %d %d)", b->pad[0],
+                   b->pad[3], b->margin[3]);
+  b = boxed(page, "#a { width: min(100%, 400px) }", "#a");
+  CTUI_TEST_ASSERT(b->width.v == 50 && !b->width.pct,
+                   "min(100%%, 400px) at 640 px: 400 px");
+  b = boxed(page, "#a { width: max(50%, 200px) }", "#a");
+  CTUI_TEST_ASSERT(b->width.v == 50 && b->width.pct && !b->width.off,
+                   "max(50%%, 200px) at 640 px: 50%%");
+  b = boxed(page, "#a { width: clamp(10px, 50%, 200px) }", "#a");
+  CTUI_TEST_ASSERT(b->width.v == 25 && !b->width.pct,
+                   "clamp(10px, 50%%, 200px) at 640 px: 200 px");
+  const char *bad[] = {"calc(10px * 2px)", "calc(2)",          "calc(1px + 2)",
+                       "calc(10px / 0)",   "calc(10px / 2px)", "calc(1px +2px)",
+                       "calc(10px",        "calc()",           "foo(10px)",
+                       "min(1px, 2)"};
+  for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+    char css[64];
+    snprintf(css, sizeof css, "#a { width: %s }", bad[i]);
+    b = boxed(page, css, "#a");
+    CTUI_TEST_ASSERT(b->width.v < 0, "%s: unread", bad[i]);
+  }
+  const CTUI_WM_CSS_GRID *g =
+      grid_of(boxed(page,
+                    "#a { display: grid; grid-template-columns: auto 0 "
+                    "minmax(0, calc(100% - 296px - 24px)) }",
+                    "#a"));
+  CTUI_TEST_ASSERT(g && g->n == 3 && g->t[2].hi_kind == CTUI_WM_CSS_TRACK_PCT &&
+                       g->t[2].hi == 100 && g->t[2].hi_off == -40,
+                   "a track's calc(): 100%% less 40 columns (GitHub's Layout)");
+  g = grid_of(
+      boxed(page, "#a { display: grid; grid-template-columns: calc(10em) 1fr }",
+            "#a"));
+  CTUI_TEST_ASSERT(g && g->n == 2 && g->t[0].lo == 20 &&
+                       g->t[0].lo_kind == CTUI_WM_CSS_TRACK_CELLS,
+                   "calc(10em) a track of 20 columns");
+}
+
 static void test_grid(void) {
   const char *page = "<div id=a><p id=b>x</p><p id=c>y</p></div>";
   const CTUI_WM_CSS_BOX *b = boxed(
@@ -1304,6 +1365,7 @@ int main(void) {
   test_counters();
   test_box();
   test_n4();
+  test_calc();
   test_grid();
   ctui_wm_dom_free(g_d);
   return ctui_test_summary();

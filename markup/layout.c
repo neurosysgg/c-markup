@@ -1363,7 +1363,9 @@ static int float_start(const MU_LAY *L, const MU_NODE *k, int width,
   const CTUI_WM_CSS_SIZE *z[] = {&b->width, &b->max_width};
   for (int i = 0; i < 2; i++) {
     if (z[i]->v >= 0) {
-      int c = z[i]->pct ? (int)((long)width * z[i]->v / 100) : z[i]->v;
+      int c =
+          z[i]->pct ? (int)((long)width * z[i]->v / 100) + z[i]->off : z[i]->v;
+      c = c > 0 ? c : 0;
       cols = cols < 0 || c < cols ? c : cols;
     }
   }

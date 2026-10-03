@@ -280,6 +280,23 @@ int ctui_wm_css_media_match(const char *s, size_t n,
  * it's one we read */
 int ctui_wm_css_length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
                        float *out);
+
+/* a calc()'s value: a length, px plus pct percent of what the property's
+ * percentages are of; or a plain number (num, in px) */
+typedef struct {
+  double px, pct;
+  int num;
+} CSS_CALC;
+
+/* calc() / min() / max() / clamp() named name, lx just past its '(': 1
+ * with *out, its ')' taken (a percentage in min() / max() is compared as
+ * one of the viewport's width); 0 for any other name or what isn't read */
+int ctui_wm_css_calc(CSS_LEX *lx, const char *name, float font,
+                     const CTUI_WM_CSS_MEDIA *m, CSS_CALC *out);
+/* a value's first word as a length in px, a calc() of px only too: 1 if
+ * read */
+int ctui_wm_css_length_of(const char *s, float font, const CTUI_WM_CSS_MEDIA *m,
+                          float *out);
 /* the box from the words its properties won (v: P_COUNT values, NULL
  * unset; var() already substituted), font: the element's font size */
 void ctui_wm_css_box(const char *const *v, float font,

@@ -574,7 +574,7 @@ static const char *const table_parts[] = {
     "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", NULL};
 
 static int limits(const CTUI_WM_CSS_SIZE *z) {
-  return z->v >= 0 && !(z->pct && z->v >= 100);
+  return z->v >= 0 && !(z->pct && z->v >= 100 && z->off >= 0);
 }
 
 /* a box that shows something of its own in the terminal: columns of

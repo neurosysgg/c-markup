@@ -3,6 +3,7 @@
 
 #include "markup/css_internal.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -44,6 +45,181 @@ int ctui_wm_css_length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
   return 1;
 }
 
+/* --- calc() and its kin: a length as px plus a percentage, or a number
+ * --- */
+
+typedef struct {
+  CSS_LEX *lx;
+  float font;
+  const CTUI_WM_CSS_MEDIA *m;
+} CALC;
+
+static int calc_tok(CALC *q, CSS_TOK *t) {
+  ctui_wm_css_skip_ws(q->lx);
+  return ctui_wm_css_lex(q->lx, t);
+}
+
+static int calc_peek(CALC *q, CSS_TOK *t) {
+  ctui_wm_css_skip_ws(q->lx);
+  return ctui_wm_css_peek(q->lx, t);
+}
+
+static int calc_sum(CALC *q, CSS_CALC *v, int depth);
+
+/* v's size for min() / max(): a percentage taken of the viewport (what
+ * it's of isn't known here) */
+static double calc_size(const CALC *q, const CSS_CALC *v) {
+  return v->px + v->pct * q->m->width / 100;
+}
+
+/* a calc()-like function's arguments after its '(' (calc, min, max,
+ * clamp), the ')' taken: 1 with *v */
+static int calc_fn(CALC *q, const char *name, CSS_CALC *v, int depth) {
+  CSS_CALC a[3];
+  int n = 0, calc = !strcasecmp(name, "calc");
+  CSS_TOK t;
+  for (;;) {
+    if (n == 3 || !calc_sum(q, &a[n], depth + 1) ||
+        (n > 0 && a[n].num != a[0].num)) {
+      return 0;
+    }
+    n++;
+    int type = calc_tok(q, &t);
+    if (type == CSS_RPAREN) {
+      break;
+    }
+    if (type != CSS_COMMA || calc) {
+      return 0;
+    }
+  }
+  if (calc) {
+    *v = a[0];
+  } else if (!strcasecmp(name, "min") || !strcasecmp(name, "max")) {
+    int mx = !strcasecmp(name, "max");
+    *v = a[0];
+    for (int i = 1; i < n; i++) {
+      double d = calc_size(q, &a[i]) - calc_size(q, v);
+      *v = (mx ? d > 0 : d < 0) ? a[i] : *v;
+    }
+  } else if (!strcasecmp(name, "clamp") && n == 3) {
+    /* max(lo, min(v, hi)) */
+    *v = calc_size(q, &a[1]) > calc_size(q, &a[2]) ? a[2] : a[1];
+    *v = calc_size(q, &a[0]) > calc_size(q, v) ? a[0] : *v;
+  } else {
+    return 0;
+  }
+  return 1;
+}
+
+/* a number, a length, a percentage, ( ... ) or a calc()-like function */
+static int calc_one(CALC *q, CSS_CALC *v, int depth) {
+  CSS_TOK t;
+  int type = calc_tok(q, &t);
+  float px;
+  *v = (CSS_CALC){0};
+  if (depth > 16) {
+    return 0;
+  }
+  if (type == CSS_NUMBER) {
+    *v = (CSS_CALC){.px = t.num, .num = 1};
+    return 1;
+  }
+  if (type == CSS_PERCENT) {
+    v->pct = t.num;
+    return 1;
+  }
+  if (type == CSS_LPAREN) {
+    return calc_sum(q, v, depth + 1) && calc_tok(q, &t) == CSS_RPAREN;
+  }
+  if (type == CSS_FUNCTION) {
+    char name[16];
+    snprintf(name, sizeof name, "%s", t.v);
+    return calc_fn(q, name, v, depth + 1);
+  }
+  if (type == CSS_DIMENSION && ctui_wm_css_length(&t, q->font, q->m, &px)) {
+    v->px = px;
+    return 1;
+  }
+  return 0;
+}
+
+/* products and quotients (one side a number; a number divides) */
+static int calc_prod(CALC *q, CSS_CALC *v, int depth) {
+  if (!calc_one(q, v, depth)) {
+    return 0;
+  }
+  CSS_TOK t;
+  while (calc_peek(q, &t) == CSS_DELIM && (t.delim == '*' || t.delim == '/')) {
+    calc_tok(q, &t);
+    CSS_CALC w;
+    if (!calc_one(q, &w, depth) || (!v->num && !w.num) ||
+        (t.delim == '/' && (!w.num || w.px == 0))) {
+      return 0;
+    }
+    if (t.delim == '/') {
+      v->px /= w.px;
+      v->pct /= w.px;
+    } else if (v->num) {
+      /* a number times w: w scaled */
+      double k = v->px;
+      *v = w;
+      v->px *= k;
+      v->pct *= k;
+    } else {
+      v->px *= w.px;
+      v->pct *= w.px;
+    }
+  }
+  return 1;
+}
+
+/* sums and differences (of numbers, or of lengths) */
+static int calc_sum(CALC *q, CSS_CALC *v, int depth) {
+  if (!calc_prod(q, v, depth)) {
+    return 0;
+  }
+  CSS_TOK t;
+  while (calc_peek(q, &t) == CSS_DELIM && (t.delim == '+' || t.delim == '-')) {
+    calc_tok(q, &t);
+    CSS_CALC w;
+    if (!calc_prod(q, &w, depth) || w.num != v->num) {
+      return 0;
+    }
+    double s = t.delim == '+' ? 1 : -1;
+    v->px += s * w.px;
+    v->pct += s * w.pct;
+  }
+  return 1;
+}
+
+int ctui_wm_css_calc(CSS_LEX *lx, const char *name, float font,
+                     const CTUI_WM_CSS_MEDIA *m, CSS_CALC *out) {
+  CALC q = {.lx = lx, .font = font, .m = m};
+  if (strcasecmp(name, "calc") && strcasecmp(name, "min") &&
+      strcasecmp(name, "max") && strcasecmp(name, "clamp")) {
+    return 0;
+  }
+  return calc_fn(&q, name, out, 0) && isfinite(out->px) && isfinite(out->pct);
+}
+
+int ctui_wm_css_length_of(const char *s, float font, const CTUI_WM_CSS_MEDIA *m,
+                          float *out) {
+  CSS_LEX lx = {.s = s, .n = strlen(s)};
+  CSS_TOK t;
+  ctui_wm_css_skip_ws(&lx);
+  if (ctui_wm_css_lex(&lx, &t) != CSS_FUNCTION) {
+    return ctui_wm_css_length(&t, font, m, out);
+  }
+  char name[16];
+  snprintf(name, sizeof name, "%s", t.v);
+  CSS_CALC v;
+  if (!ctui_wm_css_calc(&lx, name, font, m, &v) || v.num || v.pct != 0) {
+    return 0;
+  }
+  *out = (float)v.px;
+  return 1;
+}
+
 /* px as columns (h) or lines */
 static int16_t cells(float px, int h) {
   float unit = h ? 8 : 16;
@@ -57,20 +233,48 @@ typedef struct {
   const CTUI_WM_CSS_MEDIA *m;
 } CX;
 
-/* one value of a side or a size: 1 if read -- *px, or *is_auto for
- * auto, *pct for a percentage (in *px) */
-static int one(const CX *c, const CSS_TOK *t, float *px, int *pct,
-               int *is_auto) {
+/* a percentage kept to 0-1000 */
+static float pct_of(double v) {
+  return (float)(v < 0 ? 0 : v > 1000 ? 1000 : v);
+}
+
+/* one value of a side or a size at t (lx after it: a calc()'s arguments
+ * taken): 1 if read -- *px, or *is_auto for auto, *pct for a percentage
+ * (in *px; calc(100% - 2rem)'s px in *off, 0 without one) */
+static int one(const CX *c, CSS_LEX *lx, const CSS_TOK *t, float *px, int *pct,
+               int *is_auto, float *off) {
   *pct = 0;
   *is_auto = 0;
   *px = 0;
+  if (off) {
+    *off = 0;
+  }
   if (t->type == CSS_IDENT && !strcasecmp(t->v, "auto")) {
     *is_auto = 1;
     return 1;
   }
   if (t->type == CSS_PERCENT) {
     *pct = 1;
-    *px = (float)(t->num < 0 ? 0 : t->num > 1000 ? 1000 : t->num);
+    *px = pct_of(t->num);
+    return 1;
+  }
+  if (t->type == CSS_FUNCTION) {
+    char name[16];
+    snprintf(name, sizeof name, "%s", t->v);
+    CSS_CALC v;
+    if (!ctui_wm_css_calc(lx, name, c->font, c->m, &v) ||
+        (v.num && v.px != 0)) {
+      return 0;
+    }
+    if (v.pct == 0) {
+      *px = (float)v.px;
+    } else {
+      *pct = 1;
+      *px = pct_of(v.pct);
+      if (off) {
+        *off = (float)v.px;
+      }
+    }
     return 1;
   }
   return ctui_wm_css_length(t, c->font, c->m, px);
@@ -93,7 +297,7 @@ static void sides(const CX *c, const char *s, int16_t *out, uint8_t *autos) {
       continue;
     }
     int pct, is_auto;
-    if (!one(c, &t, &v[n], &pct, &is_auto)) {
+    if (!one(c, &lx, &t, &v[n], &pct, &is_auto, NULL)) {
       return; /* calc(), a keyword: the whole value unread */
     }
     v[n] = pct ? 0 : v[n];
@@ -123,7 +327,7 @@ static void side(const CX *c, const char *s, int i, int16_t *out,
   ctui_wm_css_lex(&lx, &t);
   float px;
   int pct, is_auto;
-  if (!one(c, &t, &px, &pct, &is_auto)) {
+  if (!one(c, &lx, &t, &px, &pct, &is_auto, NULL)) {
     return;
   }
   out[i] = pct ? 0 : side_cells(px, i);
@@ -144,7 +348,7 @@ static int vsides(const CX *c, const char *s, int16_t *px) {
       continue;
     }
     int pct, is_auto;
-    if (!one(c, &t, &v[n], &pct, &is_auto)) {
+    if (!one(c, &lx, &t, &v[n], &pct, &is_auto, NULL)) {
       return 0;
     }
     v[n] = pct || is_auto || v[n] < 0 ? 0 : v[n] > 999 ? 999 : v[n];
@@ -193,7 +397,7 @@ static void inline_sides(const CX *c, const char *s, int16_t *out,
     }
     float px;
     int pct, is_auto;
-    if (!one(c, &t, &px, &pct, &is_auto)) {
+    if (!one(c, &lx, &t, &px, &pct, &is_auto, NULL)) {
       return;
     }
     int i = n++ ? CTUI_WM_CSS_RIGHT : CTUI_WM_CSS_LEFT;
@@ -305,11 +509,12 @@ static void size_of(const CX *c, const char *s, CTUI_WM_CSS_SIZE *z) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   ctui_wm_css_skip_ws(&lx);
   ctui_wm_css_lex(&lx, &t);
-  float px;
+  float px, off;
   int pct, is_auto;
-  if (one(c, &t, &px, &pct, &is_auto) && !is_auto && px >= 0) {
+  if (one(c, &lx, &t, &px, &pct, &is_auto, &off) && !is_auto && px >= 0) {
     *z = (CTUI_WM_CSS_SIZE){.v = pct ? (int16_t)px : cells(px, 1),
-                            .pct = (uint8_t)pct};
+                            .pct = (uint8_t)pct,
+                            .off = cells(off, 1)};
   } else if (t.type == CSS_IDENT) {
     *z = (CTUI_WM_CSS_SIZE){.v = -1}; /* auto, none, fit-content, ... */
   }
@@ -579,7 +784,8 @@ void ctui_wm_css_box(const char *const *v, float font,
     ctui_wm_css_lex(&lx, &t);
     float px;
     int pct, is_auto;
-    if (one(&c, &t, &px, &pct, &is_auto) && !is_auto && !pct && px >= 0) {
+    if (one(&c, &lx, &t, &px, &pct, &is_auto, NULL) && !is_auto && !pct &&
+        px >= 0) {
       b->hpx = (int16_t)(px > 30000 ? 30000 : px);
     }
   }
@@ -777,11 +983,22 @@ static void line_name(CTUI_WM_CSS_GRID *g, const char *n, int line) {
   }
 }
 
-/* one track size: *v and *kind (CTUI_WM_CSS_TRACK_*): 1 if read */
-static int track_size(const CX *c, const CSS_TOK *t, int16_t *v,
-                      uint8_t *kind) {
-  float px;
-  if (t->type == CSS_DIMENSION && !strcasecmp(t->unit, "fr")) {
+/* one track size at t (lx after it): *v, *off and *kind
+ * (CTUI_WM_CSS_TRACK_*): 1 if read */
+static int track_size(const CX *c, CSS_LEX *lx, const CSS_TOK *t, int16_t *v,
+                      int16_t *off, uint8_t *kind) {
+  float px, o;
+  int pct, is_auto;
+  *off = 0;
+  if (t->type == CSS_FUNCTION) {
+    /* calc(): a length, or a percentage and columns more */
+    if (!one(c, lx, t, &px, &pct, &is_auto, &o) || px < 0) {
+      return 0;
+    }
+    *v = pct ? (int16_t)(px > 100 ? 100 : px) : cells(px, 1);
+    *off = pct ? cells(o, 1) : 0;
+    *kind = pct ? CTUI_WM_CSS_TRACK_PCT : CTUI_WM_CSS_TRACK_CELLS;
+  } else if (t->type == CSS_DIMENSION && !strcasecmp(t->unit, "fr")) {
     double f = t->num < 0 ? 0 : t->num > 300 ? 300 : t->num;
     *v = (int16_t)(f * 100 + 0.5);
     *kind = CTUI_WM_CSS_TRACK_FR;
@@ -806,10 +1023,15 @@ static int track_size(const CX *c, const CSS_TOK *t, int16_t *v,
 
 /* a track from a size: an fr's least is its content's, a min-content's
  * most its widest word */
-static CTUI_WM_CSS_TRACK track_of(int16_t v, uint8_t kind) {
-  CTUI_WM_CSS_TRACK k = {.lo = v, .hi = v, .lo_kind = kind, .hi_kind = kind};
+static CTUI_WM_CSS_TRACK track_of(int16_t v, int16_t off, uint8_t kind) {
+  CTUI_WM_CSS_TRACK k = {.lo = v,
+                         .hi = v,
+                         .lo_off = off,
+                         .hi_off = off,
+                         .lo_kind = kind,
+                         .hi_kind = kind};
   if (kind == CTUI_WM_CSS_TRACK_FR || kind == CTUI_WM_CSS_TRACK_MIN) {
-    k.lo = 0;
+    k.lo = k.lo_off = 0;
     k.lo_kind = CTUI_WM_CSS_TRACK_AUTO;
   }
   return k;
@@ -835,7 +1057,7 @@ static void skip_args(CSS_LEX *lx) {
 }
 
 /* tracks from lx into g up to its end or a ')' (inside repeat()): 0, or
- * -1 for what isn't read (subgrid, masonry, a calc()) */
+ * -1 for what isn't read (subgrid, masonry) */
 static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
   CSS_TOK t;
   for (int ty; (ty = next_tok(lx, &t)) != CSS_EOF;) {
@@ -854,17 +1076,19 @@ static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
     CTUI_WM_CSS_TRACK k;
     if (ty == CSS_FUNCTION && !strcasecmp(t.v, "minmax")) {
       CSS_TOK a, b;
-      int16_t lv, hv;
+      int16_t lv, hv, lo, ho;
       uint8_t lk, hk;
-      if (!track_size(c, (next_tok(lx, &a), &a), &lv, &lk) ||
+      if (!track_size(c, lx, (next_tok(lx, &a), &a), &lv, &lo, &lk) ||
           next_tok(lx, &t) != CSS_COMMA ||
-          !track_size(c, (next_tok(lx, &b), &b), &hv, &hk) ||
+          !track_size(c, lx, (next_tok(lx, &b), &b), &hv, &ho, &hk) ||
           next_tok(lx, &t) != CSS_RPAREN) {
         return -1;
       }
       /* a share as the least is its content's */
       k = (CTUI_WM_CSS_TRACK){.lo = lk == CTUI_WM_CSS_TRACK_FR ? 0 : lv,
                               .hi = hv,
+                              .lo_off = lo,
+                              .hi_off = ho,
                               .lo_kind = lk == CTUI_WM_CSS_TRACK_FR ||
                                                  lk == CTUI_WM_CSS_TRACK_MIN
                                              ? CTUI_WM_CSS_TRACK_AUTO
@@ -872,7 +1096,7 @@ static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
                               .hi_kind = hk};
     } else if (ty == CSS_FUNCTION && !strcasecmp(t.v, "fit-content")) {
       skip_args(lx);
-      k = track_of(0, CTUI_WM_CSS_TRACK_AUTO);
+      k = track_of(0, 0, CTUI_WM_CSS_TRACK_AUTO);
     } else if (ty == CSS_FUNCTION && !strcasecmp(t.v, "repeat") && depth == 0) {
       int times = 0, fill = 0;
       if (next_tok(lx, &t) == CSS_NUMBER && t.num >= 1) {
@@ -901,12 +1125,12 @@ static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
       }
       continue;
     } else {
-      int16_t v;
+      int16_t v, off;
       uint8_t kind;
-      if (!track_size(c, &t, &v, &kind)) {
+      if (!track_size(c, lx, &t, &v, &off, &kind)) {
         return -1;
       }
-      k = track_of(v, kind);
+      k = track_of(v, off, kind);
     }
     if (g->n < CTUI_WM_CSS_TRACKS && !g->fill) {
       g->t[g->n++] = k;
@@ -1010,7 +1234,7 @@ int ctui_wm_css_grid(const char *const *v, float font,
   } else if (from_areas > 1) {
     /* columns from the areas alone: shares alike */
     for (int i = 0; i < from_areas && i < CTUI_WM_CSS_TRACKS; i++) {
-      g->t[g->n++] = track_of(100, CTUI_WM_CSS_TRACK_FR);
+      g->t[g->n++] = track_of(100, 0, CTUI_WM_CSS_TRACK_FR);
     }
   }
   return g->fill || g->n > 1;
