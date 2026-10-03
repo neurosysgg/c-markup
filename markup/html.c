@@ -424,6 +424,9 @@ static void tag(MU_HTML *h, const MU_TAG *t) {
     if (h->link >= 0 && t->title_len) {
       ctui_wm_markup_link_title(h->m, h->link, t->title, t->title_len);
     }
+    if (h->link >= 0 && !t->close && t->href && t->target_len) {
+      ctui_wm_markup_link_target(h->m, h->link, t->target, t->target_len);
+    }
   } else {
     int role = -1;
     int a = ctui_wm_markup_tag_style(nm, &role);
@@ -477,6 +480,7 @@ static void as_tag(const CTUI_WM_DOM *d, int e, int close, MU_TAG *t) {
     MU_ATTR("title", title)
     MU_ATTR("direction", direction)
     MU_ATTR("behavior", behavior)
+    MU_ATTR("target", target)
 #undef MU_ATTR
   }
 }

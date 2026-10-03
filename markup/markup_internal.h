@@ -136,7 +136,8 @@ struct CTUI_WM_MARKUP {
   int leaf; /* where the leaf taking spans now began: spans join only
              * within one */
   char **links;
-  char **link_titles; /* each link's title= (entities decoded), NULL none */
+  char **link_titles;  /* each link's title= (entities decoded), NULL none */
+  char **link_targets; /* each link's target= (a frame's name), NULL none */
   int nlinks, links_cap;
   MU_REF *refs; /* md's link reference definitions */
   int nrefs, refs_cap;
@@ -207,6 +208,9 @@ int ctui_wm_markup_px_attr(const char *s, size_t n, int *pct);
  * said stays, an empty one is none) */
 void ctui_wm_markup_link_title(CTUI_WM_MARKUP *m, int link, const char *s,
                                size_t n);
+/* link's target= (s[0..n), entities decoded; empty: none) */
+void ctui_wm_markup_link_target(CTUI_WM_MARKUP *m, int link, const char *s,
+                                size_t n);
 
 /* an anchor (id s[0..n), entities decoded) before the next span; a
  * repeated id keeps its first place */
@@ -226,10 +230,10 @@ typedef struct {
   int self;      /* <x/> */
   /* attribute values, in s (still with their entities) */
   const char *href, *src, *alt, *align, *id, *nm, *role, *cls, *equiv, *content,
-      *width, *height, *title, *direction, *behavior;
+      *width, *height, *title, *direction, *behavior, *target;
   size_t href_len, src_len, alt_len, align_len, id_len, nm_len, role_len,
       cls_len, equiv_len, content_len, width_len, height_len, title_len,
-      direction_len, behavior_len;
+      direction_len, behavior_len, target_len;
   int hidden; /* hidden, or aria-hidden="true" */
 } MU_TAG;
 /* its length, 0 if s doesn't start one */

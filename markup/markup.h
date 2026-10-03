@@ -51,6 +51,7 @@ CTUI_WM_CSS_MEDIA ctui_wm_markup_media(void);
 typedef struct {
   char title[256]; /* <title>, entities decoded, blanks collapsed */
   char base[2048]; /* <base href>, as written; "" = none */
+  char target[64]; /* <base target> (links' default frame); "" = none */
   /* <meta http-equiv=refresh> within 10 s: where to, as written ("" =
    * none; "" too for a reload of itself) */
   char refresh[2048];
@@ -365,9 +366,10 @@ typedef struct {
   size_t nruns;
   CTUI_WM_MARKUP_LINE *lines;
   int nlines;
-  const char *const *links;       /* each link's URL as written (relative ones
-                                   * too); the document's, valid while it is */
-  const char *const *link_titles; /* each one's title=, NULL = none */
+  const char *const *links;        /* each link's URL as written (relative ones
+                                    * too); the document's, valid while it is */
+  const char *const *link_titles;  /* each one's title=, NULL = none */
+  const char *const *link_targets; /* each one's target=, NULL = none */
   int *link_line; /* the line each link starts on, -1 = not shown */
   int nlinks;
   /* the places a "#name" link goes to: HTML's id= (and <a name=>),

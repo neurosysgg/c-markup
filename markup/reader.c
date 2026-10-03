@@ -318,6 +318,11 @@ static void scan(R *r) {
       }
       continue;
     }
+    if (!strcmp(t.name, "base") && t.target_len && r->info &&
+        !r->info->target[0] && t.target_len < sizeof r->info->target) {
+      memcpy(r->info->target, t.target, t.target_len);
+      r->info->target[t.target_len] = '\0';
+    }
     if (!strcmp(t.name, "base") && t.href_len && r->info && !r->info->base[0] &&
         t.href_len < sizeof r->info->base) {
       memcpy(r->info->base, t.href, t.href_len);
