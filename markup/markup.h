@@ -67,9 +67,10 @@ typedef struct {
  * <base> is known by then. reader: only
  * its content (reader mode, reader.c) -- an <article> if it has one,
  * <main> / role=main, else the block with the most paragraph text --
- * without nav, aside, footer, forms, buttons, hidden things and comment
- * sections, the title as a first heading when the content has no h1;
- * reader 0 or a page nothing is found in: all of it, as markup_html() */
+ * without nav, aside, footer, forms, buttons, hidden things (what the
+ * page's sheets hide too) and comment sections, the title as a first heading
+ * when the content has no h1; reader 0 or a page nothing is found in: all of
+ * it, as markup_html() */
 CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
                                     CTUI_WM_MARKUP_PAGE *info,
                                     const CTUI_WM_CSS_LINKED *linked);

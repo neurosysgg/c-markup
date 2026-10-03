@@ -517,6 +517,23 @@ static void test_reader(void) {
                        !strstr(t, "outside") && !strstr(t, "article"),
                    "two articles: <main> instead:\n%s", t);
 
+  /* a long block the page's sheet hides (a theme's "failed to load"
+   * notice, the SCP wiki's) loses to the shorter one shown */
+  const char *themed =
+      "<html><head><style>.notice{display:none}</style></head><body>"
+      "<div class=notice><p>If the page you are on looks fine, its theme "
+      "is overriding the default one, which it would, surely, yes.</p>"
+      "<p>Alternatively, if you know for sure that the theme is loading, "
+      "the error is appearing by mistake, and so on, and so on.</p>"
+      "<p>If you are not the author, please, contact the author, or the "
+      "team, so that they may fix it, with your browser.</p></div>"
+      "<div id=entry><p>Item #: SCP-173, the entry itself, with a "
+      "comma.</p></div></body></html>";
+  page(themed, strlen(themed), 1, 200);
+  t = all_lines();
+  CTUI_TEST_ASSERT(strstr(t, "Item #: SCP-173") && !strstr(t, "theme"),
+                   "a block the page's sheet hides isn't the content:\n%s", t);
+
   const char *blocks =
       "<body><div id=menu><a href=/a>a</a> <a href=/b>b</a></div>"
       "<div id=wrap><div class=entry-intro><p>An introduction, long enough, with "

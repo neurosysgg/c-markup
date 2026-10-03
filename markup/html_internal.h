@@ -63,4 +63,63 @@ void ctui_wm_markup_html_ctl(MU_HTML *h, int ctl);
  * a video, an svg's title): 1 if e is one */
 int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e);
 
+/* what an element's computed style does to the walk */
+enum {
+  W_SKIP = 1,  /* not shown: nothing of it */
+  W_NOTAG = 2, /* no tag of its own (display: contents; a block tag made
+                * inline: a nav's items in a row), only its content */
+  W_BLOCK = 4, /* an inline tag made a block: a paragraph of its own */
+  W_PRE = 8,   /* white-space kept (pre, pre-wrap): a <pre> of its own */
+  W_MONO = 16, /* monospace starting inline: code */
+};
+
+/* how an element's box goes into the model */
+enum {
+  BOX_NONE,
+  BOX_AROUND, /* a box node pushed before its own (a div, a paragraph) */
+  BOX_INSIDE, /* pushed inside its own (an item: the marker outside) */
+  BOX_ON,     /* on its own node (a list, a quote) */
+};
+
+/* --- html.c's own, split by concern: html_build.c (the markup nodes
+ * made and the tags' handler), html_box.c (CSS boxes, chips, spacing),
+ * html.c (the element tree walked) --- */
+
+/* html_build.c */
+/* what html.c skips (its text and all) and the tags it makes blocks of */
+extern const char *const ctui_wm_markup_html_skipped[];
+extern const char *const ctui_wm_markup_html_blocks[];
+int ctui_wm_markup_html_in_list(const char *name, const char *const *list);
+void ctui_wm_markup_html_leaf_close(MU_HTML *h);
+MU_NODE *ctui_wm_markup_html_leaf_open(MU_HTML *h, int type, int level);
+void ctui_wm_markup_html_pop_to(MU_HTML *h, MU_NODE *n);
+MU_NODE *ctui_wm_markup_html_push(MU_HTML *h, int type);
+void ctui_wm_markup_html_tag(MU_HTML *h, const MU_TAG *t);
+
+/* html_box.c */
+int ctui_wm_markup_html_box_kind(const MU_HTML *h, const CTUI_WM_DOM *d, int e,
+                                 int mode);
+void ctui_wm_markup_html_box_push(MU_HTML *h, const CTUI_WM_DOM *d, int e);
+void ctui_wm_markup_html_box_on(MU_HTML *h, const CTUI_WM_DOM *d, int e,
+                                MU_NODE *n);
+void ctui_wm_markup_html_box_pop(MU_HTML *h, int e);
+void ctui_wm_markup_html_spacer(MU_HTML *h, const CTUI_WM_CSS_BOX *b, int side);
+int ctui_wm_markup_html_inline_chip(const MU_HTML *h, const CTUI_WM_DOM *d,
+                                    int e);
+void ctui_wm_markup_html_chip_edge(MU_HTML *h, int right);
+void ctui_wm_markup_html_generated(MU_HTML *h, uint32_t off);
+int ctui_wm_markup_html_button_kind(const CTUI_WM_DOM *d, int e);
+int ctui_wm_markup_html_alert_of(const CTUI_WM_DOM *d, int e);
+int ctui_wm_markup_html_hr_styled(const MU_HTML *h, const CTUI_WM_DOM *d,
+                                  int e);
+int ctui_wm_markup_html_cell_valign(const MU_HTML *h, const CTUI_WM_DOM *d,
+                                    int e);
+int ctui_wm_markup_html_spaced(const MU_HTML *h, const CTUI_WM_DOM *d, int e,
+                               int mode);
+int ctui_wm_markup_html_vspace(const MU_HTML *h, const CTUI_WM_DOM *d, int e,
+                               int side);
+
+/* html.c */
+int ctui_wm_markup_html_is_block(int display);
+
 #endif

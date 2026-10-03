@@ -10,16 +10,18 @@
 #include <string.h>
 #include <strings.h>
 
-/* Reader mode: a web page's content without what's around it. One pass
- * over the tags builds a flat element list (each with its parent, where it
- * opens and closes, its text and link text); the content is then an
- * <article> if the page has exactly one, else <main> / role=main, else the
- * element Readability's way scores highest (paragraphs of 25+ characters
- * scoring their parent, half that the grandparent; class/id words and link
- * density weighing in), with its siblings that score close to it. Its
- * HTML is copied out without the chrome inside it (nav, aside, footer,
- * forms and buttons, hidden things, comment sections) and parsed as usual,
- * the page's <style>s in front: html.c never sees the rest of the page. */
+/* Reader mode: a web page's content without what's around it. The page's
+ * element tree (dom.h), styled by its sheets (the cascade: what they hide
+ * is chrome too), becomes a flat element list (each with its parent,
+ * where it opens and closes, its text and link text); the content is then
+ * an <article> if the page has exactly one, else <main> / role=main, else
+ * the element Readability's way scores highest (paragraphs of 25+
+ * characters scoring their parent, half that the grandparent; class/id
+ * words and link density weighing in), with its siblings that score close
+ * to it. Its HTML is copied out without the chrome inside it (nav, aside,
+ * footer, forms and buttons, hidden things, comment sections) and parsed
+ * as usual, the page's <style>s in front: html.c never sees the rest of
+ * the page. */
 
 enum {
   EL_DROP = 1,    /* chrome: left out of the content */
@@ -44,9 +46,6 @@ typedef struct {
   size_t n;
   EL *el;
   int nel, cap;
-  int stack[512];
-  int depth;
-  int in_link;
   CTUI_WM_MARKUP_PAGE *info;
   CTUI_WM_BUF head; /* the page's <style>s and <link>s, in its order */
 } R;
@@ -65,9 +64,6 @@ static int is_in(const char *name, const char *const *list) {
 static const char *const voids[] = {
     "area", "base", "br",    "col",    "embed", "hr",  "img",    "input",
     "link", "meta", "param", "source", "track", "wbr", "keygen", NULL};
-/* raw text up to their closing tag */
-static const char *const raws[] = {"script", "style",    "template", "svg",
-                                   "math",   "textarea", "title",    NULL};
 static const char *const chrome[] = {"nav",      "aside",  "footer", "form",
                                      "button",   "svg",    "math",   "input",
                                      "select",   "iframe", "dialog", "menu",
@@ -103,78 +99,102 @@ static int mentions(const char *v, size_t n, const char *const *list) {
   return 0;
 }
 
-static int top(const R *r) {
-  return r->depth > 0 ? r->stack[r->depth - 1] : -1;
-}
-
-/* el closed at close tag start at, ending at after (and everything opened
- * inside it that's still open) */
-static void close_to(R *r, int d, size_t at, size_t after) {
-  while (r->depth > d) {
-    EL *e = &r->el[r->stack[--r->depth]];
-    e->end = at;
-    e->close = r->depth == d ? after : at;
+/* where the start tag at s[at] ends: past its '>' (a quoted value's
+ * skipped), at most n */
+static size_t tag_end(const char *s, size_t n, size_t at) {
+  char q = 0, prev = 0;
+  for (size_t i = at + 1; i < n; i++) {
+    char c = s[i];
+    if (q) {
+      q = c == q ? 0 : q;
+      continue;
+    }
+    if ((c == '"' || c == '\'') && prev == '=') {
+      q = c;
+    } else if (c == '>') {
+      return i + 1;
+    }
+    if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+      prev = c;
+    }
   }
+  return n;
 }
 
-static int named(const R *r, int i, const char *name) {
-  return i >= 0 && !strcmp(r->el[i].name, name);
-}
-
-static void open_el(R *r, const MU_TAG *t, size_t at, size_t after) {
-  const char *nm = t->name;
-  /* what an unclosed one of these ends when the next opens */
-  static const char *const self_ending[] = {"li", "p",  "dt",     "dd", "tr",
-                                            "td", "th", "option", NULL};
-  static const char *const para_ending[] = {
-      "div",     "ul",      "ol",     "table",  "h1",  "h2",
-      "h3",      "h4",      "h5",     "h6",     "pre", "blockquote",
-      "section", "article", "header", "footer", "nav", "aside",
-      "form",    "hr",      "figure", NULL};
-  int tp = top(r);
-  if (is_in(nm, self_ending) &&
-      (named(r, tp, nm) || ((!strcmp(nm, "td") || !strcmp(nm, "th")) &&
-                            (named(r, tp, "td") || named(r, tp, "th"))))) {
-    close_to(r, r->depth - 1, at, at);
-  } else if (!strcmp(nm, "tr") && (named(r, tp, "td") || named(r, tp, "th"))) {
-    close_to(r, r->depth > 2 ? r->depth - 2 : 0, at, at);
-  } else if (named(r, tp, "p") && is_in(nm, para_ending)) {
-    close_to(r, r->depth - 1, at, at);
+/* where an element's content ends: its end tag's "</name" when it has
+ * one, else close (the end of its last child) */
+static size_t content_end(const CTUI_WM_DOM *d, int node, size_t inner,
+                          size_t close) {
+  const char *s = d->src, *nm = ctui_wm_dom_name(d, node);
+  size_t k = strlen(nm);
+  if (close < inner + k + 3 || s[close - 1] != '>') {
+    return close;
   }
-  if (r->nel >= MAX_ELEMENTS ||
-      r->depth >= (int)(sizeof r->stack / sizeof *r->stack)) {
-    return;
+  for (size_t i = close - 1; i > inner; i--) {
+    if (s[i] == '<') {
+      return s[i + 1] == '/' && !strncasecmp(s + i + 2, nm, k) ? i : close;
+    }
+  }
+  return close;
+}
+
+/* an attribute as written (entities and all), its length into *n; NULL
+ * if node has none by that name */
+static const char *attr_raw(const CTUI_WM_DOM *d, int node, const char *name,
+                            size_t *n) {
+  const CTUI_WM_DOM_NODE *x = &d->nodes[node];
+  for (uint32_t a = x->attr; a < x->attr + x->nattr; a++) {
+    if (!strcmp(d->pool.s + d->attrs[a].name, name)) {
+      *n = d->attrs[a].raw_len;
+      return d->src + d->attrs[a].raw;
+    }
+  }
+  return NULL;
+}
+
+/* element node as an EL under parent (an EL, -1 none), dropped as chrome
+ * when its name, role or attributes say so or the page's styles (st:
+ * NULL without) hide it; its index, -1 past the limit */
+static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
+                   int parent, const CTUI_WM_CSS_STYLES *st) {
+  if (r->nel >= MAX_ELEMENTS) {
+    return -1;
   }
   if (r->nel == r->cap) {
     int cap = r->cap ? r->cap * 2 : 256;
     EL *e = realloc(r->el, (size_t)cap * sizeof *e);
     if (!e) {
-      return;
+      return -1;
     }
     r->el = e;
     r->cap = cap;
   }
+  const CTUI_WM_DOM_NODE *x = &d->nodes[node];
   EL *e = &r->el[r->nel];
   memset(e, 0, sizeof *e);
-  e->parent = top(r);
-  e->open = at;
-  e->inner = after;
-  e->end = e->close = r->n;
+  e->parent = parent;
+  e->open = x->off;
+  e->close = x->off + x->len;
+  e->inner = tag_end(d->src, e->close, e->open);
+  e->end = content_end(d, node, e->inner, e->close);
   snprintf(e->name, sizeof e->name, "%s", nm);
-  if (is_in(nm, chrome) || t->hidden ||
-      (t->role_len && mentions(t->role, t->role_len, chrome_roles))) {
+  const char *role = ctui_wm_dom_attr(d, node, "role");
+  const char *aria = ctui_wm_dom_attr(d, node, "aria-hidden");
+  int unseen = st && node < st->n && (st->el[node].gone || st->el[node].hidden);
+  if (is_in(nm, chrome) || unseen || ctui_wm_dom_attr(d, node, "hidden") ||
+      (aria && !strcasecmp(aria, "true")) ||
+      (role && mentions(role, strlen(role), chrome_roles))) {
     e->flags |= EL_DROP;
   }
-  if (!strcmp(nm, "main") ||
-      (t->role_len == 4 && !strncasecmp(t->role, "main", 4))) {
+  if (!strcmp(nm, "main") || (role && !strcasecmp(role, "main"))) {
     e->flags |= EL_MAIN;
   }
   if (nm[0] == 'h' && (nm[1] == '1' || nm[1] == '2') && !nm[2]) {
     e->flags |= EL_HEADING | (nm[1] == '1' ? EL_H1 : 0);
   }
   for (int k = 0; k < 2; k++) {
-    const char *v = k ? t->id : t->cls;
-    size_t vn = k ? t->id_len : t->cls_len;
+    const char *v = ctui_wm_dom_attr(d, node, k ? "id" : "class");
+    size_t vn = v ? strlen(v) : 0;
     if (vn && mentions(v, vn, positive)) {
       e->flags |= EL_POS;
     }
@@ -182,11 +202,11 @@ static void open_el(R *r, const MU_TAG *t, size_t at, size_t after) {
       e->flags |= EL_NEG;
     }
   }
-  r->stack[r->depth++] = r->nel++;
+  return r->nel++;
 }
 
-static void text_in(R *r, const char *s, size_t n) {
-  int t = top(r);
+/* text s[0..n) into el t's counts (in_link: inside an <a>) */
+static void text_in(R *r, int t, const char *s, size_t n, int in_link) {
   if (t < 0) {
     return;
   }
@@ -206,7 +226,7 @@ static void text_in(R *r, const char *s, size_t n) {
   }
   r->el[t].own += chars;
   r->el[t].commas += commas;
-  if (r->in_link) {
+  if (in_link) {
     r->el[t].links += chars;
   }
 }
@@ -280,86 +300,89 @@ static void refresh_of(R *r, const char *v, size_t n) {
   r->info->refresh[k] = '\0';
 }
 
-static void scan(R *r) {
-  const char *s = r->s;
-  size_t n = r->n, i = 0;
-  while (i < n) {
-    if (s[i] != '<') {
-      size_t e = i + 1;
-      while (e < n && s[e] != '<') {
-        e++;
-      }
-      text_in(r, s + i, e - i);
-      i = e;
-      continue;
+/* what element node says about the page (its title, <base>, a meta
+ * refresh) and, with heads, its <style>s and <link>s, into r */
+static void info_of(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
+                    int heads) {
+  const CTUI_WM_DOM_NODE *x = &d->nodes[node];
+  size_t n = 0;
+  const char *v;
+  if (heads && !strcmp(nm, "link")) {
+    ctui_wm_buf_add(&r->head, d->src + x->off, x->len);
+  } else if (heads && !strcmp(nm, "style")) {
+    size_t inner = tag_end(d->src, x->off + x->len, x->off);
+    size_t end = content_end(d, node, inner, x->off + x->len);
+    ctui_wm_buf_add(&r->head, d->src + x->off, end - x->off);
+    ctui_wm_buf_add(&r->head, "</style>", 8);
+  }
+  if (!r->info) {
+    return;
+  }
+  /* svg's <title> isn't the page's: that one is raw text */
+  if (!strcmp(nm, "title") && x->raw && x->first >= 0) {
+    title_of(r, d->src + d->nodes[x->first].off, d->nodes[x->first].len);
+  }
+  if (!strcmp(nm, "base")) {
+    if (!r->info->target[0] && (v = attr_raw(d, node, "target", &n)) && n &&
+        n < sizeof r->info->target) {
+      memcpy(r->info->target, v, n);
+      r->info->target[n] = '\0';
     }
-    MU_TAG t;
-    size_t len = ctui_wm_markup_tag(s + i, n - i, &t);
-    if (!len) {
-      text_in(r, s + i, 1);
-      i++;
-      continue;
-    }
-    size_t at = i;
-    i += len;
-    if (!t.name[0]) {
-      continue;
-    }
-    if (t.close) {
-      if (!strcmp(t.name, "a") && r->in_link > 0) {
-        r->in_link--;
-      }
-      /* the nearest open one of that name; none: ignored */
-      for (int d = r->depth - 1; d >= 0 && d >= r->depth - 64; d--) {
-        if (named(r, r->stack[d], t.name)) {
-          close_to(r, d, at, i);
-          break;
-        }
-      }
-      continue;
-    }
-    if (!strcmp(t.name, "base") && t.target_len && r->info &&
-        !r->info->target[0] && t.target_len < sizeof r->info->target) {
-      memcpy(r->info->target, t.target, t.target_len);
-      r->info->target[t.target_len] = '\0';
-    }
-    if (!strcmp(t.name, "base") && t.href_len && r->info && !r->info->base[0] &&
-        t.href_len < sizeof r->info->base) {
-      memcpy(r->info->base, t.href, t.href_len);
-      r->info->base[t.href_len] = '\0';
-    }
-    if (!strcmp(t.name, "meta") && r->info && !r->info->refresh[0] &&
-        t.equiv_len == 7 && !strncasecmp(t.equiv, "refresh", 7)) {
-      refresh_of(r, t.content, t.content_len);
-    }
-    if (!strcmp(t.name, "a") && !t.self) {
-      r->in_link++;
-    }
-    if (!strcmp(t.name, "link")) {
-      ctui_wm_buf_add(&r->head, s + at, i - at);
-    }
-    if (is_in(t.name, voids) || t.self) {
-      continue;
-    }
-    open_el(r, &t, at, i);
-    if (is_in(t.name, raws)) {
-      /* its text up to "</name" */
-      size_t k = strlen(t.name), e = i;
-      while (e < n && !(s[e] == '<' && e + 1 < n && s[e + 1] == '/' &&
-                        e + 2 + k <= n && !strncasecmp(s + e + 2, t.name, k))) {
-        e++;
-      }
-      if (!strcmp(t.name, "title")) {
-        title_of(r, s + i, e - i);
-      }
-      if (!strcmp(t.name, "style")) {
-        ctui_wm_buf_add(&r->head, s + at, e - at);
-        ctui_wm_buf_add(&r->head, "</style>", 8);
-      }
-      i = e;
+    if (!r->info->base[0] && (v = attr_raw(d, node, "href", &n)) && n &&
+        n < sizeof r->info->base) {
+      memcpy(r->info->base, v, n);
+      r->info->base[n] = '\0';
     }
   }
-  close_to(r, 0, n, n);
+  const char *equiv = ctui_wm_dom_attr(d, node, "http-equiv");
+  if (!strcmp(nm, "meta") && !r->info->refresh[0] && equiv &&
+      !strcasecmp(equiv, "refresh") && (v = attr_raw(d, node, "content", &n))) {
+    refresh_of(r, v, n);
+  }
+}
+
+/* the page's elements as ELs, in document order (a parent before its
+ * children), their text counted: the void ones left out, script, style
+ * and foreign (svg, math) text not counted; st: the page's styles (NULL:
+ * none). info only: what the page says, no ELs */
+static void scan(R *r, const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
+                 int info_only) {
+  enum { IN_LINK = 1, NO_TEXT = 2 };
+  int *el_of = malloc(sizeof *el_of * (size_t)d->nnodes);
+  unsigned char *in = calloc((size_t)d->nnodes, 1);
+  if (!el_of || !in) {
+    free(el_of);
+    free(in);
+    return;
+  }
+  for (int i = 0; i < d->nnodes; i++) {
+    const CTUI_WM_DOM_NODE *x = &d->nodes[i];
+    int up = x->parent >= 0 && x->parent < i ? x->parent : -1;
+    el_of[i] = -1;
+    in[i] = up >= 0 ? in[up] : 0;
+    int pe = up >= 0 ? el_of[up] : -1;
+    if (x->type == CTUI_WM_DOM_TEXT) {
+      if (!info_only && !(in[i] & NO_TEXT) && !(up >= 0 && d->nodes[up].raw)) {
+        text_in(r, pe, d->src + x->off, x->len, in[i] & IN_LINK);
+      }
+      continue;
+    }
+    if (x->type != CTUI_WM_DOM_ELEM) {
+      continue;
+    }
+    const char *nm = ctui_wm_dom_name(d, i);
+    info_of(r, d, i, nm, !info_only);
+    if (info_only) {
+      continue;
+    }
+    in[i] |= !strcmp(nm, "a") ? IN_LINK : 0;
+    in[i] |= !strcmp(nm, "svg") || !strcmp(nm, "math") ? NO_TEXT : 0;
+    /* a void one (or one past the limit): its parent's */
+    int me = is_in(nm, voids) ? -1 : open_el(r, d, i, nm, pe, st);
+    el_of[i] = me >= 0 ? me : pe;
+  }
+  free(el_of);
+  free(in);
 }
 
 /* whether e, inside the content, is left out */
@@ -471,7 +494,8 @@ static int choose(R *r, int *pick, int cap) {
     if (!strcmp(e->name, "body") && body < 0) {
       body = i;
     }
-    if (!strcmp(e->name, "article") && e->text >= 100) {
+    if (!strcmp(e->name, "article") && e->text >= 100 &&
+        !(e->flags & EL_DROP)) {
       /* an article inside another counts as the outer one's */
       int inner = 0;
       for (int p = e->parent; p >= 0; p = r->el[p].parent) {
@@ -482,7 +506,7 @@ static int choose(R *r, int *pick, int cap) {
         articles++;
       }
     }
-    if ((e->flags & EL_MAIN) && main_el < 0) {
+    if ((e->flags & EL_MAIN) && main_el < 0 && !(e->flags & EL_DROP)) {
       main_el = i;
     }
     if (e->score > 0 && !(e->flags & EL_DROP) &&
@@ -532,21 +556,37 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
                                        CTUI_WM_MARKUP_PAGE *info,
                                        const CTUI_WM_CSS_LINKED *linked,
                                        const CTUI_WM_MARKUP_STATE *state) {
-  R r = {.s = text, .n = len, .info = info};
   if (info) {
     memset(info, 0, sizeof *info);
   }
-  scan(&r);
-  if (!reader) {
-    free(r.el);
-    free(r.head.s);
+  CTUI_WM_DOM *d = ctui_wm_dom_parse(text, len);
+  if (!d) {
     return ctui_wm_markup_html_state(text, len, linked, state);
   }
+  R r = {.s = d->src, .n = d->len, .info = info};
+  /* what the page says first: its <base> before its sheets are asked for */
+  scan(&r, d, NULL, 1);
+  if (!reader) {
+    ctui_wm_dom_free(d);
+    return ctui_wm_markup_html_state(text, len, linked, state);
+  }
+  /* what the page's styles hide is chrome too (a hidden help text, a
+   * notice its theme hides once it's loaded) */
+  CTUI_WM_CSS_MEDIA media = ctui_wm_markup_media();
+  CTUI_WM_CSS_SHEET **sheets = NULL;
+  int ns = ctui_wm_css_page_sheets(d, &media, linked, &sheets);
+  CTUI_WM_CSS_STYLES st = {0};
+  int styled =
+      ctui_wm_css_cascade(d, sheets, ns > 0 ? ns : 0, &media, &st) == 0;
+  ctui_wm_css_sheets_free(sheets, ns > 0 ? ns : 0);
+  scan(&r, d, styled ? &st : NULL, 0);
+  ctui_wm_css_styles_free(&st);
   score(&r);
   int pick[64], np = choose(&r, pick, 64);
   if (np == 0) {
     free(r.el);
     free(r.head.s);
+    ctui_wm_dom_free(d);
     return ctui_wm_markup_html_state(text, len, linked, state);
   }
   CTUI_WM_BUF b = {0};
@@ -585,6 +625,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
             r.nel, r.el[pick[0]].name, np, np == 1 ? "" : "s", b.len, len,
             ctui_tick_advance());
   free(r.el);
+  ctui_wm_dom_free(d);
   CTUI_WM_MARKUP *m = b.s ? ctui_wm_markup_html_state(b.s, b.len, linked, state)
                           : ctui_wm_markup_html_state(text, len, linked, state);
   free(b.s);
