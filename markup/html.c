@@ -975,6 +975,92 @@ static int span_attr(const CTUI_WM_DOM *d, int e, const char *name) {
   return n < 1 ? 1 : n > 1000 ? 1000 : (int)n;
 }
 
+/* element e's attribute name as written (its entities still in): 1 with
+ * it in *s, *n */
+static int raw_attr(const CTUI_WM_DOM *d, int e, const char *name,
+                    const char **s, size_t *n) {
+  const CTUI_WM_DOM_NODE *x = &d->nodes[e];
+  for (uint32_t a = x->attr; a < x->attr + x->nattr; a++) {
+    if (!strcmp(d->pool.s + d->attrs[a].name, name)) {
+      *s = d->src + d->attrs[a].raw;
+      *n = d->attrs[a].raw_len;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* an image map (img e's usemap=, the <map> it names anywhere in d): its
+ * areas as links on a line under the picture, as Lynx listed them -- by
+ * alt=, else title=, a place linked twice once, nohref ones left out */
+static void map_links(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  const char *use = ctui_wm_dom_attr(d, e, "usemap");
+  if (!use || use[0] != '#' || !use[1]) {
+    return;
+  }
+  int map = -1;
+  for (int i = 1; i < d->nnodes && map < 0; i++) {
+    const char *nm, *id;
+    if (d->nodes[i].type == CTUI_WM_DOM_ELEM &&
+        !strcmp(ctui_wm_dom_name(d, i), "map") &&
+        (((nm = ctui_wm_dom_attr(d, i, "name")) && !strcmp(nm, use + 1)) ||
+         ((id = ctui_wm_dom_attr(d, i, "id")) && !strcmp(id, use + 1)))) {
+      map = i;
+    }
+  }
+  int saved = h->link, role = h->leaf_role, n = 0;
+  const char *seen[64];
+  for (int a = map >= 0 ? ctui_wm_dom_next(d, map, map, 0) : -1; a >= 0;
+       a = ctui_wm_dom_next(d, a, map, 0)) {
+    const char *href, *label = NULL, *raw;
+    size_t len;
+    if (strcmp(ctui_wm_dom_name(d, a), "area") ||
+        !(href = ctui_wm_dom_attr(d, a, "href")) || !href[0] ||
+        ctui_wm_dom_attr(d, a, "nohref") ||
+        !raw_attr(d, a, "href", &raw, &len)) {
+      continue;
+    }
+    int dup = 0;
+    for (int k = 0; k < n && k < 64; k++) {
+      dup |= !strcmp(seen[k], href);
+    }
+    label = ctui_wm_dom_attr(d, a, "alt");
+    label = label && label[0] ? label : ctui_wm_dom_attr(d, a, "title");
+    if (dup || !label || !label[0]) {
+      continue;
+    }
+    if (n < 64) {
+      seen[n] = href;
+    }
+    h->link = -1;
+    h->leaf_role = CTUI_WM_MARKUP_DIM;
+    if (n++ == 0) {
+      if (h->leaf || leaf_open(h, MU_PARA, 0)) {
+        ctui_wm_markup_break(h->m);
+      }
+      ctui_wm_markup_html_add(h, "map: ", 5);
+    } else {
+      ctui_wm_markup_html_add(h, " · ", strlen(" · "));
+    }
+    h->leaf_role = role;
+    h->link = ctui_wm_markup_link(h->m, raw, len);
+    const char *title = ctui_wm_dom_attr(d, a, "title");
+    if (h->link >= 0 && title && title[0]) {
+      ctui_wm_markup_link_title(h->m, h->link, title, strlen(title));
+    }
+    const char *target = ctui_wm_dom_attr(d, a, "target");
+    if (h->link >= 0 && target && target[0]) {
+      ctui_wm_markup_link_target(h->m, h->link, target, strlen(target));
+    }
+    ctui_wm_markup_html_add(h, label, strlen(label));
+  }
+  h->link = saved;
+  h->leaf_role = role;
+  if (n) {
+    h->space = 0;
+  }
+}
+
 static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   MU_TAG t;
   if (mode & W_BLOCK) {
@@ -1010,6 +1096,9 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     as_tag(d, e, 0, &t);
     if (t.name[0]) {
       tag(h, &t);
+    }
+    if (!strcmp(t.name, "img")) {
+      map_links(h, d, e);
     }
   } else {
     as_tag(d, e, 0, &t);

@@ -2805,6 +2805,40 @@ static void test_grid_rows(void) {
                    "its areas, as a flex button's");
 }
 
+/* image maps: an <img usemap>'s areas as links under it (Lynx's way) --
+ * by alt, else title; a place linked twice once; nohref and unlabelled
+ * ones left out; the map found by name or id, before or after the img */
+static void test_image_map(void) {
+  html("<p><img src=t.png alt=Timeline usemap=#tl></p>"
+       "<map name=tl><area href=/w1 coords=1,2,3,4 alt='Windows 1.0'>"
+       "<area href=/w95 title='Windows 95'><area href=/w1 alt=again>"
+       "<area nohref alt=nothing><area href=/x><area href=/nt target=main "
+       "alt=NT></map>",
+       60);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"[Timeline]",
+                                 "map: Windows 1.0 · Windows 95 · NT", NULL}),
+      "the areas under the picture, each place once");
+  CTUI_TEST_ASSERT(
+      g_l.nlinks == 3 && !strcmp(g_l.links[0], "/w1") &&
+          !strcmp(g_l.links[1], "/w95") && !strcmp(g_l.links[2], "/nt") &&
+          g_l.link_targets && g_l.link_targets[2] &&
+          !strcmp(g_l.link_targets[2], "main") && g_l.link_titles[1] &&
+          !strcmp(g_l.link_titles[1], "Windows 95"),
+      "links to their hrefs, title= and target= kept (%d)", g_l.nlinks);
+  html("<map id=m><area href=/a alt=A></map><p>see <img src=x.png alt=X "
+       "usemap=#m> here</p>",
+       60);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"see [X]", "map: A here", NULL}),
+                   "a map before the picture, found by id");
+  html("<p><img src=x.png alt=X usemap=#none> <img src=y.png alt=Y "
+       "usemap=m></p><map name=m><area href=/a alt=A></map>",
+       60);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"[X] [Y]", NULL}) &&
+                       g_l.nlinks == 0,
+                   "no such map, or usemap without '#': the picture alone");
+}
+
 /* calc() in a box's sizes: a percentage less px */
 static void test_calc(void) {
   html(
@@ -2822,6 +2856,7 @@ int main(void) {
   test_inline_blocks();
   test_grid();
   test_grid_rows();
+  test_image_map();
   test_calc();
   test_table_spans();
   test_forms();
