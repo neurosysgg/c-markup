@@ -556,7 +556,10 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
         (bb ? 1 << CTUI_WM_CSS_BOTTOM : 0) | (bl ? 1 << CTUI_WM_CSS_LEFT : 0);
     int flush = (ft || !bt ? CTUI_WM_MARKUP_FLUSH_TOP : 0) |
                 (fb || !bb ? CTUI_WM_MARKUP_FLUSH_BOTTOM : 0) |
-                (!bl && !br ? CTUI_WM_MARKUP_FLUSH_COLS : 0);
+                (!bl && !br ? CTUI_WM_MARKUP_FLUSH_COLS
+                 : !bl      ? CTUI_WM_MARKUP_FLUSH_LEFT
+                 : !br      ? CTUI_WM_MARKUP_FLUSH_RIGHT
+                            : 0);
     ctui_wm_markup_frames_in(o, mark);
     int nf = o->nframes;
     ctui_wm_markup_frame(o, first, o->nlines - 1, lead, mid + bl + br,

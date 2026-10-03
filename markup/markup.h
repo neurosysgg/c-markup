@@ -361,6 +361,10 @@ enum {
   CTUI_WM_MARKUP_FLUSH_COLS = 2,
   CTUI_WM_MARKUP_FLUSH_TOP = 4, /* the top edge alone (its padding) */
   CTUI_WM_MARKUP_FLUSH_BOTTOM = 8,
+  /* one side alone (no border there: the background to the cells'
+   * outer side, the bordered side's edge through its column) */
+  CTUI_WM_MARKUP_FLUSH_LEFT = 16,
+  CTUI_WM_MARKUP_FLUSH_RIGHT = 32,
 };
 
 typedef struct {

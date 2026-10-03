@@ -1605,6 +1605,23 @@ static void test_cell_size(void) {
                    "a CSS box keeps its cells (%d, %d)", at8[2][0], at10[2][0]);
 }
 
+/* a box bordered on one side (a note's bar): that side's edge through
+ * its column, the other flush (its background to the outer side) */
+static void test_one_side(void) {
+  const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
+  html_as("<div style=\"border-left:4px solid #888\">a<br>b</div>", 30, F);
+  const CTUI_WM_MARKUP_FRAME *f = frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+  CTUI_TEST_ASSERT(
+      f && (f->flush & CTUI_WM_MARKUP_FLUSH_RIGHT) &&
+          !(f->flush & (CTUI_WM_MARKUP_FLUSH_LEFT | CTUI_WM_MARKUP_FLUSH_COLS)),
+      "bordered left: flush right alone (%d)", f ? f->flush : -1);
+  html_as("<div style=\"border-right:4px solid #888\">a<br>b</div>", 30, F);
+  f = frame_of(CTUI_WM_CSS_BORDER_SOLID, 0);
+  CTUI_TEST_ASSERT(f && (f->flush & CTUI_WM_MARKUP_FLUSH_LEFT) &&
+                       !(f->flush & CTUI_WM_MARKUP_FLUSH_RIGHT),
+                   "bordered right: flush left alone");
+}
+
 /* n5: a page's pictures where frames are drawn -- boxes of cells their
  * size (8 x 16 px a cell), inline a line high, on lines of their own
  * taller; their alt text in a box while the size isn't known; spacers
@@ -2981,6 +2998,7 @@ int main(void) {
   test_iframes();
   test_list_items_in_a_row();
   test_cell_size();
+  test_one_side();
   test_blocks();
   test_lists();
   test_quotes();
