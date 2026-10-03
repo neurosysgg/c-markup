@@ -604,6 +604,15 @@ static int longest(const MU_LAY *L, const MU_NODE *n) {
   return w > 24 ? 24 : w;
 }
 
+/* the node holding a flex item c's box: its own, or a list item's (its
+ * box is inside it, the marker outside); NULL when it has none */
+static const MU_NODE *item_box(const MU_NODE *c) {
+  if (!c->boxed && c->type == MU_ITEM && c->nkids == 1) {
+    c = c->kids[0];
+  }
+  return c->boxed ? c : NULL;
+}
+
 /* a flex row's item */
 typedef struct {
   const MU_NODE *n;
@@ -634,7 +643,8 @@ static void flex_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   }
   for (int li = 0; li < h; li++) {
     ctui_wm_markup_line_new(o, 0);
-    spaces(o, lead, CTUI_WM_MARKUP_TEXT);
+    /* the blanks before an item's line, put only once one follows */
+    int pend = lead;
     for (int i = 0; i < k; i++) {
       int top = n->box.align == CTUI_WM_CSS_ITEMS_CENTER
                     ? (h - sub[i].nlines) / 2
@@ -642,17 +652,17 @@ static void flex_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                                                         : 0;
       int at = li - top, lw = 0;
       if (at >= 0 && at < sub[i].nlines) {
+        spaces(o, pend, CTUI_WM_MARKUP_TEXT);
+        pend = 0;
         ctui_wm_markup_copy_line(o, &sub[i], at);
         o->lines[o->nlines - 1].fill = 0;
         lw = ctui_wm_markup_line_width(&sub[i], at);
       }
-      if (i + 1 < k) {
-        spaces(o, it[i].w - lw + gaps[i], CTUI_WM_MARKUP_TEXT);
-      } else if (measure) {
-        spaces(o, it[i].w - lw, CTUI_WM_MARKUP_TEXT);
-      }
+      pend += it[i].w - lw + (i + 1 < k ? gaps[i] : 0);
     }
-    if (!measure) {
+    if (measure) {
+      spaces(o, pend, CTUI_WM_MARKUP_TEXT);
+    } else {
       trim_line(o); /* measured, the row is as wide as its items say */
     }
   }
@@ -690,18 +700,19 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       continue;
     }
     ITEM x = {.n = c, .at = n->box.reverse ? -i : i};
-    x.order = c->boxed ? c->box.order : 0;
+    const MU_NODE *bx = item_box(c);
+    x.order = bx ? bx->box.order : 0;
     x.nat = ctui_wm_markup_natural(L, c);
-    int bs = c->boxed ? basis_in(&c->box.basis, width) : -1;
-    if (bs < 0 && c->boxed) {
-      bs = basis_in(&c->box.width, width);
+    int bs = bx ? basis_in(&bx->box.basis, width) : -1;
+    if (bs < 0 && bx) {
+      bs = basis_in(&bx->box.width, width);
     }
     /* flex: 1 (a basis of 0%) is "share the room": from its content up */
-    if (bs == 0 && c->boxed && c->box.grow > 0) {
+    if (bs == 0 && bx && bx->box.grow > 0) {
       bs = x.nat < width / 4 ? x.nat : width / 4;
     }
     x.basis = bs >= 0 ? bs : x.nat;
-    int mx = c->boxed ? basis_in(&c->box.max_width, width) : -1;
+    int mx = bx ? basis_in(&bx->box.max_width, width) : -1;
     if (mx >= 0 && x.basis > mx) {
       x.basis = mx;
     }
@@ -768,14 +779,14 @@ void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       int free_cols = width - sum;
       float grow = 0;
       for (int i = 0; i < m; i++) {
-        const MU_NODE *c = it[a + i].n;
-        grow += c->boxed ? c->box.grow : 0;
+        const MU_NODE *c = item_box(it[a + i].n);
+        grow += c ? c->box.grow : 0;
       }
       if (grow > 0) {
         int given = 0, last = -1;
         for (int i = 0; i < m; i++) {
-          const MU_NODE *c = it[a + i].n;
-          if (c->boxed && c->box.grow > 0) {
+          const MU_NODE *c = item_box(it[a + i].n);
+          if (c && c->box.grow > 0) {
             int g = (int)((float)free_cols * c->box.grow / grow);
             it[a + i].w += g;
             given += g;

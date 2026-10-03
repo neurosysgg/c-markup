@@ -957,6 +957,14 @@ static void ctl_close(MU_HTML *h, int e) {
   }
 }
 
+/* a cell's colspan= / rowspan= (1 when not a number over 1; HTML's
+ * limits: 1000 columns, 65534 rows) */
+static int span_attr(const CTUI_WM_DOM *d, int e, const char *name) {
+  const char *v = ctui_wm_dom_attr(d, e, name);
+  long n = v ? strtol(v, NULL, 10) : 1;
+  return n < 1 ? 1 : n > 1000 ? 1000 : (int)n;
+}
+
 static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   MU_TAG t;
   if (mode & W_BLOCK) {
@@ -999,10 +1007,15 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       ctui_wm_markup_anchor(h->m, t.id, t.id_len);
     }
   }
+  const char *el = ctui_wm_dom_name(d, e);
+  if ((!strcmp(el, "td") || !strcmp(el, "th")) && !(mode & W_NOTAG) &&
+      h->cur->type == MU_CELL) {
+    h->cur->colspan = span_attr(d, e, "colspan");
+    h->cur->rowspan = span_attr(d, e, "rowspan");
+  }
   if (!h->st) {
     return;
   }
-  const char *el = ctui_wm_dom_name(d, e);
   if (!strcmp(el, "img") && h->img >= 0) {
     /* CSS's width and height over the attributes' */
     CTUI_WM_MARKUP_IMAGE *im = &h->m->images[h->img];

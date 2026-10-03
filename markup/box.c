@@ -660,3 +660,86 @@ void ctui_wm_css_box(const char *const *v, float font,
     b->order = (int16_t)(num > 999 ? 999 : num < -999 ? -999 : num);
   }
 }
+
+/* --- rows of inline boxes --- */
+
+/* 1 if inline box e is a box beside the others rather than text in its
+ * line: it holds a block, or is given a width (one with text alone -- a
+ * nav's links, a badge -- stays in its line) */
+static int box_like(const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st, int e) {
+  if (st->box[e].width.v >= 0) {
+    return 1;
+  }
+  for (int k = ctui_wm_dom_next(d, e, e, 0); k >= 0;
+       k = ctui_wm_dom_next(d, k, e, st->el[k].gone)) {
+    int dp = st->el[k].display;
+    if (d->nodes[k].type == CTUI_WM_DOM_ELEM && !st->el[k].gone &&
+        (dp == CTUI_WM_CSS_BLOCK || dp == CTUI_WM_CSS_LIST_ITEM ||
+         dp == CTUI_WM_CSS_TABLE_PART)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int blank(const char *s, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    if (s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' &&
+        s[i] != '\f') {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
+  for (int p = 0; p < d->nnodes; p++) {
+    const CTUI_WM_CSS_STYLE *ps = &st->el[p];
+    if (d->nodes[p].type != CTUI_WM_DOM_ELEM || ps->gone ||
+        (ps->display != CTUI_WM_CSS_BLOCK &&
+         ps->display != CTUI_WM_CSS_LIST_ITEM) ||
+        st->box[p].flow != CTUI_WM_CSS_FLOW) {
+      continue;
+    }
+    /* all it shows inline boxes, at least two, one of them a box: only
+     * white space between them (text or another inline beside them is
+     * a line they're part of) */
+    int n = 0, boxes = 0, first = -1;
+    for (int k = d->nodes[p].first; k >= 0 && n >= 0; k = d->nodes[k].next) {
+      const CTUI_WM_DOM_NODE *x = &d->nodes[k];
+      if (x->type == CTUI_WM_DOM_TEXT) {
+        n = blank(d->src + x->off, x->len) ? n : -1;
+      } else if (x->type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
+        if (!st->el[k].atomic || st->el[k].display != CTUI_WM_CSS_INLINE ||
+            st->box[k].floated) {
+          n = -1;
+          break;
+        }
+        first = first < 0 ? k : first;
+        boxes += !boxes && box_like(d, st, k);
+        n++;
+      }
+    }
+    if (n < 2 || !boxes) {
+      continue;
+    }
+    CTUI_WM_CSS_BOX *b = &st->box[p];
+    b->flow = CTUI_WM_CSS_FLEX_ROW;
+    b->wrap = 1;
+    b->reverse = 0;
+    b->justify =
+        ps->align == CTUI_WM_CSS_ALIGN_CENTER ? CTUI_WM_CSS_JUSTIFY_CENTER
+        : ps->align == CTUI_WM_CSS_ALIGN_END  ? CTUI_WM_CSS_JUSTIFY_END
+                                              : CTUI_WM_CSS_JUSTIFY_START;
+    /* on their baselines, a box's being its last line's: their bottoms */
+    int va = st->box[first].valign;
+    b->align = va == CTUI_WM_CSS_VALIGN_TOP      ? CTUI_WM_CSS_ITEMS_START
+               : va == CTUI_WM_CSS_VALIGN_MIDDLE ? CTUI_WM_CSS_ITEMS_CENTER
+                                                 : CTUI_WM_CSS_ITEMS_END;
+    for (int k = d->nodes[p].first; k >= 0; k = d->nodes[k].next) {
+      if (d->nodes[k].type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
+        st->el[k].display = CTUI_WM_CSS_BLOCK;
+      }
+    }
+  }
+}

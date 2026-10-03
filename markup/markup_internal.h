@@ -74,7 +74,8 @@ struct MU_NODE {
   unsigned char align[MU_MAX_COLS]; /* table: MU_ALIGN_* per column */
   int header;                       /* row: a header row; cell: a <th> */
   int valign; /* HTML cell: CTUI_WM_CSS_VALIGN_* (its content in the row) */
-  int html;   /* raw: an HTML block, else a table */
+  int colspan, rowspan; /* HTML cell: the columns, rows it takes (0: 1) */
+  int html;             /* raw: an HTML block, else a table */
   /* list item: its marker by CSS (list-style-type + 1: 1 none, ...; 0 =
    * the list's own: bullet by depth, or its number) */
   int mark;

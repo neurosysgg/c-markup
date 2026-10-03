@@ -276,6 +276,11 @@ int ctui_wm_css_length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
  * unset; var() already substituted), font: the element's font size */
 void ctui_wm_css_box(const char *const *v, float font,
                      const CTUI_WM_CSS_MEDIA *m, CTUI_WM_CSS_BOX *b);
+/* rows of inline boxes (inline-block, ...) that hold blocks or have a
+ * width -- cards, a gallery's pictures with their captions -- as a
+ * wrapping flex row of their parent's: the row by its text-align, the
+ * boxes by their vertical-align, each one a block in it */
+void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st);
 
 /* --- content.c: generated content, CSS counters along the cascade's walk
  * --- */

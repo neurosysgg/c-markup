@@ -2515,6 +2515,82 @@ static void test_floats(void) {
 
 /* vertical-align: a picture 2-3 lines high by its line, a cell's content
  * in its row (HTML's middle unless said) */
+static void test_inline_blocks(void) {
+  html("<style>.r{text-align:center}.c{display:inline-block;width:80px;"
+       "border:1px solid;vertical-align:top}</style><div class=r>"
+       "<div class=c><b>One</b><p>a b</p></div> <div class=c><p>Two</p>"
+       "</div></div>",
+       40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){
+          "         ┌────────┐ ┌────────┐", "         │  One   │ │  Two   │",
+          "         │        │ └────────┘", "         │  a b   │",
+          "         └────────┘", NULL}),
+      "inline boxes holding blocks: a row, centred by the text-align, "
+      "their tops together (vertical-align: top), a column apart");
+  html("<div><span style=\"display:inline-block\"><p>tall</p><p>one</p>"
+       "</span> <span style=\"display:inline-block\"><p>low</p></span>"
+       "</div>",
+       40);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"tall", "", "one  low", NULL}),
+                   "on their baselines: the bottoms together");
+  html("<ul><li style=\"display:inline-block;width:64px\"><div>[x]</div>"
+       "<div>cap one</div><li style=\"display:inline-block;width:64px\">"
+       "<div>[y]</div><div>cap</div></ul>",
+       40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"[x]      [y]", "cap one  cap", NULL}),
+      "a gallery's items: at their widths, no markers");
+  html("<p><span style=\"display:inline-block;padding:0 8px\">nav</span> "
+       "<span style=\"display:inline-block;padding:0 8px\">bar</span></p>"
+       "<div>text <span style=\"display:inline-block;width:80px\">box</span> "
+       "<span style=\"display:inline-block;width:80px\">box</span></div>",
+       40);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"nav bar", "", "text box box", NULL}),
+      "text alone in them, or text beside them: in the line as before");
+}
+
+static void test_table_spans(void) {
+  html("<table><tr><th colspan=2>A wide title over both</th></tr><tr><th>Key"
+       "</th><td>value</td></tr><tr><td rowspan=2>tall<br>cell<br>here<br>x"
+       "</td><td>one</td></tr><tr><td>two</td></tr><tr><td>a</td><td>b</td>"
+       "<td>c</td></tr></table>",
+       60);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){
+          "┌────────────────────────┬───┐", "│ A wide title over both │   │",
+          "├───────────┬────────────┼───┤", "│ Key       │ value      │   │",
+          "├───────────┼────────────┼───┤", "│ tall      │ one        │   │",
+          "│ cell      │            │   │", "│ here      │ two        │   │",
+          "│ x         │            │   │", "│ a         │ b          │ c │",
+          "└───────────┴────────────┴───┘", NULL}),
+      "colspan: a cell over both columns widening them, the rules' joins "
+      "by it; rowspan: its last row taller for it, the cells beside it "
+      "middle in theirs");
+  html("<table><tr><td rowspan=2>r</td><td>a</td><td>b</td></tr>"
+       "<tr><td colspan=5>past</td></tr></table>",
+       60);
+  CTUI_TEST_ASSERT(
+      lines_are((const char *[]){"┌───┬───┬───┐", "│ r │ a │ b │",
+                                 "│   │ past  │", "└───┴───────┘", NULL}),
+      "a cell beside a rowspan: in the next free column; columns only a "
+      "span makes: none");
+  html("<table><tr><td colspan=100>x</td><td>y</td></tr></table>", 60);
+  CTUI_TEST_ASSERT(lines_are((const char *[]){"x", "", "y", NULL}),
+                   "more columns than a table can have: its cells one "
+                   "after another");
+  html_as("<table><tr><th colspan=2>title</th></tr><tr><td>a</td>"
+          "<td>b</td></tr></table>",
+          40, CTUI_WM_MARKUP_LAYOUT_FRAMES);
+  const CTUI_WM_MARKUP_FRAME *f = g_l.frames;
+  CTUI_TEST_ASSERT(g_l.nframes == 4 && f[1].first == 1 && f[1].col == 1 &&
+                       f[1].cols == 7 && f[2].first == 2 && f[3].col == 5,
+                   "drawn: a spanning cell's sunken frame over its columns "
+                   "(%d frames, %d+%d)",
+                   g_l.nframes, f[1].col, f[1].cols);
+}
+
 static void test_valign(void) {
   const int F = CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES;
   html_as("<p>a <img src=a.gif width=40 height=40> b <img src=a.gif "
@@ -2573,6 +2649,8 @@ int main(void) {
   ctui_log_init(E_ALL);
   test_floats();
   test_valign();
+  test_inline_blocks();
+  test_table_spans();
   test_forms();
   test_marker();
   test_outline_box();

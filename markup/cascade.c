@@ -294,7 +294,9 @@ static int kw(const char *value, const char *word) {
   return first(value, &t) == CSS_IDENT && !strcasecmp(t.v, word);
 }
 
-static int display_of(const char *v, int parent) {
+/* display v's kind (CTUI_WM_CSS_*), *atomic set for an inline box of
+ * its own (inline-block, inline-flex, ...) */
+static int display_of(const char *v, int parent, uint8_t *atomic) {
   CSS_LEX lx = {.s = v, .n = strlen(v)};
   CSS_TOK t;
   int outer = -1, inner = -1;
@@ -320,6 +322,7 @@ static int display_of(const char *v, int parent) {
       inner = CTUI_WM_CSS_LIST_ITEM;
     } else if (!strncasecmp(w, "inline", 6) || !strcasecmp(w, "ruby")) {
       outer = CTUI_WM_CSS_INLINE;
+      *atomic = w[6] == '-';
     } else if (!strcasecmp(w, "block") || !strcasecmp(w, "flex") ||
                !strcasecmp(w, "grid") || !strcasecmp(w, "flow-root") ||
                !strcasecmp(w, "flow") || !strcasecmp(w, "table") ||
@@ -494,6 +497,7 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   CTUI_WM_CSS_STYLE *st = &out->el[e];
   *st = *parent;
   st->display = CTUI_WM_CSS_INLINE;
+  st->atomic = 0;
   st->gone = 0;
   st->before = st->after = 0;
   st->marker = st->marker_rgb = 0;
@@ -520,7 +524,8 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   }
   const CTUI_WM_CSS_MEDIA *m = c->media;
   if (v[P_DISPLAY]) {
-    st->display = (uint8_t)display_of(v[P_DISPLAY], parent->display);
+    st->display =
+        (uint8_t)display_of(v[P_DISPLAY], parent->display, &st->atomic);
   }
   if (v[P_VISIBILITY]) {
     st->hidden =
@@ -1282,6 +1287,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   }
   hues(d, out);
   dropdowns(&c, out);
+  ctui_wm_css_inline_rows(d, out);
   ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - cascade: %d nodes, %d rules @ tick %d\n",
             d->nnodes, c.nir, ctui_tick_advance());
   free(all);
@@ -1415,9 +1421,10 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
                                      "table part", "contents", "none"};
   const CTUI_WM_CSS_STYLE *e = &st.el[node];
   const CTUI_WM_CSS_BOX *b = &st.box[node];
-  say(out, "\ncomputed\n  display: %s%s%s%s\n",
+  say(out, "\ncomputed\n  display: %s%s%s%s%s\n",
       e->display < sizeof disp / sizeof *disp ? disp[e->display] : "?",
-      e->gone ? " (gone)" : "", e->hidden ? " (invisible)" : "",
+      e->atomic ? " (an inline box)" : "", e->gone ? " (gone)" : "",
+      e->hidden ? " (invisible)" : "",
       e->dropdown ? " (drops down on hover)" : "");
   say(out, "  color: #%06x on #%06x\n", e->color & 0xffffff, e->bg & 0xffffff);
   say(out, "  font: %.4gpx%s%s%s%s%s%s\n", (double)e->size,

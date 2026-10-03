@@ -1,9 +1,10 @@
 #ifndef CTUI_WM_LAYOUT_INTERNAL_H
 #define CTUI_WM_LAYOUT_INTERNAL_H
 
-/* What layout.c (blocks: paragraphs, lists, quotes, code, tables) and
- * layout_box.c (CSS boxes and flex rows, w2) share: the lines being made,
- * the layout's state, and the blocks laid out by either. */
+/* What layout.c (blocks: paragraphs, lists, quotes, code), layout_box.c
+ * (CSS boxes and flex rows, w2) and layout_table.c (tables) share: the
+ * lines being made, the layout's state, and the blocks laid out by
+ * each. */
 
 #include "markup/markup_internal.h"
 
@@ -107,5 +108,9 @@ void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
 /* n's children as a flex row's items */
 void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
                          int width);
+
+/* layout_table.c: table n's rows and cells (colspan, rowspan) */
+void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                          int width);
 
 #endif
