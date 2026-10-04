@@ -844,6 +844,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_html_state(const char *text, size_t len,
       m->dom_span[i] = -1;
     }
     html_dom(m, m->root, m->dom, m->dom_span, linked);
+    ctui_wm_markup_hit_index(m);
   }
   m->root->open = 0;
   ctui_logf(E_DBG,
@@ -878,6 +879,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_restyle(CTUI_WM_MARKUP *m,
   m->dom = NULL;
   n->forms = m->forms;
   html_dom(n, n->root, n->dom, n->dom_span, linked);
+  ctui_wm_markup_hit_index(n);
   n->root->open = 0;
   ctui_logf(E_DBG,
             "[CTUI_WM:MARKUP] - restyle: %d nodes, %d spans, %d links @ tick "

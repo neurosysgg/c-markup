@@ -78,7 +78,9 @@ typedef struct {
   /* changed since the parse (an attribute, a node): elements' source
    * ranges no longer show what they hold */
   int changed;
-  uint32_t seq; /* the last of a state's edits made to it (markup.h) */
+  uint32_t version; /* counted up by every change (an attribute, a node) */
+  uint32_t seq;     /* the last of a state's edits made to it (markup.h) */
+  struct CTUI_WM_DOM_EARS *ears; /* its listeners (events.c), NULL none */
 } CTUI_WM_DOM;
 
 /* s[0..n) parsed; NULL only without memory */
@@ -170,5 +172,46 @@ int ctui_wm_dom_remove(CTUI_WM_DOM *d, int node);
  * node of text (none for ""; a void element refuses): as it reads --
  * escaped unless the element takes raw text. 0, or -1 */
 int ctui_wm_dom_set_text(CTUI_WM_DOM *d, int node, const char *text);
+
+/* --- events (events.c) --- */
+
+/* Something that happened to a node -- a click, a key, the focus coming
+ * or going, a field's text, a form sent -- told to the listeners on it
+ * and then on each element above it (bubbling; no capture phase), up to
+ * the document. A listener can stop it going further up, and cancel what
+ * would follow by default (a link followed, a box ticked, a form sent):
+ * the default action is the caller's to do, once dispatch() says it may.
+ * Listeners may change the tree while it goes up (the path is taken
+ * first: a node gone since is passed over). What listens is C for now
+ * (the tests; a script host later: ts-engine.md's s1). */
+typedef struct {
+  char type[16];   /* "click", "keydown", "focus", "blur", "input",
+                    * "change", "submit", ... */
+  int target;      /* where it happened */
+  int node;        /* whose listeners hear it now */
+  const char *key; /* a keydown's: "Enter", "Escape", "a", ...; else NULL */
+  int stop;        /* a listener's: no further up */
+  int cancel;      /* a listener's: no default action */
+} CTUI_WM_DOM_EVENT;
+
+typedef void (*CTUI_WM_DOM_LISTENER)(void *ctx, CTUI_WM_DOM *d,
+                                     CTUI_WM_DOM_EVENT *ev);
+
+/* fn(ctx) to hear type on node (the document: 0): 0, or -1 (no such
+ * node, no memory). The same fn, ctx and type twice is one listener. */
+int ctui_wm_dom_listen(CTUI_WM_DOM *d, int node, const char *type,
+                       CTUI_WM_DOM_LISTENER fn, void *ctx);
+/* that listener gone (none: nothing) */
+void ctui_wm_dom_unlisten(CTUI_WM_DOM *d, int node, const char *type,
+                          CTUI_WM_DOM_LISTENER fn, void *ctx);
+/* 1 if anything listens for type anywhere in d (a caller skips the work
+ * of an event no one hears) */
+int ctui_wm_dom_heard(const CTUI_WM_DOM *d, const char *type);
+/* ev (its type and target set; key for a keydown) told to the listeners
+ * from its target up: 1 if the default action may go ahead (no listener
+ * cancelled it) */
+int ctui_wm_dom_dispatch(CTUI_WM_DOM *d, CTUI_WM_DOM_EVENT *ev);
+/* every listener gone (dom_free()'s) */
+void ctui_wm_dom_ears_free(CTUI_WM_DOM *d);
 
 #endif

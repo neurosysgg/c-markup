@@ -228,6 +228,117 @@ static void test_edits(void) {
   CTUI_TEST_ASSERT(ok, "a tree too deep refused");
 }
 
+/* what the listeners heard, in order: "type@name " each */
+static char g_heard[512];
+static int g_stop_at, g_cancel_at, g_remove_at, g_add_at;
+
+static void hear(void *ctx, CTUI_WM_DOM *d, CTUI_WM_DOM_EVENT *ev);
+
+static void hear_too(void *ctx, CTUI_WM_DOM *d, CTUI_WM_DOM_EVENT *ev) {
+  (void)ctx;
+  size_t n = strlen(g_heard);
+  snprintf(g_heard + n, sizeof g_heard - n, "too@%s ",
+           ev->node ? ctui_wm_dom_name(d, ev->node) : "#doc");
+}
+
+static void hear(void *ctx, CTUI_WM_DOM *d, CTUI_WM_DOM_EVENT *ev) {
+  size_t n = strlen(g_heard);
+  snprintf(g_heard + n, sizeof g_heard - n, "%s%s@%s ", (const char *)ctx,
+           ev->type, ev->node ? ctui_wm_dom_name(d, ev->node) : "#doc");
+  if (ev->node == g_stop_at) {
+    ev->stop = 1;
+  }
+  if (ev->node == g_cancel_at) {
+    ev->cancel = 1;
+  }
+  if (ev->node == g_remove_at) {
+    /* the target's parent gone while it goes up */
+    ctui_wm_dom_remove(d, d->nodes[ev->target].parent);
+  }
+  if (ev->node == g_add_at) {
+    ctui_wm_dom_listen(d, 0, ev->type, hear_too, NULL);
+  }
+}
+
+static int fire(const char *type, int target) {
+  g_heard[0] = '\0';
+  CTUI_WM_DOM_EVENT ev = {.target = target};
+  snprintf(ev.type, sizeof ev.type, "%s", type);
+  return ctui_wm_dom_dispatch(g_d, &ev);
+}
+
+/* events up the tree (events.c): bubbling, stop, cancel, listeners that
+ * change the tree or listen as it goes */
+static void test_events(void) {
+  doc("<div id=o><p><b>x</b></p></div>");
+  int div = first_named("div"), p = first_named("p"), b = first_named("b");
+  g_stop_at = g_cancel_at = g_remove_at = g_add_at = -1;
+  CTUI_TEST_ASSERT(fire("click", b) == 1 && !g_heard[0] &&
+                       !ctui_wm_dom_heard(g_d, "click"),
+                   "no listeners: nothing heard, the default goes ahead");
+  CTUI_TEST_ASSERT(ctui_wm_dom_listen(g_d, b, "click", hear, "") == 0 &&
+                       ctui_wm_dom_listen(g_d, div, "click", hear, "") == 0 &&
+                       ctui_wm_dom_listen(g_d, 0, "click", hear, "") == 0 &&
+                       ctui_wm_dom_listen(g_d, div, "click", hear, "") == 0 &&
+                       ctui_wm_dom_listen(g_d, div, "focus", hear, "") == 0,
+                   "listening (one twice: once)");
+  CTUI_TEST_ASSERT(ctui_wm_dom_listen(g_d, 999, "click", hear, "") == -1 &&
+                       ctui_wm_dom_listen(g_d, b, "", hear, "") == -1,
+                   "no listening on what isn't");
+  CTUI_TEST_ASSERT(ctui_wm_dom_heard(g_d, "click") &&
+                       !ctui_wm_dom_heard(g_d, "keydown"),
+                   "heard: by type");
+  CTUI_TEST_ASSERT(fire("click", b) == 1 &&
+                       !strcmp(g_heard, "click@b click@div click@#doc "),
+                   "up from the target, past one with none: %s", g_heard);
+  g_stop_at = div;
+  CTUI_TEST_ASSERT(fire("click", b) == 1 &&
+                       !strcmp(g_heard, "click@b click@div "),
+                   "stopped: no further up: %s", g_heard);
+  g_stop_at = -1;
+  g_cancel_at = b;
+  CTUI_TEST_ASSERT(fire("click", p) == 1 &&
+                       !strcmp(g_heard, "click@div click@#doc "),
+                   "from p: b's listener isn't on the way: %s", g_heard);
+  CTUI_TEST_ASSERT(fire("click", b) == 0 && strstr(g_heard, "click@#doc"),
+                   "cancelled: no default, still going up: %s", g_heard);
+  g_cancel_at = -1;
+  ctui_wm_dom_unlisten(g_d, div, "click", hear, "");
+  CTUI_TEST_ASSERT(fire("click", b) == 1 &&
+                       !strcmp(g_heard, "click@b click@#doc "),
+                   "unlistened: %s", g_heard);
+  /* as the DOM's: a node's listeners are taken as it gets there */
+  g_add_at = b;
+  CTUI_TEST_ASSERT(
+      fire("click", b) == 1 && !strcmp(g_heard, "click@b click@#doc too@#doc "),
+      "one added further up as it goes hears it there: %s", g_heard);
+  g_add_at = 0;
+  fire("click", b);
+  CTUI_TEST_ASSERT(!strcmp(g_heard, "click@b click@#doc too@#doc "),
+                   "one added on the node it's at: not this time (and the "
+                   "same one twice is one): %s",
+                   g_heard);
+  g_add_at = -1;
+  ctui_wm_dom_unlisten(g_d, 0, "click", hear_too, NULL);
+  /* the tree changed while it goes up */
+  ctui_wm_dom_listen(g_d, p, "click", hear, "");
+  g_remove_at = b;
+  CTUI_TEST_ASSERT(fire("click", b) == 1 &&
+                       !strcmp(g_heard, "click@b click@#doc "),
+                   "its parent removed: passed over: %s", g_heard);
+  CTUI_TEST_ASSERT(!ctui_wm_dom_heard(g_d, "focus") ||
+                       ctui_wm_dom_deref(g_d, ctui_wm_dom_ref(g_d, div)) == div,
+                   "a listener on a node still there stays");
+  g_remove_at = -1;
+  ctui_wm_dom_remove(g_d, div);
+  CTUI_TEST_ASSERT(!ctui_wm_dom_heard(g_d, "focus"),
+                   "a removed node's listeners are gone");
+  int div2 = ctui_wm_dom_create(g_d, "div");
+  ctui_wm_dom_insert(g_d, div2, 0, -1);
+  CTUI_TEST_ASSERT(fire("focus", div2) == 1 && !g_heard[0],
+                   "nor heard by what takes its slot");
+}
+
 static void test_tree(void) {
   const char *t = tree("<p>a<p>b<div>c</div>d");
   CTUI_TEST_ASSERT(!strcmp(t, "(p('a') p('b') div('c') 'd')"),
@@ -1649,6 +1760,7 @@ int main(void) {
   test_dropdowns();
   test_tree();
   test_edits();
+  test_events();
   test_select();
   test_path();
   test_sheet();

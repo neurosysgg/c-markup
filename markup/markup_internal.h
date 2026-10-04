@@ -173,6 +173,8 @@ struct CTUI_WM_MARKUP {
    * for nodes not shown) */
   CTUI_WM_DOM *dom;
   int32_t *dom_span;
+  /* each span's innermost element (hit.c), -1 none; NULL not made */
+  int32_t *span_el;
   /* HTML: the grids' columns (a box's grid - 1) */
   CTUI_WM_CSS_GRID *grids;
   int ngrids;
@@ -259,6 +261,11 @@ void ctui_wm_markup_state_apply(CTUI_WM_DOM *d,
 const char *ctui_wm_markup_state_attr(const CTUI_WM_DOM *d,
                                       const CTUI_WM_MARKUP_STATE *st, int node,
                                       const char *name);
+
+/* --- hit.c --- */
+
+/* m's span_el made from its dom_span (after the walk) */
+void ctui_wm_markup_hit_index(CTUI_WM_MARKUP *m);
 
 /* --- widgets.c: sites' collapsibles and tab views (web v2's k1, k2) --- */
 /* e is a site widget's activator (a link its script takes): its row + 1,

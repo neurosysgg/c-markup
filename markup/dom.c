@@ -455,6 +455,7 @@ void ctui_wm_dom_free(CTUI_WM_DOM *d) {
   free(d->nodes);
   free(d->attrs);
   free(d->pool.s);
+  ctui_wm_dom_ears_free(d);
   free(d);
 }
 
@@ -561,6 +562,7 @@ int ctui_wm_dom_set_attr(CTUI_WM_DOM *d, int node, const char *name,
     return -1;
   }
   d->changed = 1;
+  d->version++;
   for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
     if (strcmp(d->pool.s + d->attrs[a].name, name)) {
       continue;
@@ -955,6 +957,7 @@ static int slot(CTUI_WM_DOM *d, int type) {
                                    .prev = -1,
                                    .next = -1};
   d->changed = 1;
+  d->version++;
   return i;
 }
 
@@ -1059,6 +1062,7 @@ int ctui_wm_dom_detach(CTUI_WM_DOM *d, int node) {
     count(d, p);
   }
   d->changed = 1;
+  d->version++;
   return 0;
 }
 
@@ -1099,6 +1103,7 @@ int ctui_wm_dom_insert(CTUI_WM_DOM *d, int node, int parent, int before) {
     count(d, parent);
   }
   d->changed = 1;
+  d->version++;
   return 0;
 }
 
@@ -1153,6 +1158,7 @@ int ctui_wm_dom_set_text(CTUI_WM_DOM *d, int node, const char *text) {
     x->off = at;
     x->len = n;
     d->changed = 1;
+    d->version++;
     return 0;
   }
   if (ctui_wm_dom_void(d, node)) {
@@ -1166,5 +1172,6 @@ int ctui_wm_dom_set_text(CTUI_WM_DOM *d, int node, const char *text) {
     ctui_wm_dom_remove(d, d->nodes[node].first);
   }
   d->changed = 1;
+  d->version++;
   return t >= 0 ? ctui_wm_dom_insert(d, t, node, -1) : 0;
 }

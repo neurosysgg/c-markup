@@ -96,6 +96,7 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
   free(m->anchor_set);
   ctui_wm_dom_free(m->dom);
   free(m->dom_span);
+  free(m->span_el);
   free(m->grids);
   for (int i = 0; i < m->nimages; i++) {
     free(m->images[i].src);

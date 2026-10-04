@@ -6,7 +6,10 @@
  * go to its tree as they are, then the document is made again from it
  * (markup.h's restyle: the cascade and the walk on a tree whose slots
  * aren't in document order) and laid out; the tree read back (as HTML,
- * as text, paths) and its refs checked. */
+ * as text, paths) and its refs checked. Listeners (that change the tree
+ * as they hear, stop, cancel) on some nodes hear events dispatched from
+ * others; every cell of the layout and every link asked for its
+ * element. */
 #include "fuzz.h"
 
 #include "markup/markup.h"
@@ -34,6 +37,34 @@ static const char *const VALUES[] = {"a",
                                      ".a{display:flex}"};
 
 #define N(a) ((int)(sizeof(a) / sizeof *(a)))
+
+/* a listener: the edit its byte says, made as it hears */
+static void ear(void *ctx, CTUI_WM_DOM *d, CTUI_WM_DOM_EVENT *ev) {
+  uint8_t b = (uint8_t)(uintptr_t)ctx;
+  int n = (int)b % d->nnodes;
+  switch (b % 7) {
+  case 0:
+    ctui_wm_dom_remove(d, n);
+    break;
+  case 1:
+    ctui_wm_dom_set_text(d, ev->node, "heard");
+    break;
+  case 2:
+    ev->stop = 1;
+    break;
+  case 3:
+    ev->cancel = 1;
+    break;
+  case 4:
+    ctui_wm_dom_listen(d, n, ev->type, ear, ctx);
+    break;
+  case 5:
+    ctui_wm_dom_unlisten(d, ev->node, ev->type, ear, ctx);
+    break;
+  default:
+    ctui_wm_dom_insert(d, ctui_wm_dom_create(d, "b"), n, -1);
+  }
+}
 
 /* a node of d's from a byte: any slot (a free one too: the calls must
  * refuse it), now and then -1 */
@@ -69,7 +100,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   for (size_t i = 0; d && i < nops; i++) {
     const uint8_t *o = ops + i * 4;
     int a = pick(d, o[1]), b = pick(d, o[2]), c = pick(d, o[3]);
-    switch (o[0] % 8) {
+    switch (o[0] & 7) {
     case 0:
       a = ctui_wm_dom_create(d, NAMES[o[1] % N(NAMES)]);
       break;
@@ -102,12 +133,23 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                              o[3] & 1 ? NULL : VALUES[o[3] % N(VALUES)]);
       }
       break;
-    default:
+    case 7:
       /* an edit as the inspector makes it: through the state */
       if (a >= 0) {
         ctui_wm_markup_state_edit(&st, d, o[2] % 3, a, ATTRS[o[3] % N(ATTRS)],
                                   VALUES[o[3] % N(VALUES)]);
       }
+      break;
+    }
+    /* now and then a listener, now and then an event */
+    if (o[0] & 0x10 && a >= 0) {
+      ctui_wm_dom_listen(d, a, o[0] & 0x20 ? "click" : "focus", ear,
+                         (void *)(uintptr_t)o[3]);
+    }
+    if (o[0] & 0x40 && b >= 0) {
+      CTUI_WM_DOM_EVENT ev = {.target = b};
+      snprintf(ev.type, sizeof ev.type, "%s", o[0] & 0x80 ? "click" : "focus");
+      ctui_wm_dom_dispatch(d, &ev);
     }
     if (a >= 0 && nrefs < 32) {
       refs[nrefs++] = ctui_wm_dom_ref(d, a);
@@ -153,6 +195,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     CTUI_WM_MARKUP_LINES l = {0};
     ctui_wm_markup_layout_as(
         m, 40, CTUI_WM_MARKUP_LAYOUT_CHIPS | CTUI_WM_MARKUP_LAYOUT_FRAMES, &l);
+    /* what's where (hit.c): each cell's element, each link's */
+    const CTUI_WM_DOM *t = ctui_wm_markup_dom(m);
+    for (int li = 0; li < l.nlines && li < 64; li++) {
+      for (int col = -1; col <= 41; col += 3) {
+        int e = ctui_wm_markup_node_at(m, &l, li, col);
+        FUZZ_CHECK(e == -1 || (t && e > 0 && e < t->nnodes &&
+                               t->nodes[e].type == CTUI_WM_DOM_ELEM),
+                   "line %d col %d: element %d", li, col, e);
+      }
+    }
+    for (int k = 0; k < l.nlinks; k++) {
+      int e = ctui_wm_markup_link_node(m, &l, k);
+      FUZZ_CHECK(e == -1 || (t && e > 0 && e < t->nnodes &&
+                             t->nodes[e].type == CTUI_WM_DOM_ELEM),
+                 "link %d: element %d", k, e);
+    }
     ctui_wm_markup_layout(m, 7, &l);
     ctui_wm_markup_lines_free(&l);
     ctui_wm_markup_free(m);

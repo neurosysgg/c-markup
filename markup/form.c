@@ -306,6 +306,25 @@ static int form_of(const CTUI_WM_DOM *d, int e) {
   return -1;
 }
 
+int ctui_wm_markup_is_field(const CTUI_WM_DOM *d, int node) {
+  return node > 0 && node < d->nnodes &&
+         d->nodes[node].type == CTUI_WM_DOM_ELEM && is_field(d, node) &&
+         !disabled(d, node);
+}
+
+int ctui_wm_markup_form_of(const CTUI_WM_DOM *d, int node) {
+  return node > 0 && node < d->nnodes && d->nodes[node].type == CTUI_WM_DOM_ELEM
+             ? form_of(d, node)
+             : -1;
+}
+
+void ctui_wm_markup_state_make(CTUI_WM_MARKUP *m,
+                               const CTUI_WM_MARKUP_STATE *state) {
+  if (m && m->dom) {
+    ctui_wm_markup_state_apply(m->dom, state);
+  }
+}
+
 /* e is one of form's controls */
 static int owned(const CTUI_WM_DOM *d, int form, int e) {
   return labelable(d, e) && form_of(d, e) == form;

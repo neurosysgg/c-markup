@@ -235,6 +235,17 @@ enum {
 /* element node of d as a site widget's activator: CTUI_WM_MARKUP_WIDGET_* */
 int ctui_wm_markup_widget_kind(const CTUI_WM_DOM *d, int node);
 
+/* 1 if element node of d is a text field (a text-like input, a
+ * textarea): what's typed into */
+int ctui_wm_markup_is_field(const CTUI_WM_DOM *d, int node);
+/* the form control node belongs to (its form=, else the <form> round
+ * it) in d, -1 none */
+int ctui_wm_markup_form_of(const CTUI_WM_DOM *d, int node);
+/* state's edits not yet made to m's tree made now (an event's listeners
+ * read the tree as the user left it); restyle() does it too */
+void ctui_wm_markup_state_make(CTUI_WM_MARKUP *m,
+                               const CTUI_WM_MARKUP_STATE *state);
+
 /* the control label element node is for (its for=, else the first
  * control in it) in d, -1 none */
 int ctui_wm_markup_label_for(const CTUI_WM_DOM *d, int node);
@@ -511,5 +522,21 @@ int ctui_wm_markup_node_spans(const CTUI_WM_MARKUP *m, int node, int *from,
 int ctui_wm_markup_node_lines(const CTUI_WM_MARKUP *m,
                               const CTUI_WM_MARKUP_LINES *l, int node,
                               int *first, int *last);
+
+/* the other way (hit.c): the element shown at line li, column col of m
+ * laid out as l -- the innermost one whose text is there (a click's
+ * target); on a cell the layout drew (a bullet, a border, blank) the
+ * nearest text's on that line. -1 none (another line, no tree) */
+int ctui_wm_markup_node_at(const CTUI_WM_MARKUP *m,
+                           const CTUI_WM_MARKUP_LINES *l, int li, int col);
+/* the element link stands for: a control's own, else the <a> (<area>)
+ * it was made from (the innermost element of its text without one);
+ * -1 none (not shown, no tree) */
+int ctui_wm_markup_link_node(const CTUI_WM_MARKUP *m,
+                             const CTUI_WM_MARKUP_LINES *l, int link);
+/* m's tree to change (an event's listeners, which may change it), NULL
+ * for markdown and text. What's changed so shows once m is made again
+ * (restyle()); unlike a state's edits it isn't made again by a parse. */
+CTUI_WM_DOM *ctui_wm_markup_dom_edit(CTUI_WM_MARKUP *m);
 
 #endif
