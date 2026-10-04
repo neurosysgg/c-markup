@@ -56,6 +56,10 @@ typedef struct CTUI_WM_CSS_SHEET CTUI_WM_CSS_SHEET;
 CTUI_WM_CSS_SHEET *ctui_wm_css_sheet_parse(const char *s, size_t n,
                                            const CTUI_WM_CSS_MEDIA *media);
 void ctui_wm_css_sheet_free(CTUI_WM_CSS_SHEET *sh);
+/* 1 if a media query list (<style media>'s, @media's, matchMedia()'s)
+ * holds for m */
+int ctui_wm_css_media_match(const char *s, size_t n,
+                            const CTUI_WM_CSS_MEDIA *m);
 /* its rules (a selector list counts once per selector) */
 int ctui_wm_css_sheet_rules(const CTUI_WM_CSS_SHEET *sh);
 

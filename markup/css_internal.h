@@ -277,9 +277,6 @@ const char *ctui_wm_css_prop_name(int prop);
  * decls: the first one's index (their count in *n) */
 uint32_t ctui_wm_css_decls(CTUI_WM_CSS_SHEET *sh, const char *s, size_t len,
                            uint32_t *n);
-/* 1 if a media query list (<style media>'s, @media's) holds for m */
-int ctui_wm_css_media_match(const char *s, size_t n,
-                            const CTUI_WM_CSS_MEDIA *m);
 
 /* --- box.c: the box's values --- */
 

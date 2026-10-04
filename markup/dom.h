@@ -200,9 +200,20 @@ typedef struct {
   int target;      /* where it happened */
   int node;        /* whose listeners hear it now */
   const char *key; /* a keydown's: "Enter", "Escape", "a", ...; else NULL */
+  unsigned mods;   /* the keys held: CTUI_WM_DOM_SHIFT.. */
+  int button;      /* a click's: 0 the main one, 1 middle, 2 the other */
+  int x, y;        /* where a click was, in the page's cells; -1 not known */
+  unsigned serial; /* dispatch()'s: one each time it's called */
   int stop;        /* a listener's: no further up */
   int cancel;      /* a listener's: no default action */
 } CTUI_WM_DOM_EVENT;
+
+/* CTUI_WM_DOM_EVENT.mods (ctui's CTUI_MOD_* values) */
+enum {
+  CTUI_WM_DOM_SHIFT = 1 << 0,
+  CTUI_WM_DOM_ALT = 1 << 1,
+  CTUI_WM_DOM_CTRL = 1 << 2,
+};
 
 typedef void (*CTUI_WM_DOM_LISTENER)(void *ctx, CTUI_WM_DOM *d,
                                      CTUI_WM_DOM_EVENT *ev);
