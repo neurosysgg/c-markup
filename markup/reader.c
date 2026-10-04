@@ -3,8 +3,10 @@
 
 #include "markup/markup_internal.h"
 
+#include "base/json.h"
 #include "ctui.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +36,7 @@ enum {
 
 typedef struct {
   int parent;
+  int node;                       /* the tree's */
   size_t open, inner, end, close; /* <x ...>, its content, </x>, after */
   char name[12];
   unsigned flags;
@@ -48,6 +51,13 @@ typedef struct {
   int nel, cap;
   CTUI_WM_MARKUP_PAGE *info;
   CTUI_WM_BUF head; /* the page's <style>s and <link>s, in its order */
+  /* j0: the text a reader sees (letters and digits outside the head,
+   * <noscript>, <template>), inline script bytes, scripts linked */
+  long seen, js, js_src;
+  int frames; /* frameset, frame, iframe: their pages are its text */
+  int media;  /* img, picture, video: pictures are something to see */
+  /* what its ld+json islands say: what the metas leave open, after */
+  char about[256], by[128], blurb[512];
 } R;
 
 #define MAX_ELEMENTS (1 << 18)
@@ -156,7 +166,7 @@ static const char *attr_raw(const CTUI_WM_DOM *d, int node, const char *name,
  * when its name, role or attributes say so or the page's styles (st:
  * NULL without) hide it; its index, -1 past the limit */
 static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
-                   int parent, const CTUI_WM_CSS_STYLES *st) {
+                   int parent, const CTUI_WM_CSS_STYLES *st, int widget) {
   if (r->nel >= MAX_ELEMENTS) {
     return -1;
   }
@@ -173,6 +183,7 @@ static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
   EL *e = &r->el[r->nel];
   memset(e, 0, sizeof *e);
   e->parent = parent;
+  e->node = node;
   e->open = x->off;
   e->close = x->off + x->len;
   e->inner = tag_end(d->src, e->close, e->open);
@@ -180,8 +191,15 @@ static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
   snprintf(e->name, sizeof e->name, "%s", nm);
   const char *role = ctui_wm_dom_attr(d, node, "role");
   const char *aria = ctui_wm_dom_attr(d, node, "aria-hidden");
-  int unseen = st && node < st->n && (st->el[node].gone || st->el[node].hidden);
-  if (is_in(nm, chrome) || unseen || ctui_wm_dom_attr(d, node, "hidden") ||
+  /* a site widget's part (its tab bar, a folded log, another tab's
+   * panel) is the widget's to show, not chrome; inside a hidden one, only
+   * an element's own display hides it */
+  int part = ctui_wm_markup_widget_part(d, node) > 0;
+  int unseen = st && node < st->n &&
+               (st->el[node].gone || st->el[node].hidden) &&
+               (!widget || (!part && st->el[node].display == CTUI_WM_CSS_NONE));
+  if ((is_in(nm, chrome) && !part) || unseen ||
+      ctui_wm_dom_attr(d, node, "hidden") ||
       (aria && !strcasecmp(aria, "true")) ||
       (role && mentions(role, strlen(role), chrome_roles))) {
     e->flags |= EL_DROP;
@@ -198,7 +216,7 @@ static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
     if (vn && mentions(v, vn, positive)) {
       e->flags |= EL_POS;
     }
-    if (vn && mentions(v, vn, negative)) {
+    if (vn && mentions(v, vn, negative) && !part) {
       e->flags |= EL_NEG;
     }
   }
@@ -300,10 +318,134 @@ static void refresh_of(R *r, const char *v, size_t n) {
   r->info->refresh[k] = '\0';
 }
 
+/* --- j0: what an app's metadata says about it --- */
+
+/* s into out (cap bytes) unless it has something: blanks folded, cut at a
+ * character's start */
+static void about_set(char *out, size_t cap, const char *s) {
+  if (!s || out[0]) {
+    return;
+  }
+  size_t k = 0;
+  int space = 1;
+  for (; *s && k + 1 < cap; s++) {
+    int blank = *s == ' ' || *s == '\t' || *s == '\n' || *s == '\r';
+    if (!(blank && space)) {
+      out[k++] = blank ? ' ' : *s;
+    }
+    space = blank;
+  }
+  if (*s && ((unsigned char)*s & 0xc0) == 0x80) {
+    /* cut inside a character: back to its start */
+    while (k > 0 && ((unsigned char)out[k - 1] & 0xc0) == 0x80) {
+      k--;
+    }
+    k -= k > 0 && ((unsigned char)out[k - 1] & 0x80);
+  }
+  while (k > 0 && out[k - 1] == ' ') {
+    k--;
+  }
+  out[k] = '\0';
+}
+
+/* a name: a string, or an object's "name" (an array: its first) */
+static const char *name_of(const CTUI_WM_JSON *v) {
+  if (v && v->type == CTUI_WM_JSON_ARRAY) {
+    v = v->count ? &v->items[0] : NULL;
+  }
+  if (v && v->type == CTUI_WM_JSON_OBJECT) {
+    v = ctui_wm_json_get(v, "name");
+  }
+  return v && v->type == CTUI_WM_JSON_STRING ? v->string : NULL;
+}
+
+/* schema.org's objects in an ld+json value: an Article's headline, a
+ * ProfilePage's person, a Product's name; by whom; its description */
+static void island(R *r, const CTUI_WM_JSON *v, int depth) {
+  if (!v || depth > 4) {
+    return;
+  }
+  if (v->type == CTUI_WM_JSON_ARRAY) {
+    for (int i = 0; i < v->count; i++) {
+      island(r, &v->items[i], depth + 1);
+    }
+    return;
+  }
+  if (v->type != CTUI_WM_JSON_OBJECT) {
+    return;
+  }
+  const CTUI_WM_JSON *graph = ctui_wm_json_get(v, "@graph");
+  if (graph) {
+    island(r, graph, depth + 1);
+    return;
+  }
+  const CTUI_WM_JSON *who = ctui_wm_json_get(v, "mainEntity");
+  const char *head = ctui_wm_json_str(ctui_wm_json_get(v, "headline"), NULL);
+  about_set(r->about, sizeof r->about,
+            head ? head
+                 : ctui_wm_json_str(ctui_wm_json_get(v, "name"), name_of(who)));
+  about_set(r->by, sizeof r->by, name_of(ctui_wm_json_get(v, "author")));
+  about_set(
+      r->blurb, sizeof r->blurb,
+      ctui_wm_json_str(
+          ctui_wm_json_get(v, "description"),
+          who ? ctui_wm_json_str(ctui_wm_json_get(who, "description"), NULL)
+              : NULL));
+}
+
+/* og:title, og:description, description, author */
+static void metas(R *r, const CTUI_WM_DOM *d, int node) {
+  const char *k = ctui_wm_dom_attr(d, node, "property");
+  k = k ? k : ctui_wm_dom_attr(d, node, "name");
+  const char *v = ctui_wm_dom_attr(d, node, "content");
+  if (!k || !v || !r->info) {
+    return;
+  }
+  CTUI_WM_MARKUP_PAGE *in = r->info;
+  if (!strcasecmp(k, "og:title")) {
+    about_set(in->about, sizeof in->about, v);
+  } else if (!strcasecmp(k, "og:description") ||
+             !strcasecmp(k, "description")) {
+    about_set(in->blurb, sizeof in->blurb, v);
+  } else if (!strcasecmp(k, "author")) {
+    about_set(in->by, sizeof in->by, v);
+  }
+}
+
+/* a <script>: linked, counted, or a data island read */
+static void script_of(R *r, const CTUI_WM_DOM *d, int node) {
+  const CTUI_WM_DOM_NODE *x = &d->nodes[node];
+  const char *type = ctui_wm_dom_attr(d, node, "type");
+  if (ctui_wm_dom_attr(d, node, "src")) {
+    r->js_src++;
+    return;
+  }
+  size_t n = x->first >= 0 ? d->nodes[x->first].len : 0;
+  if (type && !strcasecmp(type, "application/ld+json") && n && r->info &&
+      n < (1 << 20)) {
+    char *s = malloc(n + 1);
+    if (s) {
+      memcpy(s, d->src + d->nodes[x->first].off, n);
+      s[n] = '\0';
+      char err[64];
+      CTUI_WM_JSON *v = ctui_wm_json_parse(s, err, sizeof err);
+      island(r, v, 0);
+      ctui_wm_json_free(v);
+      free(s);
+    }
+  } else if (!type || !*type || strcasestr(type, "javascript") ||
+             !strcasecmp(type, "module")) {
+    r->js += (long)n;
+  }
+}
+
 /* what element node says about the page (its title, <base>, a meta
  * refresh) and, with heads, its <style>s and <link>s, into r */
 static void info_of(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
                     int heads) {
+  if (!d->src) {
+    return;
+  }
   const CTUI_WM_DOM_NODE *x = &d->nodes[node];
   size_t n = 0;
   const char *v;
@@ -334,6 +476,11 @@ static void info_of(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
       r->info->base[n] = '\0';
     }
   }
+  if (!heads && !strcmp(nm, "meta")) {
+    metas(r, d, node);
+  } else if (!heads && !strcmp(nm, "script")) {
+    script_of(r, d, node);
+  }
   const char *equiv = ctui_wm_dom_attr(d, node, "http-equiv");
   if (!strcmp(nm, "meta") && !r->info->refresh[0] && equiv &&
       !strcasecmp(equiv, "refresh") && (v = attr_raw(d, node, "content", &n))) {
@@ -347,7 +494,7 @@ static void info_of(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
  * none). info only: what the page says, no ELs */
 static void scan(R *r, const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
                  int info_only) {
-  enum { IN_LINK = 1, NO_TEXT = 2 };
+  enum { IN_LINK = 1, NO_TEXT = 2, IN_WIDGET = 4, QUIET = 8 };
   int *el_of = malloc(sizeof *el_of * (size_t)d->nnodes);
   unsigned char *in = calloc((size_t)d->nnodes, 1);
   if (!el_of || !in) {
@@ -365,6 +512,12 @@ static void scan(R *r, const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
       if (!info_only && !(in[i] & NO_TEXT) && !(up >= 0 && d->nodes[up].raw)) {
         text_in(r, pe, d->src + x->off, x->len, in[i] & IN_LINK);
       }
+      for (uint32_t k = 0; info_only && !(in[i] & (NO_TEXT | QUIET)) &&
+                           !(up >= 0 && d->nodes[up].raw) && k < x->len;
+           k++) {
+        r->seen += isalnum((unsigned char)d->src[x->off + k]) != 0 ||
+                   ((unsigned char)d->src[x->off + k] & 0xc0) == 0xc0;
+      }
       continue;
     }
     if (x->type != CTUI_WM_DOM_ELEM) {
@@ -372,13 +525,29 @@ static void scan(R *r, const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
     }
     const char *nm = ctui_wm_dom_name(d, i);
     info_of(r, d, i, nm, !info_only);
+    in[i] |= !strcmp(nm, "head") || !strcmp(nm, "noscript") ||
+                     !strcmp(nm, "template")
+                 ? QUIET
+                 : 0;
     if (info_only) {
+      if (!(in[i] & QUIET)) {
+        r->frames += !strcmp(nm, "frameset") || !strcmp(nm, "frame") ||
+                     !strcmp(nm, "iframe");
+        r->media += !strcmp(nm, "img") || !strcmp(nm, "picture") ||
+                    !strcmp(nm, "video");
+      }
       continue;
     }
     in[i] |= !strcmp(nm, "a") ? IN_LINK : 0;
     in[i] |= !strcmp(nm, "svg") || !strcmp(nm, "math") ? NO_TEXT : 0;
+    in[i] |= st && ctui_wm_markup_widget_part(d, i) > 0 &&
+                     !st->el[ctui_wm_markup_widget_part(d, i)].gone
+                 ? IN_WIDGET
+                 : 0;
     /* a void one (or one past the limit): its parent's */
-    int me = is_in(nm, voids) ? -1 : open_el(r, d, i, nm, pe, st);
+    int me = is_in(nm, voids)
+                 ? -1
+                 : open_el(r, d, i, nm, pe, st, (in[i] & IN_WIDGET) != 0);
     el_of[i] = me >= 0 ? me : pe;
   }
   free(el_of);
@@ -466,9 +635,12 @@ static int within(const R *r, int i, int chosen) {
 }
 
 /* el c's content into b, its chrome left out */
-static void copy_out(const R *r, int c, CTUI_WM_BUF *b) {
+static void copy_out(const R *r, int c, int whole, CTUI_WM_BUF *b) {
   const EL *top_el = &r->el[c];
   size_t at = top_el->inner;
+  if (whole) {
+    ctui_wm_buf_add(b, r->s + top_el->open, top_el->inner - top_el->open);
+  }
   for (int i = c + 1; i < r->nel && r->el[i].open < top_el->end; i++) {
     const EL *e = &r->el[i];
     if (e->open < at || !left_out(e) || !within(r, i, c)) {
@@ -482,6 +654,9 @@ static void copy_out(const R *r, int c, CTUI_WM_BUF *b) {
   }
   if (top_el->end > at) {
     ctui_wm_buf_add(b, r->s + at, top_el->end - at);
+  }
+  if (whole) {
+    ctui_wm_buf_add(b, r->s + top_el->end, top_el->close - top_el->end);
   }
   ctui_wm_buf_add(b, "\n", 1);
 }
@@ -546,6 +721,52 @@ static int choose(R *r, int *pick, int cap) {
   return np;
 }
 
+/* j0: a page with fewer letters than this of its own (outside the head,
+ * <noscript>, <template>: a "Loading..." at most) and a linked script, or
+ * this many bytes of inline script, builds itself: an app (Spotify,
+ * Discord, Bluesky, Instagram: none at all; a sign-in page has hundreds).
+ * Not a frameset or a page of iframes (those are its text), nor one with
+ * pictures (something to see). */
+#define APP_TEXT 20
+#define APP_JS 1024
+
+/* s HTML-escaped into b */
+static void escaped(CTUI_WM_BUF *b, const char *s) {
+  for (; *s; s++) {
+    if (*s == '<') {
+      ctui_wm_buf_add(b, "&lt;", 4);
+    } else if (*s == '&') {
+      ctui_wm_buf_add(b, "&amp;", 5);
+    } else {
+      ctui_wm_buf_add(b, s, 1);
+    }
+  }
+}
+
+/* an app's page as what it says it is: its own markup is a mount point,
+ * a <noscript> asking for JavaScript and its styles, nothing to read */
+static void app_page(const CTUI_WM_MARKUP_PAGE *info, CTUI_WM_BUF *b) {
+  ctui_wm_buf_add(b, "<h1>", 4);
+  escaped(b, info->about[0]   ? info->about
+             : info->title[0] ? info->title
+                              : "An app");
+  ctui_wm_buf_add(b, "</h1>", 5);
+  if (info->by[0]) {
+    ctui_wm_buf_add(b, "<p>by ", 6);
+    escaped(b, info->by);
+    ctui_wm_buf_add(b, "</p>", 4);
+  }
+  if (info->blurb[0]) {
+    ctui_wm_buf_add(b, "<p>", 3);
+    escaped(b, info->blurb);
+    ctui_wm_buf_add(b, "</p>", 4);
+  }
+  static const char note[] =
+      "<p><em>This page builds itself with JavaScript, which isn't run "
+      "here.</em></p>";
+  ctui_wm_buf_add(b, note, sizeof note - 1);
+}
+
 CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
                                     CTUI_WM_MARKUP_PAGE *info,
                                     const CTUI_WM_CSS_LINKED *linked) {
@@ -556,9 +777,9 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
                                        CTUI_WM_MARKUP_PAGE *info,
                                        const CTUI_WM_CSS_LINKED *linked,
                                        const CTUI_WM_MARKUP_STATE *state) {
-  if (info) {
-    memset(info, 0, sizeof *info);
-  }
+  CTUI_WM_MARKUP_PAGE own;
+  info = info ? info : &own;
+  memset(info, 0, sizeof *info);
   CTUI_WM_DOM *d = ctui_wm_dom_parse(text, len);
   if (!d) {
     return ctui_wm_markup_html_state(text, len, linked, state);
@@ -566,6 +787,23 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
   R r = {.s = d->src, .n = d->len, .info = info};
   /* what the page says first: its <base> before its sheets are asked for */
   scan(&r, d, NULL, 1);
+  if (r.seen < APP_TEXT && !r.frames && !r.media &&
+      (r.js_src > 0 || r.js >= APP_JS)) {
+    /* an app: what it says it is, over what little it has (the metas
+     * first: they're written to be shown) */
+    info->app = 1;
+    about_set(info->about, sizeof info->about, r.about);
+    about_set(info->by, sizeof info->by, r.by);
+    about_set(info->blurb, sizeof info->blurb, r.blurb);
+    CTUI_WM_BUF b = {0};
+    app_page(info, &b);
+    ctui_wm_dom_free(d);
+    CTUI_WM_MARKUP *m =
+        b.s ? ctui_wm_markup_html_state(b.s, b.len, linked, state)
+            : ctui_wm_markup_html_state(text, len, linked, state);
+    free(b.s);
+    return m;
+  }
   if (!reader) {
     ctui_wm_dom_free(d);
     return ctui_wm_markup_html_state(text, len, linked, state);
@@ -617,7 +855,18 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
     ctui_wm_buf_add(&b, "</h1>\n", 6);
   }
   for (int k = 0; k < np; k++) {
-    copy_out(&r, pick[k], &b);
+    /* a site widget or a part of one (a tab's panel): all of it, its own
+     * tags too (what it's known by) */
+    int w = ctui_wm_markup_widget_around(d, r.el[pick[k]].node);
+    for (int i = pick[k]; w > 0 && i >= 0; i = r.el[i].parent) {
+      if (r.el[i].node == w) {
+        pick[k] = i;
+      }
+    }
+    if (k > 0 && pick[k] == pick[k - 1]) {
+      continue;
+    }
+    copy_out(&r, pick[k], w > 0, &b);
   }
   ctui_logf(E_DBG,
             "[CTUI_WM:MARKUP] - reader: %d elements, content <%s> (%d "

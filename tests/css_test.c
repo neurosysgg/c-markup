@@ -231,6 +231,17 @@ static void test_select(void) {
   SEL(":has(> h2)", "d1");
   SEL("a:link", "a1");
   SEL(":checked", "i1");
+  SEL(":target", "");
+  for (int e = 1; e < g_d->nnodes; e++) {
+    const char *id = ctui_wm_dom_attr(g_d, e, "id");
+    if (id && !strcmp(id, "p2")) {
+      g_d->target = e; /* the state's fragment (dom.h's target) */
+    }
+  }
+  SEL(":target", "p2");
+  SEL(":target-within", "html body d1 p2");
+  SEL("div:has(:target)", "d1");
+  g_d->target = 0;
   SEL(":disabled", "i1");
   SEL("p:lang(en)", "p1 p2 p3");
   SEL("p:lang(de)", "p4");
@@ -518,6 +529,15 @@ static void test_cascade(void) {
   s = styled(page, ".sr-only { position: absolute; top: calc(-1em + 2px) }",
              640, ".sr-only");
   CTUI_TEST_ASSERT(!s->gone, "a little way up: shown");
+  s = styled(page,
+             "i { display: inline-block; display: -moz-inline-stack;"
+             " *display: inline }",
+             640, "i");
+  CTUI_TEST_ASSERT(s->display == CTUI_WM_CSS_INLINE && s->atomic,
+                   "an engine's display word we don't know dropped, as a "
+                   "browser does (Wikidot's tab bars)");
+  s = styled(page, "i { display: block; display: var(--d, flex) }", 640, "i");
+  CTUI_TEST_ASSERT(s->display == CTUI_WM_CSS_BLOCK, "var() kept");
   s = styled(page, ".sr-only { position: fixed; left: -25rem; width: 15rem }",
              640, ".sr-only");
   CTUI_TEST_ASSERT(s->gone, "a drawer past the left edge: gone (SCP)");

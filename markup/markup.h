@@ -60,6 +60,12 @@ typedef struct {
   /* <meta http-equiv=refresh> within 10 s: where to, as written ("" =
    * none; "" too for a reload of itself) */
   char refresh[2048];
+  /* an app (js-subset.md j0): no text of its own outside <noscript>, and
+   * scripts to build it -- shown with a header of what its metadata says
+   * (application/ld+json, og: and author metas): its name, by whom, a
+   * line about it ("" none) */
+  int app;
+  char about[256], by[128], blurb[512];
 } CTUI_WM_MARKUP_PAGE;
 
 /* a web page's HTML parsed, info (NULL: not wanted) filled -- before
@@ -163,6 +169,9 @@ typedef struct {
 typedef struct {
   CTUI_WM_MARKUP_EDIT *edits;
   int n, cap;
+  /* the URL's fragment, decoded (NULL none): the element it names -- an
+   * id, else an <a name> -- matches :target */
+  char *target;
 } CTUI_WM_MARKUP_STATE;
 
 /* node's attribute name set to value (NULL: removed), in place of an
@@ -171,6 +180,11 @@ int ctui_wm_markup_state_set(CTUI_WM_MARKUP_STATE *s, int node,
                              const char *name, const char *value);
 /* every edit gone (s itself kept) */
 void ctui_wm_markup_state_clear(CTUI_WM_MARKUP_STATE *s);
+/* the fragment :target is from (as in a URL: %XX decoded here; NULL or
+ * "" none): 1 if that's a change */
+int ctui_wm_markup_state_target(CTUI_WM_MARKUP_STATE *s, const char *frag);
+/* m's CSS has :target rules (a new fragment restyles it) */
+int ctui_wm_markup_uses_target(const CTUI_WM_MARKUP *m);
 
 /* ctui_wm_markup_page() with state's edits made to its tree; with a
  * state (an empty one too) the controls are links, without (NULL, and
@@ -183,6 +197,16 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
 /* the element link stands for when it's a control (an input, a select,
  * a textarea, a button, a <summary>, a label), -1 for a plain link */
 int ctui_wm_markup_control(const CTUI_WM_MARKUP *m, int link);
+
+/* what a site widget's activator (a control: web v2's k1, k2) does */
+enum {
+  CTUI_WM_MARKUP_WIDGET_NONE = 0,
+  CTUI_WM_MARKUP_WIDGET_OPEN,  /* unfolds a collapsible */
+  CTUI_WM_MARKUP_WIDGET_CLOSE, /* folds it again */
+  CTUI_WM_MARKUP_WIDGET_TAB,   /* shows its tab's panel */
+};
+/* element node of d as a site widget's activator: CTUI_WM_MARKUP_WIDGET_* */
+int ctui_wm_markup_widget_kind(const CTUI_WM_DOM *d, int node);
 
 /* the control label element node is for (its for=, else the first
  * control in it) in d, -1 none */

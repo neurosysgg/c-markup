@@ -125,6 +125,8 @@ int ctui_wm_css_complex_match(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
 void ctui_wm_css_assume_hover(int on);
 /* x needs one of them somewhere (in :is(), :not(), ... too) */
 int ctui_wm_css_complex_hover(const SEL_COMPLEX *x);
+/* x needs :target or :target-within somewhere */
+int ctui_wm_css_complex_target(const SEL_COMPLEX *x);
 /* x written out as a selector ("ul.nav > li:nth-child(2n+1)"), appended
  * to b */
 void ctui_wm_css_complex_text(const SEL_COMPLEX *x, CTUI_WM_BUF *b);

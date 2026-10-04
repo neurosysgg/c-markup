@@ -1385,6 +1385,9 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   }
   hues(d, out);
   asides(&c, out);
+  for (int i = 0; i < c.nir && !out->targets; i++) {
+    out->targets = c.ir[i].r && ctui_wm_css_complex_target(c.ir[i].r->x);
+  }
   dropdowns(&c, out);
   ctui_wm_css_inline_rows(d, out);
   ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - cascade: %d nodes, %d rules @ tick %d\n",

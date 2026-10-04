@@ -564,6 +564,75 @@ static int prop_of(const char *name) {
                                             : -1;
 }
 
+/* display's value v[0..n) is one CSS knows (a word of an engine's own
+ * too): -moz-inline-stack, an old Gecko's, would otherwise win over the
+ * inline-block before it (Wikidot's tab bars) where a browser drops it */
+static int display_ok(const char *v, size_t n) {
+  static const char *const words[] = {"none",
+                                      "contents",
+                                      "block",
+                                      "inline",
+                                      "inline-block",
+                                      "inline-flex",
+                                      "inline-grid",
+                                      "inline-table",
+                                      "flex",
+                                      "grid",
+                                      "flow",
+                                      "flow-root",
+                                      "list-item",
+                                      "table",
+                                      "table-row",
+                                      "table-cell",
+                                      "table-caption",
+                                      "table-column",
+                                      "table-column-group",
+                                      "table-header-group",
+                                      "table-footer-group",
+                                      "table-row-group",
+                                      "run-in",
+                                      "ruby",
+                                      "ruby-base",
+                                      "ruby-text",
+                                      "ruby-base-container",
+                                      "ruby-text-container",
+                                      "math",
+                                      "-webkit-box",
+                                      "-webkit-inline-box",
+                                      "-webkit-flex",
+                                      "-webkit-inline-flex",
+                                      "-ms-flexbox",
+                                      "-ms-inline-flexbox",
+                                      "-ms-grid",
+                                      "-ms-inline-grid",
+                                      "inherit",
+                                      "initial",
+                                      "unset",
+                                      "revert",
+                                      "revert-layer",
+                                      NULL};
+  CSS_LEX lx = {.s = v, .n = n};
+  CSS_TOK t;
+  int type, any = 0;
+  while ((type = ctui_wm_css_lex(&lx, &t)) != CSS_EOF) {
+    if (type == CSS_FUNCTION) {
+      return 1; /* var(): known only when it's used */
+    }
+    if (type == CSS_WS) {
+      continue;
+    }
+    int known = 0;
+    for (int i = 0; type == CSS_IDENT && words[i] && !known; i++) {
+      known = !strcasecmp(t.v, words[i]);
+    }
+    if (!known) {
+      return 0;
+    }
+    any = 1;
+  }
+  return any;
+}
+
 /* one declaration, s[a..b) */
 static void decl(CTUI_WM_CSS_SHEET *sh, const char *s, size_t a, size_t b) {
   size_t colon = find_top(s, b, a, ":");
@@ -602,7 +671,8 @@ static void decl(CTUI_WM_CSS_SHEET *sh, const char *s, size_t a, size_t b) {
       trim(s, &va, &vb);
     }
   }
-  if (vb == va && !custom) {
+  if ((vb == va && !custom) ||
+      (prop == P_DISPLAY && !display_ok(s + va, vb - va))) {
     return;
   }
   if (sh->ndecls == sh->dcap) {

@@ -166,7 +166,7 @@ static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
         ctui_wm_dom_attr(d, c, "disabled")) {
       return;
     }
-  } else {
+  } else if (!ctui_wm_markup_widget(d, e)) {
     return;
   }
   int link = ctui_wm_markup_control_link(h->m, e);
@@ -312,6 +312,11 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     ctui_wm_markup_html_tag(h, &t);
   } else if (!(mode & W_NOTAG)) {
     as_tag(d, e, 0, &t);
+    if (h->st && h->m->forms && ctui_wm_markup_widget(d, e)) {
+      /* a site widget's "javascript:;": the control's link instead */
+      t.href = NULL;
+      t.href_len = 0;
+    }
     if (t.name[0]) {
       ctui_wm_markup_html_tag(h, &t);
     }
@@ -779,6 +784,7 @@ static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
   CTUI_WM_CSS_STYLES st;
   if (ns >= 0 && ctui_wm_css_cascade(d, sheets, ns, &g_media, &st) == 0) {
     h.st = &st;
+    m->targets = st.targets;
     h.box = calloc((size_t)d->nnodes, sizeof *h.box);
     if (!h.box || grids_take(m, &st, d->nnodes) != 0) {
       ctui_wm_css_styles_free(&st);

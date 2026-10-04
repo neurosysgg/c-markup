@@ -166,7 +166,8 @@ struct CTUI_WM_MARKUP {
     int link, node;
   } *ctls;
   int nctls, ctls_cap;
-  int forms; /* parsed with a state: controls are links (else not) */
+  int forms;   /* parsed with a state: controls are links (else not) */
+  int targets; /* its CSS has :target rules */
   /* HTML: the element tree it was made from, and each node's first span
    * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1
    * for nodes not shown) */
@@ -254,6 +255,25 @@ int ctui_wm_markup_select_options(const CTUI_WM_DOM *d, int sel, int *opts,
 /* state's edits made to d (those out of its range left out) */
 void ctui_wm_markup_state_apply(CTUI_WM_DOM *d,
                                 const CTUI_WM_MARKUP_STATE *state);
+/* node's attribute name as state has it now: its latest edit, else d's */
+const char *ctui_wm_markup_state_attr(const CTUI_WM_DOM *d,
+                                      const CTUI_WM_MARKUP_STATE *st, int node,
+                                      const char *name);
+
+/* --- widgets.c: sites' collapsibles and tab views (web v2's k1, k2) --- */
+/* e is a site widget's activator (a link its script takes): its row + 1,
+ * 0 not one */
+int ctui_wm_markup_widget(const CTUI_WM_DOM *d, int e);
+/* e a part of a widget (a collapsible's halves, a tab bar, a tab's panel:
+ * hidden or shown by the widget, not chrome): the widget's element, -1
+ * not one */
+int ctui_wm_markup_widget_part(const CTUI_WM_DOM *d, int e);
+/* the outermost widget e is (in), -1 none */
+int ctui_wm_markup_widget_around(const CTUI_WM_DOM *d, int e);
+/* activator e followed: the widget's change made in st (CHANGED), or
+ * NONE */
+int ctui_wm_markup_widget_do(const CTUI_WM_DOM *d, CTUI_WM_MARKUP_STATE *st,
+                             int e);
 
 /* --- md_inline.c: s[0..n) (a paragraph, heading or cell) as spans --- */
 void ctui_wm_markup_md_inline(CTUI_WM_MARKUP *m, const char *s, size_t n,

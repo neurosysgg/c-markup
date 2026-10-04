@@ -57,6 +57,8 @@ typedef struct {
   CTUI_WM_DOM_ATTR *attrs;
   int nattrs, acap;
   CTUI_WM_BUF pool; /* names and decoded values, NUL after each */
+  int32_t target;   /* the element the URL's fragment names (:target), 0
+                     * none (markup.h's state sets it) */
 } CTUI_WM_DOM;
 
 /* s[0..n) parsed; NULL only without memory */

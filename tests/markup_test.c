@@ -2311,6 +2311,16 @@ static void form_parse(const char *page) {
   ctui_wm_markup_layout(g_fm, 80, &g_l);
 }
 
+/* a line of g_l holds s */
+static int has_text(const char *s) {
+  for (int i = 0; i < g_l.nlines; i++) {
+    if (strstr(line(i), s)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* the link standing for the element with id=id, -1 none */
 static int ctl_link(const char *id) {
   const CTUI_WM_DOM *d = ctui_wm_markup_dom(g_fm);
@@ -2508,9 +2518,149 @@ static void test_forms(void) {
   }
   CTUI_TEST_ASSERT(a == 1, "followed: its box ticked, :checked shows the menu");
   ctui_wm_markup_state_clear(&g_fs);
+
+  /* t1: the fragment's element matches :target -- by id, %XX decoded,
+   * else an <a name> */
+  const char *tabs = "<style>.p {display:none} .p:target {display:block}"
+                     "</style><div class=p id='caf\xc3\xa9'>by id</div>"
+                     "<a class=p name=n>by name</a>";
+  CTUI_TEST_ASSERT(ctui_wm_markup_state_target(&g_fs, "caf%C3%a9") &&
+                       !ctui_wm_markup_state_target(&g_fs, "caf%c3%A9") &&
+                       !strcmp(g_fs.target, "caf\xc3\xa9"),
+                   "the fragment decoded; the same again: no change");
+  form_parse(tabs);
+  CTUI_TEST_ASSERT(ctui_wm_markup_uses_target(g_fm) && has_text("by id") &&
+                       !has_text("by name"),
+                   "its rules seen; the id's element shown");
+  ctui_wm_markup_state_target(&g_fs, "n");
+  form_parse(tabs);
+  CTUI_TEST_ASSERT(has_text("by name") && !has_text("by id"), "an <a name>");
+  CTUI_TEST_ASSERT(ctui_wm_markup_state_target(&g_fs, NULL) && !g_fs.target,
+                   "none");
+  form_parse(tabs);
+  CTUI_TEST_ASSERT(!has_text("by name") && !has_text("by id"),
+                   "none: both hidden");
+  ctui_wm_markup_state_clear(&g_fs);
+
+  /* k1, k2: Wikidot's collapsible and tab view (their markup as the wiki
+   * sends it) worked as its scripts would */
+  const char *wd =
+      "<div class=collapsible-block>"
+      "<div class=collapsible-block-folded><a id=open "
+      "class=collapsible-block-link href='javascript:;'>+ Log</a></div>"
+      "<div class=collapsible-block-unfolded style='display:none'>"
+      "<div class=collapsible-block-unfolded-link><a id=close "
+      "class=collapsible-block-link href='javascript:;'>- hide</a></div>"
+      "<div class=collapsible-block-content><p>the log</p></div></div></div>"
+      "<div class=yui-navset><ul class=yui-nav>"
+      "<li class=selected><a id=t1 href='javascript:;'><em>One</em></a></li>"
+      "<li><a id=t2 href='javascript:;'><em>Two</em></a></li></ul>"
+      "<div class=yui-content><div id=p1><p>panel one</p></div>"
+      "<div id=p2 style='display:none'><p>panel two</p></div></div></div>"
+      "<p><a id=js href='javascript:;'>a script's link</a></p>";
+  form_parse(wd);
+  int js = 0;
+  for (int i = 0; i < g_l.nlinks; i++) {
+    js += !strcmp(g_l.links[i], "javascript:;");
+  }
+  CTUI_TEST_ASSERT(ctl_link("open") >= 0 && ctl_link("t2") >= 0 && js == 1 &&
+                       !has_text("the log") && has_text("panel one") &&
+                       !has_text("panel two"),
+                   "the activators are controls (a script's other link "
+                   "isn't), the log folded, the first tab shown");
+  CTUI_TEST_ASSERT(ctl_do("open", url, sizeof url) == CTUI_WM_MARKUP_DO_CHANGED,
+                   "+ Log followed: changed");
+  form_parse(wd);
+  CTUI_TEST_ASSERT(has_text("the log") && has_text("- hide") &&
+                       !has_text("+ Log"),
+                   "unfolded: the content and its hide link");
+  CTUI_TEST_ASSERT(ctl_do("close", url, sizeof url) ==
+                       CTUI_WM_MARKUP_DO_CHANGED,
+                   "- hide followed");
+  form_parse(wd);
+  CTUI_TEST_ASSERT(!has_text("the log") && has_text("+ Log"), "folded again");
+  CTUI_TEST_ASSERT(ctl_do("t2", url, sizeof url) == CTUI_WM_MARKUP_DO_CHANGED,
+                   "the second tab followed");
+  form_parse(wd);
+  CTUI_TEST_ASSERT(has_text("panel two") && !has_text("panel one"),
+                   "its panel shown, the first hidden");
+  ctui_wm_markup_free(g_fm);
+  g_fm = ctui_wm_markup_page_as(wd, strlen(wd), 0, NULL, NULL, NULL);
+  ctui_wm_markup_layout(g_fm, 80, &g_l);
+  js = 0;
+  for (int i = 0; i < g_l.nlinks; i++) {
+    js += !strcmp(g_l.links[i], "javascript:;");
+  }
+  CTUI_TEST_ASSERT(js == 4 && !has_text("the log"),
+                   "without a state (a mail): as it was");
+  ctui_wm_markup_state_clear(&g_fs);
   ctui_wm_markup_lines_free(&g_l);
   ctui_wm_markup_free(g_fm);
   g_fm = NULL;
+}
+
+/* j0: a page that builds itself with scripts shown as what its metadata
+ * says it is; a sign-in page or a frameset isn't one */
+static void test_app(void) {
+  const char *bsky =
+      "<html><head><title>@bsky.app on Bluesky</title>"
+      "<meta property=og:title content='Bluesky (@bsky.app)'>"
+      "<style>body { display: flex }</style>"
+      "<script type='application/ld+json'>{\"@context\":\"https://schema.org\","
+      "\"@type\":\"ProfilePage\",\"mainEntity\":{\"@type\":\"Person\","
+      "\"name\":\"Bluesky\",\"description\":\"official   account\"},"
+      "\"author\":[{\"name\":\"The Team\"}]}</script>"
+      "<script src=/main.js></script></head>"
+      "<body><div id=root></div><noscript>enable JavaScript to use this "
+      "app, please</noscript></body></html>";
+  CTUI_WM_MARKUP_PAGE info;
+  CTUI_WM_MARKUP *m = ctui_wm_markup_page(bsky, strlen(bsky), 1, &info, NULL);
+  ctui_wm_markup_layout(m, 80, &g_l);
+  CTUI_TEST_ASSERT(info.app && !strcmp(info.about, "Bluesky (@bsky.app)") &&
+                       !strcmp(info.by, "The Team") &&
+                       !strcmp(info.blurb, "official account") &&
+                       !strcmp(info.title, "@bsky.app on Bluesky"),
+                   "an app: og:title, then its island's author and "
+                   "description, blanks folded (%s / %s / %s)",
+                   info.about, info.by, info.blurb);
+  CTUI_TEST_ASSERT(has_text("Bluesky (@bsky.app)") && has_text("by The Team") &&
+                       has_text("builds itself with JavaScript") &&
+                       !has_text("enable JavaScript"),
+                   "shown as a header of its own, its <noscript> not");
+  ctui_wm_markup_free(m);
+  const char *metas = "<title>Player</title><meta property=og:title "
+                      "content='The Player'><meta name=author content=Me>"
+                      "<script>var x = 1;</script><script src=a.js></script>"
+                      "<div id=app></div>";
+  m = ctui_wm_markup_page(metas, strlen(metas), 0, &info, NULL);
+  CTUI_TEST_ASSERT(info.app && !strcmp(info.about, "The Player") &&
+                       !strcmp(info.by, "Me") && !info.blurb[0],
+                   "no island: the metas (%s / %s)", info.about, info.by);
+  ctui_wm_markup_free(m);
+  const char *signin = "<title>Sign in</title><script src=a.js></script>"
+                       "<form><label>Phone, email or username "
+                       "<input name=u></label><button>Next</button></form>";
+  m = ctui_wm_markup_page(signin, strlen(signin), 1, &info, NULL);
+  CTUI_TEST_ASSERT(!info.app, "a sign-in page has text: not an app");
+  ctui_wm_markup_free(m);
+  const char *frames = "<script src=a.js></script><frameset cols='20%,*'>"
+                       "<frame src=nav.html><frame src=main.html></frameset>";
+  m = ctui_wm_markup_page(frames, strlen(frames), 1, &info, NULL);
+  CTUI_TEST_ASSERT(!info.app, "a frameset: its frames are its text");
+  ctui_wm_markup_free(m);
+  const char *small = "<p>ok</p><script>var a = 1;</script>";
+  m = ctui_wm_markup_page(small, strlen(small), 1, &info, NULL);
+  CTUI_TEST_ASSERT(!info.app, "a little inline script alone: not an app");
+  ctui_wm_markup_free(m);
+  const char *pics = "<script src=a.js></script><img src=cat.jpg alt=''>";
+  m = ctui_wm_markup_page(pics, strlen(pics), 1, &info, NULL);
+  CTUI_TEST_ASSERT(!info.app, "a picture: something to see");
+  ctui_wm_markup_free(m);
+  const char *loading = "<script src=a.js></script><div id=root>Loading..."
+                        "</div>";
+  m = ctui_wm_markup_page(loading, strlen(loading), 1, &info, NULL);
+  CTUI_TEST_ASSERT(info.app, "a \"Loading...\" only: an app");
+  ctui_wm_markup_free(m);
 }
 
 /* ::marker: its content in place of the list's marker, none at all, its
@@ -3005,6 +3155,7 @@ int main(void) {
   test_table_spans();
   test_forms();
   test_marker();
+  test_app();
   test_outline_box();
   test_quiet_blank();
   test_bridged_button();

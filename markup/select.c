@@ -55,7 +55,9 @@ enum {
   PC_OPEN,
   PC_CONTAINS,
   PC_ALWAYS,
-  PC_HOVER, /* :hover, :focus, :focus-within: only while assumed */
+  PC_HOVER,         /* :hover, :focus, :focus-within: only while assumed */
+  PC_TARGET,        /* the URL's fragment's element (dom.h's target) */
+  PC_TARGET_WITHIN, /* it or one of its ancestors */
 };
 
 /* :hover and :focus match while this is set (the cascade looking for
@@ -64,14 +66,15 @@ static int g_hover;
 
 void ctui_wm_css_assume_hover(int on) { g_hover = on; }
 
-static int sel_hover(const CTUI_WM_CSS_SEL *sel);
+static int sel_uses(const CTUI_WM_CSS_SEL *sel, int pc, int pc2);
 
-int ctui_wm_css_complex_hover(const SEL_COMPLEX *x) {
+/* x has pseudo-class pc or pc2 somewhere (in :is(), :not(), ... too) */
+static int uses(const SEL_COMPLEX *x, int pc, int pc2) {
   for (int c = 0; c < x->nc; c++) {
     for (int k = 0; k < x->c[c].ns; k++) {
       const SEL_SIMPLE *sp = &x->c[c].s[k];
-      if ((sp->kind == SEL_PSEUDO && sp->pc == PC_HOVER) ||
-          (sp->sub && sel_hover(sp->sub))) {
+      if ((sp->kind == SEL_PSEUDO && (sp->pc == pc || sp->pc == pc2)) ||
+          (sp->sub && sel_uses(sp->sub, pc, pc2))) {
         return 1;
       }
     }
@@ -79,13 +82,21 @@ int ctui_wm_css_complex_hover(const SEL_COMPLEX *x) {
   return 0;
 }
 
-static int sel_hover(const CTUI_WM_CSS_SEL *sel) {
+static int sel_uses(const CTUI_WM_CSS_SEL *sel, int pc, int pc2) {
   for (int i = 0; i < sel->n; i++) {
-    if (ctui_wm_css_complex_hover(&sel->x[i])) {
+    if (uses(&sel->x[i], pc, pc2)) {
       return 1;
     }
   }
   return 0;
+}
+
+int ctui_wm_css_complex_hover(const SEL_COMPLEX *x) {
+  return uses(x, PC_HOVER, PC_HOVER);
+}
+
+int ctui_wm_css_complex_target(const SEL_COMPLEX *x) {
+  return uses(x, PC_TARGET, PC_TARGET_WITHIN);
 }
 
 static const struct {
@@ -122,8 +133,8 @@ static const struct {
     {"active", PC_NEVER},
     {"focus-visible", PC_NEVER},
     {"visited", PC_NEVER},
-    {"target", PC_NEVER},
-    {"target-within", PC_NEVER},
+    {"target", PC_TARGET},
+    {"target-within", PC_TARGET_WITHIN},
     {"current", PC_NEVER},
     {"past", PC_NEVER},
     {"future", PC_NEVER},
@@ -996,6 +1007,15 @@ static int pseudo_match(const SEL_SIMPLE *s, const CTUI_WM_DOM *d, int node) {
     return 0;
   case PC_HOVER:
     return g_hover;
+  case PC_TARGET:
+    return d->target > 0 && node == d->target;
+  case PC_TARGET_WITHIN:
+    for (int e = d->target; e > 0; e = d->nodes[e].parent) {
+      if (e == node) {
+        return 1;
+      }
+    }
+    return 0;
   case PC_ALWAYS:
     return 1;
   case PC_ROOT:

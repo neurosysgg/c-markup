@@ -5,6 +5,7 @@
 
 #include "ctui.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +53,36 @@ void ctui_wm_markup_state_clear(CTUI_WM_MARKUP_STATE *s) {
     free(s->edits[i].value);
   }
   free(s->edits);
+  free(s->target);
   *s = (CTUI_WM_MARKUP_STATE){0};
+}
+
+int ctui_wm_markup_state_target(CTUI_WM_MARKUP_STATE *s, const char *frag) {
+  char *t = NULL;
+  if (frag && *frag) {
+    size_t n = strlen(frag);
+    t = malloc(n + 1);
+    if (!t) {
+      return 0;
+    }
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+      if (frag[i] == '%' && i + 2 < n && isxdigit((unsigned char)frag[i + 1]) &&
+          isxdigit((unsigned char)frag[i + 2])) {
+        char hex[3] = {frag[i + 1], frag[i + 2], '\0'};
+        t[k++] = (char)strtol(hex, NULL, 16);
+        i += 2;
+      } else {
+        t[k++] = frag[i];
+      }
+    }
+    t[k] = '\0';
+  }
+  int changed =
+      (t == NULL) != (s->target == NULL) || (t && strcmp(t, s->target));
+  free(s->target);
+  s->target = t;
+  return changed;
 }
 
 void ctui_wm_markup_state_apply(CTUI_WM_DOM *d,
@@ -61,6 +91,21 @@ void ctui_wm_markup_state_apply(CTUI_WM_DOM *d,
     const CTUI_WM_MARKUP_EDIT *e = &state->edits[i];
     if (e->node > 0 && e->node < d->nnodes) {
       ctui_wm_dom_set_attr(d, e->node, e->name, e->value);
+    }
+  }
+  d->target = 0;
+  const char *t = state ? state->target : NULL;
+  for (int pass = 0; t && pass < 2 && !d->target; pass++) {
+    for (int e = 1; e < d->nnodes; e++) {
+      const char *v = d->nodes[e].type != CTUI_WM_DOM_ELEM ? NULL
+                      : pass == 0 ? ctui_wm_dom_attr(d, e, "id")
+                      : !strcmp(ctui_wm_dom_name(d, e), "a")
+                          ? ctui_wm_dom_attr(d, e, "name")
+                          : NULL;
+      if (v && !strcmp(v, t)) {
+        d->target = e;
+        break;
+      }
     }
   }
 }
@@ -75,6 +120,12 @@ static const char *attr(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
     }
   }
   return ctui_wm_dom_attr(d, node, name);
+}
+
+const char *ctui_wm_markup_state_attr(const CTUI_WM_DOM *d,
+                                      const CTUI_WM_MARKUP_STATE *st, int node,
+                                      const char *name) {
+  return attr(d, st, node, name);
 }
 
 /* --- the controls' links --- */
@@ -95,6 +146,10 @@ int ctui_wm_markup_control_link(CTUI_WM_MARKUP *m, int node) {
     m->ctls[m->nctls++].node = node;
   }
   return link;
+}
+
+int ctui_wm_markup_uses_target(const CTUI_WM_MARKUP *m) {
+  return m && m->targets;
 }
 
 int ctui_wm_markup_control(const CTUI_WM_MARKUP *m, int link) {
@@ -525,6 +580,9 @@ int ctui_wm_markup_control_do(const CTUI_WM_MARKUP *m, int link,
   did->node = e;
   if (!d || e <= 0 || e >= d->nnodes) {
     return CTUI_WM_MARKUP_DO_NONE;
+  }
+  if (ctui_wm_markup_widget(d, e)) {
+    return ctui_wm_markup_widget_do(d, state, e);
   }
   if (named(d, e, "summary")) {
     int p = d->nodes[e].parent;

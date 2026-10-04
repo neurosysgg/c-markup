@@ -369,6 +369,7 @@ typedef struct {
   CTUI_WM_BUF text; /* generated contents, NUL after each; offset 0 = "" */
   CTUI_WM_CSS_GRID *grids; /* the grids' columns (a box's grid - 1) */
   int ngrids;
+  int targets; /* a rule asks for :target (a new fragment restyles) */
 } CTUI_WM_CSS_STYLES;
 
 /* the tree's computed styles from the user agent's sheet (HTML's own
