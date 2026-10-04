@@ -138,6 +138,35 @@ static int walk_mode(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   return mode;
 }
 
+/* e is a Tab stop of its own by tabindex= (0 or more) with nothing
+ * focusable inside it -- a scrolling box of links stays its links */
+static int tab_stop(const CTUI_WM_DOM *d, int e) {
+  const char *t = ctui_wm_dom_attr(d, e, "tabindex");
+  char *end;
+  long n = t ? strtol(t, &end, 10) : -1;
+  if (!t || end == t || n < 0) {
+    return 0;
+  }
+  static const char *const INSIDE[] = {"a",        "button",  "input", "select",
+                                       "textarea", "summary", NULL};
+  for (int c = e; (c = ctui_wm_dom_next(d, c, e, 0)) >= 0;) {
+    if (d->nodes[c].type != CTUI_WM_DOM_ELEM) {
+      continue;
+    }
+    const char *nm = ctui_wm_dom_name(d, c);
+    for (int i = 0; INSIDE[i]; i++) {
+      if (!strcmp(nm, INSIDE[i]) &&
+          (strcmp(nm, "a") || ctui_wm_dom_attr(d, c, "href"))) {
+        return 0;
+      }
+    }
+    if (ctui_wm_dom_attr(d, c, "tabindex")) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   const char *nm = ctui_wm_dom_name(d, e);
   if (h->link >= 0 || h->ctl_el >= 0 || !h->st || !h->m->forms) {
@@ -168,10 +197,12 @@ static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       return;
     }
   } else if (!ctui_wm_markup_widget(d, e) &&
-             !(h->m->scripted && (ctui_wm_dom_attr(d, e, "onclick") ||
-                                  ctui_wm_dom_heard_at(d, e, "click")))) {
+             !(h->m->scripted &&
+               (ctui_wm_dom_attr(d, e, "onclick") ||
+                ctui_wm_dom_heard_at(d, e, "click") || tab_stop(d, e)))) {
     /* (on a page whose scripts run, what they listen to clicks on is a
-     * control too: SCP-3125's keypad cells) */
+     * control too: SCP-3125's keypad cells; and what tabindex= makes a
+     * stop: their keys go to it) */
     return;
   }
   int link = ctui_wm_markup_control_link(h->m, e);
