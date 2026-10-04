@@ -205,6 +205,16 @@ void ctui_wm_markup_copy_line_as(MU_OUT *dst, MU_OUT *src, int li, int ctl) {
 }
 
 static int width_n(const char *s, size_t n) {
+  /* printable ASCII is a column a byte, no cluster joining it (the
+   * layout's own blanks: nested boxes' lines are mostly them, and widths
+   * are asked line by line at every level) */
+  size_t a = 0;
+  while (a < n && (unsigned char)s[a] >= 0x20 && (unsigned char)s[a] < 0x7f) {
+    a++;
+  }
+  if (a == n) {
+    return (int)n;
+  }
   int w = 0;
   size_t i = 0;
   while (i < n) {
