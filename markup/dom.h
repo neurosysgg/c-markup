@@ -20,26 +20,41 @@
  * Nodes live in one array, node 0 the document; links are indexes (-1 =
  * none). Text is kept as written (entities not decoded: the source's
  * copy, dom->src), attribute values both as written and decoded. Pure:
- * the tests and the fuzzers take it as is. */
+ * the tests and the fuzzers take it as is.
+ *
+ * The tree can be changed (below: ts-engine.md's s0): nodes made, put in,
+ * taken out, texts set. A node keeps its slot while it lives; a removed
+ * one's slot is reused, its generation counted up, so a CTUI_WM_DOM_REF
+ * held from before says it's gone instead of naming the newcomer. Made
+ * and taken-out nodes are detached (parent -1) until put in: what walks
+ * the tree from node 0 never meets them, and slots aren't in document
+ * order once it changed -- walk it (ctui_wm_dom_next()) where order
+ * matters. */
 
 enum {
   CTUI_WM_DOM_DOC = 0,
   CTUI_WM_DOM_ELEM,
   CTUI_WM_DOM_TEXT,
+  CTUI_WM_DOM_FREE, /* a removed node's slot, for the next one made */
 };
 
 typedef struct {
-  uint8_t type;   /* CTUI_WM_DOM_* */
-  uint8_t raw;    /* an element whose content is raw text (script, ...) */
-  int32_t parent; /* -1 for the document */
+  uint8_t type; /* CTUI_WM_DOM_* */
+  uint8_t raw;  /* an element whose content is raw text (script, ...) */
+  /* a text node whose text is its own (in the pool, as written: made or
+   * set since the parse), not the source's */
+  uint8_t own;
+  uint32_t gen;   /* the slot's generation (CTUI_WM_DOM_REF) */
+  int32_t parent; /* -1 for the document, and a detached node */
   int32_t first, last, prev, next;
   /* an element: its name (lower case) in the pool, its attributes; the
    * nth element among its parent's (1-based) and how many there are */
   uint32_t name;
   uint32_t attr, nattr;
   int32_t nth, nelems;
-  /* where it is in src: a text node's text; an element from its start
-   * tag to after its end tag (to its last child's end if it has none) */
+  /* where it is in src: a text node's text (in the pool when own); an
+   * element from its start tag to after its end tag (to its last child's
+   * end if it has none) -- as parsed: 0, 0 for a made one */
   uint32_t off, len;
 } CTUI_WM_DOM_NODE;
 
@@ -59,6 +74,11 @@ typedef struct {
   CTUI_WM_BUF pool; /* names and decoded values, NUL after each */
   int32_t target;   /* the element the URL's fragment names (:target), 0
                      * none (markup.h's state sets it) */
+  int32_t free;     /* removed nodes' slots (linked by next), -1 none */
+  /* changed since the parse (an attribute, a node): elements' source
+   * ranges no longer show what they hold */
+  int changed;
+  uint32_t seq; /* the last of a state's edits made to it (markup.h) */
 } CTUI_WM_DOM;
 
 /* s[0..n) parsed; NULL only without memory */
@@ -94,13 +114,61 @@ int ctui_wm_dom_next_elem(const CTUI_WM_DOM *d, int node);
 void ctui_wm_dom_text(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b,
                       size_t max);
 
+/* a text node's text as written (entities not decoded), its length in
+ * *n; "" for anything else */
+const char *ctui_wm_dom_chars(const CTUI_WM_DOM *d, int node, size_t *n);
+
 /* an element's start tag, tidied (<div id="x" class="a b">: every
  * attribute, values decoded, quoted), appended to b */
 void ctui_wm_dom_tag(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
 
 /* a selector that picks out node alone (css.h): its nearest ancestor (or
  * itself) with a unique id, then "tag:nth-child(n)" steps down --
- * "#main > div:nth-child(2) > p:nth-child(1)"; appended to b */
+ * "#main > div:nth-child(2) > p:nth-child(1)"; appended to b (a detached
+ * node's from its detached top, which nothing matches) */
 void ctui_wm_dom_path(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
+
+/* node's subtree as HTML (its start tag as dom_tag() writes it, its
+ * children, its end tag; text as written), what the tree holds now --
+ * changed or not -- appended to b */
+void ctui_wm_dom_html(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
+
+/* --- changing it --- */
+
+/* a node held across changes: its slot and the slot's generation */
+typedef struct {
+  int32_t node;
+  uint32_t gen;
+} CTUI_WM_DOM_REF;
+
+CTUI_WM_DOM_REF ctui_wm_dom_ref(const CTUI_WM_DOM *d, int node);
+/* the node r names, -1 if it was removed (or never was one of d's) */
+int ctui_wm_dom_deref(const CTUI_WM_DOM *d, CTUI_WM_DOM_REF r);
+/* 1 if node is a void element (br, img, input, ...: nothing goes in it) */
+int ctui_wm_dom_void(const CTUI_WM_DOM *d, int node);
+/* 1 if node is in the document (node 0 up its parents) */
+int ctui_wm_dom_attached(const CTUI_WM_DOM *d, int node);
+
+/* a new element named name (lower-cased; a raw-text one -- script,
+ * style, ... -- as the parser makes them), a new text node of text (as
+ * it reads: escaped where its parent takes markup), detached: the node,
+ * -1 without memory or for a bad name */
+int ctui_wm_dom_create(CTUI_WM_DOM *d, const char *name);
+int ctui_wm_dom_create_text(CTUI_WM_DOM *d, const char *text);
+/* node put into parent (an element or the document) before its child
+ * before (-1: at its end), taken from where it was first: 0, or -1 --
+ * not a node, parent no element (a void one, a text), before not
+ * parent's child, node parent itself or above it, the tree too deep */
+int ctui_wm_dom_insert(CTUI_WM_DOM *d, int node, int parent, int before);
+/* node taken out of its parent, kept (detached): 0, -1 for the document
+ * or no node */
+int ctui_wm_dom_detach(CTUI_WM_DOM *d, int node);
+/* node and all in it taken out and gone (their slots free, their
+ * refs dead): 0, -1 for the document or no node */
+int ctui_wm_dom_remove(CTUI_WM_DOM *d, int node);
+/* a text node's text, or an element's children replaced by one text
+ * node of text (none for ""; a void element refuses): as it reads --
+ * escaped unless the element takes raw text. 0, or -1 */
+int ctui_wm_dom_set_text(CTUI_WM_DOM *d, int node, const char *text);
 
 #endif

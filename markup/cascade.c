@@ -889,7 +889,8 @@ static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
   uint32_t ink[MAX_INKS], paper[MAX_INKS];
   size_t bytes[MAX_INKS], on[MAX_INKS];
   int n = 0, most = -1, np = 0, most_p = -1;
-  for (int e = 1; e < d->nnodes; e++) {
+  for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
+       e = ctui_wm_dom_next(d, e, 0, 0)) {
     const CTUI_WM_CSS_STYLE *st = &out->el[e];
     if (d->nodes[e].type != CTUI_WM_DOM_TEXT || st->gone || st->hidden ||
         st->mono) {
@@ -1298,7 +1299,8 @@ static void dropdowns(CX *c, CTUI_WM_CSS_STYLES *out) {
     }
   }
   ctui_wm_css_assume_hover(1);
-  for (int e = 1; n && e < d->nnodes; e++) {
+  for (int e = n ? ctui_wm_dom_next(d, 0, 0, 0) : -1; e >= 0;
+       e = ctui_wm_dom_next(d, e, 0, 0)) {
     const CTUI_WM_DOM_NODE *x = &d->nodes[e];
     const CTUI_WM_CSS_STYLE *ps = &out->el[x->parent];
     if (x->type != CTUI_WM_DOM_ELEM || ps->gone || ps->hidden ||
@@ -1362,7 +1364,14 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   }
   out->el[0] = (CTUI_WM_CSS_STYLE){
       .display = CTUI_WM_CSS_BLOCK, .size = 16, .bg = 0xffffff};
+  /* in document order, parents first (a changed tree's slots aren't);
+   * what isn't in it (detached, free) is gone */
   for (int e = 1; e < d->nnodes; e++) {
+    out->el[e].gone = 1;
+    out->el[e].display = CTUI_WM_CSS_NONE;
+  }
+  for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
+       e = ctui_wm_dom_next(d, e, 0, 0)) {
     const CTUI_WM_DOM_NODE *x = &d->nodes[e];
     if (x->type != CTUI_WM_DOM_ELEM) {
       out->el[e] = out->el[x->parent];

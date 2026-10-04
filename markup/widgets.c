@@ -98,10 +98,10 @@ static int wd_do(const CTUI_WM_DOM *d, CTUI_WM_MARKUP_STATE *st, int e) {
     int open = ctui_wm_markup_state_attr(d, st, b, "data-open") == NULL;
     int folded = child(d, b, "collapsible-block-folded");
     int unfolded = child(d, b, "collapsible-block-unfolded");
-    return ctui_wm_markup_state_set(st, b, "data-open", open ? "" : NULL) ||
-                   ctui_wm_markup_state_set(st, folded, "style",
+    return ctui_wm_markup_state_set(st, d, b, "data-open", open ? "" : NULL) ||
+                   ctui_wm_markup_state_set(st, d, folded, "style",
                                             open ? "display:none" : "") ||
-                   ctui_wm_markup_state_set(st, unfolded, "style",
+                   ctui_wm_markup_state_set(st, d, unfolded, "style",
                                             open ? "" : "display:none")
                ? -1
                : 0;
@@ -115,7 +115,8 @@ static int wd_do(const CTUI_WM_DOM *d, CTUI_WM_MARKUP_STATE *st, int e) {
   int i = 0;
   for (int c = d->nodes[nav].first; c >= 0; c = d->nodes[c].next) {
     if (named(d, c, "li") &&
-        ctui_wm_markup_state_set(st, c, "class", i++ == k ? "selected" : "")) {
+        ctui_wm_markup_state_set(st, d, c, "class",
+                                 i++ == k ? "selected" : "")) {
       return -1;
     }
   }
@@ -123,7 +124,7 @@ static int wd_do(const CTUI_WM_DOM *d, CTUI_WM_MARKUP_STATE *st, int e) {
   int content = child(d, set, "yui-content");
   for (int c = d->nodes[content].first; c >= 0; c = d->nodes[c].next) {
     if (d->nodes[c].type == CTUI_WM_DOM_ELEM &&
-        ctui_wm_markup_state_set(st, c, "style",
+        ctui_wm_markup_state_set(st, d, c, "style",
                                  i++ == k ? "" : "display:none")) {
       return -1;
     }

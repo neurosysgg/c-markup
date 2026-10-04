@@ -55,7 +55,9 @@ static int sheet_el(const CTUI_WM_DOM *d, int e, const CTUI_WM_CSS_MEDIA *m) {
 static void style_text(const CTUI_WM_DOM *d, int e, CTUI_WM_BUF *b) {
   for (int t = d->nodes[e].first; t >= 0; t = d->nodes[t].next) {
     if (d->nodes[t].type == CTUI_WM_DOM_TEXT) {
-      ctui_wm_buf_add(b, d->src + d->nodes[t].off, d->nodes[t].len);
+      size_t n;
+      const char *s = ctui_wm_dom_chars(d, t, &n);
+      ctui_wm_buf_add(b, s, n);
     }
   }
   ctui_wm_buf_add(b, "\n", 1);
@@ -66,7 +68,8 @@ CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
   CTUI_WM_CSS_MEDIA m =
       media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
   CTUI_WM_BUF all = {0};
-  for (int e = 1; e < d->nnodes; e++) {
+  for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
+       e = ctui_wm_dom_next(d, e, 0, 0)) {
     if (sheet_el(d, e, &m) == 1) {
       style_text(d, e, &all);
     }
@@ -184,7 +187,8 @@ int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
   GATHER g = {.media = &m, .linked = linked};
   int rc = 0;
   CTUI_WM_BUF styles = {0};
-  for (int e = 1; e < d->nnodes && rc == 0; e++) {
+  for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0 && rc == 0;
+       e = ctui_wm_dom_next(d, e, 0, 0)) {
     int kind = sheet_el(d, e, &m);
     if (kind == 1) {
       /* <style>s in a row are one sheet, but one with an @import starts

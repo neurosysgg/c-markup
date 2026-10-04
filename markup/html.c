@@ -216,7 +216,8 @@ static void map_links(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     return;
   }
   int map = -1;
-  for (int i = 1; i < d->nnodes && map < 0; i++) {
+  for (int i = ctui_wm_dom_next(d, 0, 0, 0); i >= 0 && map < 0;
+       i = ctui_wm_dom_next(d, i, 0, 0)) {
     const char *nm, *id;
     if (d->nodes[i].type == CTUI_WM_DOM_ELEM &&
         !strcmp(ctui_wm_dom_name(d, i), "map") &&
@@ -524,8 +525,10 @@ static int script(MU_HTML *h, const char *s, size_t n) {
 /* a text node's text: hidden, transformed, its newlines kept (pre-line) */
 static void el_text(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   const CTUI_WM_DOM_NODE *n = &d->nodes[e];
+  size_t tn;
+  const char *tx = ctui_wm_dom_chars(d, e, &tn);
   if (!h->st) {
-    ctui_wm_markup_html_text(h, d->src + n->off, n->len);
+    ctui_wm_markup_html_text(h, tx, tn);
     return;
   }
   const CTUI_WM_CSS_STYLE *st = &h->st->el[e];
@@ -555,21 +558,21 @@ static void el_text(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   h->m->bg = b >= 0 && st->bg != h->st->el[b].bg
                  ? (st->panel ? st->panel : CTUI_WM_CSS_PANEL_PAPER)
                  : 0;
-  if ((h->sup > 0 || h->sub > 0) && script(h, d->src + n->off, n->len)) {
+  if ((h->sup > 0 || h->sub > 0) && script(h, tx, tn)) {
     h->preline = 0;
     h->m->bg = 0;
     return;
   }
   if (st->transform == CTUI_WM_CSS_TT_NONE) {
-    ctui_wm_markup_html_text(h, d->src + n->off, n->len);
+    ctui_wm_markup_html_text(h, tx, tn);
   } else {
-    char *c = malloc(n->len ? n->len : 1);
+    char *c = malloc(tn ? tn : 1);
     if (!c) {
       return;
     }
-    memcpy(c, d->src + n->off, n->len);
+    memcpy(c, tx, tn);
     int word = h->space;
-    for (uint32_t i = 0; i < n->len; i++) {
+    for (size_t i = 0; i < tn; i++) {
       unsigned char u = (unsigned char)c[i];
       if (u >= 0x80 || c[i] == '&') {
         word = 1; /* ASCII only: entities and the rest as they are */
@@ -584,7 +587,7 @@ static void el_text(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
         word = !isalnum(u) && u != '\'';
       }
     }
-    ctui_wm_markup_html_text(h, c, n->len);
+    ctui_wm_markup_html_text(h, c, tn);
     free(c);
   }
   h->preline = 0;
@@ -848,4 +851,37 @@ CTUI_WM_MARKUP *ctui_wm_markup_html_state(const char *text, size_t len,
             "%d\n",
             len, m->nspans, m->nlinks, ctui_tick_advance());
   return m;
+}
+
+CTUI_WM_MARKUP *ctui_wm_markup_restyle(CTUI_WM_MARKUP *m,
+                                       const CTUI_WM_CSS_LINKED *linked,
+                                       const CTUI_WM_MARKUP_STATE *state) {
+  if (!m || !m->dom) {
+    return NULL;
+  }
+  CTUI_WM_MARKUP *n = ctui_wm_markup_new();
+  if (!n) {
+    return NULL;
+  }
+  /* the edits since its last making (they can make nodes: the spans' map
+   * is sized after them) */
+  ctui_wm_markup_state_apply(m->dom, state);
+  n->dom_span = malloc(sizeof(int32_t) * 2 * (size_t)m->dom->nnodes);
+  if (!n->dom_span) {
+    ctui_wm_markup_free(n);
+    return NULL;
+  }
+  for (int i = 0; i < m->dom->nnodes * 2; i++) {
+    n->dom_span[i] = -1;
+  }
+  n->dom = m->dom;
+  m->dom = NULL;
+  n->forms = m->forms;
+  html_dom(n, n->root, n->dom, n->dom_span, linked);
+  n->root->open = 0;
+  ctui_logf(E_DBG,
+            "[CTUI_WM:MARKUP] - restyle: %d nodes, %d spans, %d links @ tick "
+            "%d\n",
+            n->dom->nnodes, n->nspans, n->nlinks, ctui_tick_advance());
+  return n;
 }

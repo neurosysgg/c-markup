@@ -18,17 +18,29 @@
 
 /* --- the state --- */
 
-int ctui_wm_markup_state_set(CTUI_WM_MARKUP_STATE *s, int node,
-                             const char *name, const char *value) {
+int ctui_wm_markup_state_edit(CTUI_WM_MARKUP_STATE *s, const CTUI_WM_DOM *d,
+                              int op, int node, const char *name,
+                              const char *value) {
+  if (node <= 0 || node >= d->nnodes ||
+      d->nodes[node].type == CTUI_WM_DOM_FREE) {
+    return -1;
+  }
+  uint32_t gen = d->nodes[node].gen;
+  name = op == CTUI_WM_MARKUP_EDIT_ATTR && name ? name : "";
+  value = op == CTUI_WM_MARKUP_EDIT_REMOVE ? NULL : value;
   char *v = value ? strdup(value) : NULL;
   if (value && !v) {
     return -1;
   }
-  for (int i = 0; i < s->n; i++) {
-    if (s->edits[i].node == node && !strcmp(s->edits[i].name, name)) {
-      free(s->edits[i].value);
-      s->edits[i].value = v;
-      return 0;
+  /* an earlier one of the same goes: this one comes last */
+  for (int i = 0; op != CTUI_WM_MARKUP_EDIT_REMOVE && i < s->n; i++) {
+    CTUI_WM_MARKUP_EDIT *e = &s->edits[i];
+    if (e->op == op && e->node == node && e->gen == gen &&
+        !strcmp(e->name, name)) {
+      free(e->value);
+      memmove(e, e + 1, sizeof *e * (size_t)(s->n - i - 1));
+      s->n--;
+      break;
     }
   }
   if (s->n >= s->cap) {
@@ -42,10 +54,16 @@ int ctui_wm_markup_state_set(CTUI_WM_MARKUP_STATE *s, int node,
     s->cap = cap;
   }
   CTUI_WM_MARKUP_EDIT *e = &s->edits[s->n++];
-  e->node = node;
+  *e = (CTUI_WM_MARKUP_EDIT){
+      .op = op, .node = node, .gen = gen, .seq = ++s->seq, .value = v};
   snprintf(e->name, sizeof e->name, "%s", name);
-  e->value = v;
   return 0;
+}
+
+int ctui_wm_markup_state_set(CTUI_WM_MARKUP_STATE *s, const CTUI_WM_DOM *d,
+                             int node, const char *name, const char *value) {
+  return ctui_wm_markup_state_edit(s, d, CTUI_WM_MARKUP_EDIT_ATTR, node, name,
+                                   value);
 }
 
 void ctui_wm_markup_state_clear(CTUI_WM_MARKUP_STATE *s) {
@@ -87,16 +105,31 @@ int ctui_wm_markup_state_target(CTUI_WM_MARKUP_STATE *s, const char *frag) {
 
 void ctui_wm_markup_state_apply(CTUI_WM_DOM *d,
                                 const CTUI_WM_MARKUP_STATE *state) {
+  /* those not made to it yet, each to the node it was made to (a slot
+   * since reused isn't it) */
   for (int i = 0; state && i < state->n; i++) {
     const CTUI_WM_MARKUP_EDIT *e = &state->edits[i];
-    if (e->node > 0 && e->node < d->nnodes) {
-      ctui_wm_dom_set_attr(d, e->node, e->name, e->value);
+    int n = ctui_wm_dom_deref(d, (CTUI_WM_DOM_REF){e->node, e->gen});
+    if (e->seq <= d->seq || n <= 0) {
+      continue;
+    }
+    switch (e->op) {
+    case CTUI_WM_MARKUP_EDIT_ATTR:
+      ctui_wm_dom_set_attr(d, n, e->name, e->value);
+      break;
+    case CTUI_WM_MARKUP_EDIT_TEXT:
+      ctui_wm_dom_set_text(d, n, e->value ? e->value : "");
+      break;
+    default:
+      ctui_wm_dom_remove(d, n);
     }
   }
+  d->seq = state ? state->seq : d->seq;
   d->target = 0;
   const char *t = state ? state->target : NULL;
   for (int pass = 0; t && pass < 2 && !d->target; pass++) {
-    for (int e = 1; e < d->nnodes; e++) {
+    for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
+         e = ctui_wm_dom_next(d, e, 0, 0)) {
       const char *v = d->nodes[e].type != CTUI_WM_DOM_ELEM ? NULL
                       : pass == 0 ? ctui_wm_dom_attr(d, e, "id")
                       : !strcmp(ctui_wm_dom_name(d, e), "a")
@@ -115,8 +148,10 @@ void ctui_wm_markup_state_apply(CTUI_WM_DOM *d,
 static const char *attr(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
                         int node, const char *name) {
   for (int i = st ? st->n - 1 : -1; i >= 0; i--) {
-    if (st->edits[i].node == node && !strcmp(st->edits[i].name, name)) {
-      return st->edits[i].value;
+    const CTUI_WM_MARKUP_EDIT *e = &st->edits[i];
+    if (e->op == CTUI_WM_MARKUP_EDIT_ATTR && e->node == node &&
+        e->gen == d->nodes[node].gen && !strcmp(e->name, name)) {
+      return e->value;
     }
   }
   return ctui_wm_dom_attr(d, node, name);
@@ -168,7 +203,8 @@ static int named(const CTUI_WM_DOM *d, int e, const char *name) {
 
 /* the element whose id= is id, -1 none */
 static int by_id(const CTUI_WM_DOM *d, const char *id) {
-  for (int e = 1; id && *id && e < d->nnodes; e++) {
+  for (int e = id && *id ? ctui_wm_dom_next(d, 0, 0, 0) : -1; e >= 0;
+       e = ctui_wm_dom_next(d, e, 0, 0)) {
     const char *v = d->nodes[e].type == CTUI_WM_DOM_ELEM
                         ? ctui_wm_dom_attr(d, e, "id")
                         : NULL;
@@ -562,12 +598,12 @@ static int radio(const CTUI_WM_DOM *d, CTUI_WM_MARKUP_STATE *st, int e) {
               : NULL;
       if (n && !strcmp(n, name) && form_of(d, x) == form &&
           attr(d, st, x, "checked") &&
-          ctui_wm_markup_state_set(st, x, "checked", NULL) != 0) {
+          ctui_wm_markup_state_set(st, d, x, "checked", NULL) != 0) {
         return CTUI_WM_MARKUP_DO_NONE;
       }
     }
   }
-  return ctui_wm_markup_state_set(st, e, "checked", "") == 0
+  return ctui_wm_markup_state_set(st, d, e, "checked", "") == 0
              ? CTUI_WM_MARKUP_DO_CHANGED
              : CTUI_WM_MARKUP_DO_NONE;
 }
@@ -589,7 +625,7 @@ int ctui_wm_markup_control_do(const CTUI_WM_MARKUP *m, int link,
     if (p <= 0 || !named(d, p, "details")) {
       return CTUI_WM_MARKUP_DO_NONE;
     }
-    return ctui_wm_markup_state_set(state, p, "open",
+    return ctui_wm_markup_state_set(state, d, p, "open",
                                     attr(d, state, p, "open") ? NULL : "") == 0
                ? CTUI_WM_MARKUP_DO_CHANGED
                : CTUI_WM_MARKUP_DO_NONE;
@@ -612,7 +648,7 @@ int ctui_wm_markup_control_do(const CTUI_WM_MARKUP *m, int link,
     return CTUI_WM_MARKUP_DO_TEXT;
   }
   if (named(d, e, "input") && !strcmp(t, "checkbox")) {
-    return ctui_wm_markup_state_set(state, e, "checked",
+    return ctui_wm_markup_state_set(state, d, e, "checked",
                                     attr(d, state, e, "checked") ? NULL : "") ==
                    0
                ? CTUI_WM_MARKUP_DO_CHANGED
@@ -649,7 +685,8 @@ void ctui_wm_markup_control_value(const CTUI_WM_MARKUP *m, int node,
   }
   /* what says what it is: a label for it, else its placeholder, its
    * aria-label, its name */
-  for (int e = 1; e < d->nnodes; e++) {
+  for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
+       e = ctui_wm_dom_next(d, e, 0, 0)) {
     if (named(d, e, "label") && ctui_wm_markup_label_for(d, e) == node) {
       ctui_wm_dom_text(d, e, label, 60);
       if (label->len) {
@@ -675,7 +712,7 @@ int ctui_wm_markup_control_text(const CTUI_WM_MARKUP *m, int node,
   const CTUI_WM_DOM *d = m->dom;
   did->node = node;
   if (!d || node <= 0 || node >= d->nnodes || !is_field(d, node) ||
-      ctui_wm_markup_state_set(state, node, "value", text) != 0) {
+      ctui_wm_markup_state_set(state, d, node, "value", text) != 0) {
     return CTUI_WM_MARKUP_DO_NONE;
   }
   /* Enter sends the form by its first submit button, or when the field
@@ -714,13 +751,13 @@ int ctui_wm_markup_control_pick(const CTUI_WM_MARKUP *m, int link, int item,
   if (ctui_wm_dom_attr(d, e, "multiple")) {
     /* one more chosen, or one less */
     int on = attr(d, state, opts[item], "selected") != NULL;
-    return ctui_wm_markup_state_set(state, opts[item], "selected",
+    return ctui_wm_markup_state_set(state, d, opts[item], "selected",
                                     on ? NULL : "") == 0
                ? CTUI_WM_MARKUP_DO_CHANGED
                : CTUI_WM_MARKUP_DO_NONE;
   }
   for (int i = 0; i < n; i++) {
-    if (ctui_wm_markup_state_set(state, opts[i], "selected",
+    if (ctui_wm_markup_state_set(state, d, opts[i], "selected",
                                  i == item ? "" : NULL) != 0) {
       return CTUI_WM_MARKUP_DO_NONE;
     }

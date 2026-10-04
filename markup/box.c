@@ -915,7 +915,9 @@ void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
     for (int k = d->nodes[p].first; k >= 0 && n >= 0; k = d->nodes[k].next) {
       const CTUI_WM_DOM_NODE *x = &d->nodes[k];
       if (x->type == CTUI_WM_DOM_TEXT) {
-        n = blank(d->src + x->off, x->len) ? n : -1;
+        size_t tn;
+        const char *tx = ctui_wm_dom_chars(d, k, &tn);
+        n = blank(tx, tn) ? n : -1;
       } else if (x->type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
         if (!st->el[k].atomic || st->el[k].display != CTUI_WM_CSS_INLINE ||
             st->box[k].floated) {

@@ -155,29 +155,48 @@ const CTUI_WM_MARKUP_MENU *ctui_wm_markup_menu_of(const CTUI_WM_MARKUP *m,
  * (form.c): each one a link (URL "") Tab stops on, which
  * ctui_wm_markup_control() knows from a link to follow. What they did is
  * kept as edits to the page's tree -- an attribute of an element set or
- * removed: checked, selected, open, value -- made each time the page is
- * parsed again (ctui_wm_markup_page_as()), so its CSS (:checked,
- * details[open]) sees them too. A GET form submitted is a URL to go to.
- * Only a page parsed with a state has them (a browser's page view):
- * elsewhere -- a mail, a README -- controls stay as they are drawn. */
+ * removed: checked, selected, open, value -- and so is what the inspector
+ * changes (an attribute, a text, an element taken out). A document made
+ * again from its own tree (ctui_wm_markup_restyle()) has the edits since
+ * made to it; one parsed again from its source (ctui_wm_markup_page_as())
+ * all of them, in order -- so its CSS (:checked, details[open]) sees them
+ * too. A GET form submitted is a URL to go to. Only a page parsed with a
+ * state has controls (a browser's page view): elsewhere -- a mail, a
+ * README -- they stay as they are drawn. */
+enum {
+  CTUI_WM_MARKUP_EDIT_ATTR = 0, /* attribute name set to value (NULL:
+                                 * removed) */
+  CTUI_WM_MARKUP_EDIT_TEXT,     /* its text value (dom_set_text()) */
+  CTUI_WM_MARKUP_EDIT_REMOVE,   /* taken out, gone */
+};
+
 typedef struct {
-  int node;      /* the element (the tree the page parses into) */
-  char name[12]; /* the attribute */
-  char *value;   /* NULL: removed */
+  int op;        /* CTUI_WM_MARKUP_EDIT_* */
+  int node;      /* the node (the tree the page parses into), */
+  uint32_t gen;  /* and its generation then (dom.h: a ref) */
+  uint32_t seq;  /* its place in the edits (the state's count then) */
+  char name[64]; /* ATTR's attribute */
+  char *value;   /* ATTR's (NULL: removed), TEXT's */
 } CTUI_WM_MARKUP_EDIT;
 
 typedef struct {
-  CTUI_WM_MARKUP_EDIT *edits;
+  CTUI_WM_MARKUP_EDIT *edits; /* oldest first */
   int n, cap;
+  uint32_t seq; /* the last edit's */
   /* the URL's fragment, decoded (NULL none): the element it names -- an
    * id, else an <a name> -- matches :target */
   char *target;
 } CTUI_WM_MARKUP_STATE;
 
-/* node's attribute name set to value (NULL: removed), in place of an
- * earlier edit of the same: 0, or -1 without memory */
-int ctui_wm_markup_state_set(CTUI_WM_MARKUP_STATE *s, int node,
-                             const char *name, const char *value);
+/* an edit (CTUI_WM_MARKUP_EDIT_*) of node of d (the tree it's for, as
+ * now) kept, an earlier one of the same (the attribute, the text) dropped:
+ * 0, or -1 without memory, for a node d hasn't */
+int ctui_wm_markup_state_edit(CTUI_WM_MARKUP_STATE *s, const CTUI_WM_DOM *d,
+                              int op, int node, const char *name,
+                              const char *value);
+/* node's attribute name set to value (NULL: removed): an ATTR edit */
+int ctui_wm_markup_state_set(CTUI_WM_MARKUP_STATE *s, const CTUI_WM_DOM *d,
+                             int node, const char *name, const char *value);
 /* every edit gone (s itself kept) */
 void ctui_wm_markup_state_clear(CTUI_WM_MARKUP_STATE *s);
 /* the fragment :target is from (as in a URL: %XX decoded here; NULL or
@@ -194,6 +213,14 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
                                        const CTUI_WM_CSS_LINKED *linked,
                                        const CTUI_WM_MARKUP_STATE *state);
 
+/* m (an HTML document) made again from its own tree as it is now --
+ * state's edits not yet made to it made first (NULL: none) -- its sheets
+ * (linked's, as for m) cascaded anew: a restyle with no parse. m's tree
+ * moves to the new document (m keeps none: free it); NULL without memory
+ * (m as it was), and for a document with no tree */
+CTUI_WM_MARKUP *ctui_wm_markup_restyle(CTUI_WM_MARKUP *m,
+                                       const CTUI_WM_CSS_LINKED *linked,
+                                       const CTUI_WM_MARKUP_STATE *state);
 /* the element link stands for when it's a control (an input, a select,
  * a textarea, a button, a <summary>, a label), -1 for a plain link */
 int ctui_wm_markup_control(const CTUI_WM_MARKUP *m, int link);

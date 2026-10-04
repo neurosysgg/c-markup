@@ -26,7 +26,9 @@ static void doc(const char *html) {
 static void shape(int node, CTUI_WM_BUF *b) {
   const CTUI_WM_DOM_NODE *n = &g_d->nodes[node];
   if (n->type == CTUI_WM_DOM_TEXT) {
-    ctui_wm_buf_printf(b, "'%.*s'", (int)n->len, g_d->src + n->off);
+    size_t len;
+    const char *t = ctui_wm_dom_chars(g_d, node, &len);
+    ctui_wm_buf_printf(b, "'%.*s'", (int)len, t);
     return;
   }
   if (n->type == CTUI_WM_DOM_ELEM) {
@@ -56,6 +58,174 @@ static const char *tree(const char *html) {
   snprintf(g_shape, sizeof g_shape, "%s", b.s);
   free(b.s);
   return g_shape;
+}
+
+/* g_d's tree as shape() writes it, now */
+static const char *now(void) {
+  CTUI_WM_BUF b = {0};
+  ctui_wm_buf_add(&b, "", 0);
+  shape(0, &b);
+  snprintf(g_shape, sizeof g_shape, "%s", b.s);
+  free(b.s);
+  return g_shape;
+}
+
+static int first_named(const char *name) {
+  for (int e = 0; e >= 0; e = ctui_wm_dom_next(g_d, e, 0, 0)) {
+    if (!strcmp(ctui_wm_dom_name(g_d, e), name)) {
+      return e;
+    }
+  }
+  return -1;
+}
+
+/* the tree changed (ts-engine.md s0): made, put in, moved, taken out,
+ * texts set; refs and generations; what's refused */
+static void test_edits(void) {
+  doc("<ul id=l><li>a<li>b</ul><p>x &amp; y</p>");
+  int ul = first_named("ul"), p = first_named("p");
+  int li = ctui_wm_dom_create(g_d, "LI");
+  CTUI_TEST_ASSERT(li > 0 && !strcmp(ctui_wm_dom_name(g_d, li), "li") &&
+                       g_d->nodes[li].parent == -1 &&
+                       !ctui_wm_dom_attached(g_d, li),
+                   "a made element: lower case, detached");
+  CTUI_TEST_ASSERT(!strcmp(now(), "(ul(li('a') li('b')) p('x &amp; y'))"),
+                   "a detached one isn't in the tree: %s", g_shape);
+  int t = ctui_wm_dom_create_text(g_d, "c < d & e");
+  CTUI_TEST_ASSERT(ctui_wm_dom_insert(g_d, t, li, -1) == 0 &&
+                       ctui_wm_dom_insert(g_d, li, ul, -1) == 0,
+                   "put in");
+  CTUI_TEST_ASSERT(
+      !strcmp(now(),
+              "(ul(li('a') li('b') li('c &lt; d &amp; e')) p('x &amp; y'))"),
+      "at the end, its text escaped: %s", g_shape);
+  CTUI_TEST_ASSERT(g_d->nodes[li].nth == 3 && g_d->nodes[ul].nelems == 3 &&
+                       ctui_wm_dom_attached(g_d, t),
+                   "counted among its parent's (:nth-child)");
+  CTUI_WM_BUF b = {0};
+  ctui_wm_dom_text(g_d, li, &b, 0);
+  CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "c < d & e"), "its text reads back: %s",
+                   b.s);
+  free(b.s);
+  int a = g_d->nodes[ul].first;
+  CTUI_TEST_ASSERT(ctui_wm_dom_insert(g_d, li, ul, a) == 0 &&
+                       !strcmp(now(), "(ul(li('c &lt; d &amp; e') li('a') "
+                                      "li('b')) p('x &amp; y'))") &&
+                       g_d->nodes[li].nth == 1 && g_d->nodes[a].nth == 2,
+                   "moved before the first: %s", g_shape);
+  /* refused */
+  CTUI_TEST_ASSERT(ctui_wm_dom_insert(g_d, ul, li, -1) == -1,
+                   "not into what's in it");
+  CTUI_TEST_ASSERT(ctui_wm_dom_insert(g_d, ul, ul, -1) == -1,
+                   "not into itself");
+  CTUI_TEST_ASSERT(ctui_wm_dom_insert(g_d, li, t, -1) == -1, "not into a text");
+  CTUI_TEST_ASSERT(ctui_wm_dom_insert(g_d, li, p, a) == -1,
+                   "not before another parent's child");
+  int br = ctui_wm_dom_create(g_d, "br");
+  CTUI_TEST_ASSERT(ctui_wm_dom_insert(g_d, li, br, -1) == -1 &&
+                       ctui_wm_dom_set_text(g_d, br, "x") == -1,
+                   "nothing into a void element");
+  CTUI_TEST_ASSERT(ctui_wm_dom_create(g_d, "") == -1 &&
+                       ctui_wm_dom_create(g_d, "a b") == -1 &&
+                       ctui_wm_dom_create(g_d, "1x") == -1,
+                   "no element of a bad name");
+  CTUI_TEST_ASSERT(ctui_wm_dom_remove(g_d, 0) == -1 &&
+                       ctui_wm_dom_detach(g_d, 0) == -1,
+                   "the document stays");
+  /* refs: a removed node's ref is dead, its slot taken by the next */
+  CTUI_WM_DOM_REF r = ctui_wm_dom_ref(g_d, li), rt = ctui_wm_dom_ref(g_d, t);
+  CTUI_TEST_ASSERT(ctui_wm_dom_deref(g_d, r) == li, "a ref names its node");
+  CTUI_TEST_ASSERT(ctui_wm_dom_remove(g_d, li) == 0 &&
+                       !strcmp(now(), "(ul(li('a') li('b')) p('x &amp; y'))") &&
+                       g_d->nodes[a].nth == 1 && g_d->nodes[ul].nelems == 2,
+                   "taken out, recounted: %s", g_shape);
+  CTUI_TEST_ASSERT(ctui_wm_dom_deref(g_d, r) == -1 &&
+                       ctui_wm_dom_deref(g_d, rt) == -1,
+                   "its ref and its text's dead");
+  int nn = g_d->nnodes;
+  int again = ctui_wm_dom_create(g_d, "em");
+  CTUI_TEST_ASSERT(g_d->nnodes == nn && (again == li || again == t),
+                   "a free slot taken");
+  CTUI_TEST_ASSERT(ctui_wm_dom_deref(g_d, again == li ? r : rt) == -1 &&
+                       ctui_wm_dom_deref(g_d, ctui_wm_dom_ref(g_d, again)) ==
+                           again,
+                   "the old ref doesn't name the newcomer");
+  /* texts */
+  CTUI_TEST_ASSERT(ctui_wm_dom_set_text(g_d, p, "new <b>") == 0 &&
+                       !strcmp(now(), "(ul(li('a') li('b')) p('new &lt;b>'))"),
+                   "an element's text replaced: %s", g_shape);
+  CTUI_TEST_ASSERT(ctui_wm_dom_set_text(g_d, g_d->nodes[a].first, "A&") == 0 &&
+                       !strcmp(now(), "(ul(li('A&amp;') li('b')) p('new "
+                                      "&lt;b>'))"),
+                   "a text node's: %s", g_shape);
+  CTUI_TEST_ASSERT(ctui_wm_dom_set_text(g_d, ul, "") == 0 &&
+                       !strcmp(now(), "(ul p('new &lt;b>'))") &&
+                       g_d->nodes[ul].nelems == 0,
+                   "\"\" empties it: %s", g_shape);
+  /* serialised */
+  b = (CTUI_WM_BUF){0};
+  ctui_wm_dom_html(g_d, 0, &b);
+  CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "<ul id=\"l\"></ul><p>new &lt;b></p>"),
+                   "the tree as HTML: %s", b.s);
+  free(b.s);
+
+  /* raw text stays as it is; a made <style> is a sheet, in its place */
+  doc("<p class=a>x</p>");
+  int st = ctui_wm_dom_create(g_d, "style");
+  CTUI_TEST_ASSERT(st > 0 && g_d->nodes[st].raw &&
+                       ctui_wm_dom_set_text(g_d, st, "p > i { x: 1 }") == 0 &&
+                       ctui_wm_dom_insert(g_d, st, 0, -1) == 0,
+                   "a made style");
+  b = (CTUI_WM_BUF){0};
+  ctui_wm_dom_html(g_d, st, &b);
+  CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "<style>p > i { x: 1 }</style>"),
+                   "its text as written: %s", b.s);
+  free(b.s);
+  CTUI_WM_CSS_MEDIA m = {.width = 640, .height = 400};
+  ctui_wm_dom_set_text(g_d, st, ".a { font-weight: bold }");
+  CTUI_WM_CSS_SHEET *sh = ctui_wm_css_page_sheet(g_d, &m);
+  CTUI_WM_CSS_STYLES out;
+  int pe = first_named("p");
+  CTUI_TEST_ASSERT(sh && ctui_wm_css_cascade(g_d, &sh, 1, &m, &out) == 0 &&
+                       (out.el[pe].attr & CTUI_ATTR_BOLD) && !out.el[pe].gone,
+                   "a made sheet styles the page");
+  ctui_wm_css_styles_free(&out);
+  ctui_wm_css_sheet_free(sh);
+  /* made before its parent, put in after: slots out of order */
+  int div = ctui_wm_dom_create(g_d, "div");
+  ctui_wm_dom_set_attr(g_d, div, "class", "a");
+  int em = ctui_wm_dom_create(g_d, "em");
+  ctui_wm_dom_insert(g_d, em, div, -1);
+  ctui_wm_dom_set_text(g_d, em, "z");
+  int lone = ctui_wm_dom_create(g_d, "i");
+  b = (CTUI_WM_BUF){0};
+  ctui_wm_dom_path(g_d, em, &b);
+  CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "div > em"),
+                   "a detached node's path: from its top (%s)", b.s);
+  free(b.s);
+  ctui_wm_dom_detach(g_d, em);
+  ctui_wm_dom_insert(g_d, div, 0, pe);
+  ctui_wm_dom_insert(g_d, em, div, -1);
+  sh = ctui_wm_css_page_sheet(g_d, &m);
+  CTUI_TEST_ASSERT(sh && ctui_wm_css_cascade(g_d, &sh, 1, &m, &out) == 0 &&
+                       (out.el[em].attr & CTUI_ATTR_BOLD) && !out.el[em].gone &&
+                       out.el[lone].gone,
+                   "inherited from a parent made later; a detached one gone");
+  ctui_wm_css_styles_free(&out);
+  ctui_wm_css_sheet_free(sh);
+
+  /* no deeper than a parse goes */
+  doc("<div></div>");
+  int top = first_named("div"), at = top, ok = 0;
+  for (int k = 0; k < 300; k++) {
+    int e = ctui_wm_dom_create(g_d, "div");
+    if (ctui_wm_dom_insert(g_d, e, at, -1) != 0) {
+      ok = k > 200;
+      break;
+    }
+    at = e;
+  }
+  CTUI_TEST_ASSERT(ok, "a tree too deep refused");
 }
 
 static void test_tree(void) {
@@ -1478,6 +1648,7 @@ int main(void) {
   test_explain();
   test_dropdowns();
   test_tree();
+  test_edits();
   test_select();
   test_path();
   test_sheet();
