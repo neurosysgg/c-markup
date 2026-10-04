@@ -187,12 +187,13 @@ int ctui_wm_dom_set_text(CTUI_WM_DOM *d, int node, const char *text);
 /* Something that happened to a node -- a click, a key, the focus coming
  * or going, a field's text, a form sent -- told to the listeners on it
  * and then on each element above it (bubbling; no capture phase), up to
- * the document. A listener can stop it going further up, and cancel what
- * would follow by default (a link followed, a box ticked, a form sent):
- * the default action is the caller's to do, once dispatch() says it may.
- * Listeners may change the tree while it goes up (the path is taken
- * first: a node gone since is passed over). What listens is C for now
- * (the tests; a script host later: ts-engine.md's s1). */
+ * the document; focus, blur, load, unload, scroll, mouseenter and
+ * mouseleave only where they happened (focusin / focusout go up). A listener
+ * can stop it going further up, and cancel what would follow by default (a link
+ * followed, a box ticked, a form sent): the default action is the caller's to
+ * do, once dispatch() says it may. Listeners may change the tree while it goes
+ * up (the path is taken first: a node gone since is passed over). What listens
+ * is C for now (the tests; a script host later: ts-engine.md's s1). */
 typedef struct {
   char type[16];   /* "click", "keydown", "focus", "blur", "input",
                     * "change", "submit", ... */

@@ -110,6 +110,20 @@ int ctui_wm_dom_heard(const CTUI_WM_DOM *d, const char *type) {
   return 0;
 }
 
+/* a type heard only where it happened, as the web has it (prelude.js's
+ * FLAT says the same to scripts) */
+static int flat(const char *type) {
+  static const char *const FLAT[] = {"focus",      "blur",   "load",
+                                     "unload",     "scroll", "mouseenter",
+                                     "mouseleave", NULL};
+  for (int i = 0; FLAT[i]; i++) {
+    if (!strcmp(type, FLAT[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int ctui_wm_dom_dispatch(CTUI_WM_DOM *d, CTUI_WM_DOM_EVENT *ev) {
   struct CTUI_WM_DOM_EARS *s = d->ears;
   if (!s || ev->target < 0 || ev->target >= d->nnodes ||
@@ -119,7 +133,9 @@ int ctui_wm_dom_dispatch(CTUI_WM_DOM *d, CTUI_WM_DOM_EVENT *ev) {
   /* the way up, taken before anyone hears it */
   CTUI_WM_DOM_REF path[EV_MAX_PATH];
   int np = 0;
-  for (int n = ev->target; n >= 0 && np < EV_MAX_PATH; n = d->nodes[n].parent) {
+  int up = !flat(ev->type);
+  for (int n = ev->target; n >= 0 && np < EV_MAX_PATH;
+       n = up ? d->nodes[n].parent : -1) {
     path[np++] = ctui_wm_dom_ref(d, n);
   }
   s->busy++;
