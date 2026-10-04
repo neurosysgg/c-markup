@@ -1158,6 +1158,9 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     if (!cv) {
       continue;
     }
+    if (k == 2 && w[k].win[P_CLEAR] && !kw(cv, "none")) {
+      out->box[e].contains = 1; /* a clearfix */
+    }
     CTUI_WM_BUF sub = {0};
     if (strstr(cv, "var(") && subst(cv, vars, &sub, 0) == 0 && sub.s) {
       cv = sub.s;
@@ -1176,8 +1179,15 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     /* one that's hidden (GitHub's bold label as a ::before, kept for its
      * width) or not displayed shows nothing */
     const char *vis = w[k].win[P_VISIBILITY], *dsp = w[k].win[P_DISPLAY];
+    /* nor does one of no height that hides what overflows (a clearfix's
+     * ". .", XenForo's) */
+    const char *ov = w[k].win[P_OVERFLOW], *ht = w[k].win[P_HEIGHT];
+    CSS_TOK t;
+    float h;
+    int flat = ov && kw(ov, "hidden") && ht && first(ht, &t) &&
+               ctui_wm_css_length(&t, st->size, c->media, &h) && h < 0.5f;
     if ((vis && (kw(vis, "hidden") || kw(vis, "collapse"))) ||
-        (dsp && kw(dsp, "none"))) {
+        (dsp && kw(dsp, "none")) || flat) {
       out->text.len = at;
       free(sub.s);
       continue;

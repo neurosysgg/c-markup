@@ -2773,6 +2773,40 @@ static void test_floats(void) {
                    "two on one side: one under the other, a line apart "
                    "(%d, %d)",
                    a, b);
+  n = html("<div style=\"float:left;width:80px\">a<br>b</div>"
+           "<div style=\"margin-left:120px\"><p>x</p><p>y</p><p>z</p></div>",
+           60);
+  CTUI_TEST_ASSERT(n == 5 && !strncmp(line(4), "           ", 11) &&
+                       strstr(line(4), "z"),
+                   "a box beside a float stays in its column below it "
+                   "(SCP's #main-content: '%s')",
+                   n > 4 ? line(4) : "");
+  /* XenForo's pager: links floated left, five of them in a 132px window
+   * on a 20000em row, a clearfix ". ." after it */
+  n = html("<style>.n a,.n .s{float:left;width:24px;margin-right:3px} "
+           ".n .s{width:132px;overflow:hidden} .s .i{display:block;"
+           "width:20000em} .g:after{content:\". .\";display:block;height:0;"
+           "overflow:hidden;clear:both}</style><div class=g><div class=n>"
+           "<a>1</a> <span class=s><span class=i><a>2</a> <a>3</a> <a>4</a> "
+           "<a>5</a> <a>6</a></span></span> <a>Next</a></div></div>"
+           "<p>post</p>",
+           60);
+  CTUI_TEST_ASSERT(n == 3 && strstr(line(0), "1") && strstr(line(0), "6") &&
+                       strstr(line(0), "Next") && !strcmp(line(2), "post"),
+                   "floats to the left alone in a block: a row, the window's "
+                   "all of it, no clearfix dots ('%s', %d lines)",
+                   line(0), n);
+  /* PunBB: "Pages:" floats in a box that holds its floats, the post
+   * after it goes below */
+  n = html("<style>.p{float:left} .b{overflow:hidden} .post{border:1px "
+           "solid}</style><div class=b><p class=p>Pages: 1</p></div>"
+           "<div class=post>a post</div>",
+           60);
+  CTUI_TEST_ASSERT(n > 2 && !strcmp(line(0), "Pages: 1") &&
+                       !strncmp(line(n - 2), "│ a post", 10),
+                   "overflow: hidden holds its floats: what follows goes "
+                   "below them ('%s')",
+                   line(n - 2));
   html("<table align=right style=\"width:80px\"><tr><td>a</td><td>b</td>"
        "</tr></table><p>beside</p>",
        60);

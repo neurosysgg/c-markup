@@ -435,6 +435,18 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   }
 }
 
+/* 1 if e holds a float that's shown */
+static int floats_in(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
+  for (int k = ctui_wm_dom_next(d, e, e, 0); k >= 0;
+       k = ctui_wm_dom_next(d, k, e, h->st->el[k].gone)) {
+    if (d->nodes[k].type == CTUI_WM_DOM_ELEM && !h->st->el[k].gone &&
+        h->st->box[k].floated) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
   MU_TAG t;
   const char *nm = ctui_wm_dom_name(d, e);
@@ -494,6 +506,11 @@ static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     if (!strcmp(nm, "legend")) {
       h->legend = 0;
     }
+  }
+  if (h->st && h->st->box[e].contains && !h->st->box[e].floated &&
+      floats_in(h, d, e)) {
+    /* what follows goes below them (PunBB's "Pages:" over its posts) */
+    h->pend_clear |= CTUI_WM_CSS_FLOAT_LEFT | CTUI_WM_CSS_FLOAT_RIGHT;
   }
 }
 

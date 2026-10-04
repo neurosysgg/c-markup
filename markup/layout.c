@@ -1432,6 +1432,7 @@ static void float_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *k,
   }
   int was = fl->side;
   int left = fl->f.nlines - fl->next - lines;
+  int column = 0; /* past the float's end, k's lines stay in its column */
   fl->from = 0;
   if (k->type == MU_PARA && !ctui_wm_markup_boxed(L, k) && !k->marquee &&
       k->talign != MU_ALIGN_CENTER && k->talign != MU_ALIGN_RIGHT) {
@@ -1439,13 +1440,20 @@ static void float_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *k,
                 width, was ? NULL : fl);
   } else {
     ctui_wm_markup_block(L, &sub, k, was ? fl->text : width);
+    column = was == CTUI_WM_CSS_FLOAT_LEFT ? fl->cols : 0;
   }
   for (int i = 0; i < sub.nlines; i++) {
-    if (fl->side && i >= fl->from) {
+    if (fl->side && i >= fl->from && fl->next < fl->f.nlines) {
       float_line(o, fl, &sub, i);
     } else {
       ctui_wm_markup_line_new(o, 0);
-      ctui_wm_markup_copy_line(o, &sub, i);
+      if (column && sub.lines[i].nrun) {
+        float_pad(o, column);
+        ctui_wm_markup_copy_line(o, &sub, i);
+        o->lines[o->nlines - 1].fill = 0;
+      } else {
+        ctui_wm_markup_copy_line(o, &sub, i);
+      }
     }
   }
   ctui_wm_markup_out_free(&sub);

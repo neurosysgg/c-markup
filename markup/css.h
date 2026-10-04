@@ -318,6 +318,9 @@ typedef struct {
   uint8_t left_set;        /* padding-left or margin-left set, to anything */
   uint8_t floated;         /* float: CTUI_WM_CSS_FLOAT_LEFT / _RIGHT, 0 none */
   uint8_t clear;           /* clear: CTUI_WM_CSS_FLOAT_* bits (both: both) */
+  uint8_t contains;        /* the floats in it end with it: overflow other
+                            * than visible, display: flow-root, a clearfix
+                            * (an ::after with clear) */
   uint8_t valign;          /* vertical-align: CTUI_WM_CSS_VALIGN_*, 0 unset */
   uint8_t fit;             /* object-fit: CTUI_WM_CSS_FIT_* (a picture's) */
   uint8_t outline;         /* its border is its outline (it has none) */

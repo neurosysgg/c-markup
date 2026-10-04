@@ -694,6 +694,9 @@ void ctui_wm_css_box(const char *const *v, float font,
   }
   b->floated = (uint8_t)side_word(v[P_FLOAT]);
   b->valign = (uint8_t)valign_of(v[P_VERTICAL_ALIGN]);
+  b->contains =
+      (uint8_t)((v[P_OVERFLOW] && !has_word(v[P_OVERFLOW], "visible")) ||
+                (v[P_DISPLAY] && has_word(v[P_DISPLAY], "flow-root")));
   b->clear = (uint8_t)(v[P_CLEAR] && has_word(v[P_CLEAR], "both")
                            ? CTUI_WM_CSS_FLOAT_LEFT | CTUI_WM_CSS_FLOAT_RIGHT
                            : side_word(v[P_CLEAR]));
@@ -899,7 +902,72 @@ static int blank(const char *s, size_t n) {
   return 1;
 }
 
+/* 1 if all p shows are floats to the left, at least two of them, only
+ * white space between them */
+static int left_floats(const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
+                       int p) {
+  int n = 0;
+  for (int k = d->nodes[p].first; k >= 0; k = d->nodes[k].next) {
+    const CTUI_WM_DOM_NODE *x = &d->nodes[k];
+    if (x->type == CTUI_WM_DOM_TEXT) {
+      size_t tn;
+      const char *tx = ctui_wm_dom_chars(d, k, &tn);
+      if (!blank(tx, tn)) {
+        return 0;
+      }
+    } else if (x->type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
+      if (st->box[k].floated != CTUI_WM_CSS_FLOAT_LEFT) {
+        return 0;
+      }
+      n++;
+    }
+  }
+  return n >= 2;
+}
+
+/* a block holding only floats to the left (a forum's pager, an old nav's
+ * links, two floated columns): they're a row, so a flex row wrapping as
+ * the floats would. Laid out as floats they'd go one under another and
+ * on beside what follows. Not to the right: those go from the right,
+ * the first outermost, but stack in order once each is a line (PunBB's
+ * post and its footer, both 100% wide). */
+static void float_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
+  for (int p = 0; p < d->nnodes; p++) {
+    const CTUI_WM_CSS_STYLE *ps = &st->el[p];
+    if (d->nodes[p].type != CTUI_WM_DOM_ELEM || ps->gone ||
+        (ps->display != CTUI_WM_CSS_BLOCK &&
+         ps->display != CTUI_WM_CSS_LIST_ITEM) ||
+        st->box[p].flow != CTUI_WM_CSS_FLOW) {
+      continue;
+    }
+    if (!left_floats(d, st, p)) {
+      continue;
+    }
+    CTUI_WM_CSS_BOX *b = &st->box[p];
+    b->flow = CTUI_WM_CSS_FLEX_ROW;
+    b->wrap = 1;
+    b->reverse = 0;
+    b->justify = CTUI_WM_CSS_JUSTIFY_START;
+    b->align = CTUI_WM_CSS_ITEMS_START;
+    /* wider than its parent: the parent is a window scrolled along it
+     * (XenForo's pager, 20000em in 132px); the whole row shows instead */
+    int up = d->nodes[p].parent;
+    CTUI_WM_CSS_SIZE *uw = up > 0 ? &st->box[up].width : NULL;
+    if (uw && uw->v >= 0 && !uw->pct && b->width.v > uw->v && !b->width.pct) {
+      *uw = (CTUI_WM_CSS_SIZE){.v = -1};
+      b->width = (CTUI_WM_CSS_SIZE){.v = -1};
+    }
+    for (int k = d->nodes[p].first; k >= 0; k = d->nodes[k].next) {
+      if (d->nodes[k].type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
+        st->box[k].floated = 0;
+        st->el[k].display = CTUI_WM_CSS_BLOCK;
+      }
+    }
+  }
+}
+
 void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
+  float_rows(d, st);
   for (int p = 0; p < d->nnodes; p++) {
     const CTUI_WM_CSS_STYLE *ps = &st->el[p];
     if (d->nodes[p].type != CTUI_WM_DOM_ELEM || ps->gone ||
