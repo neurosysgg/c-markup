@@ -182,6 +182,12 @@ void ctui_wm_markup_iframe_text(CTUI_WM_MARKUP *m, int i) {
   }
 }
 
+void ctui_wm_markup_iframe_rows(CTUI_WM_MARKUP *m, int i, int rows) {
+  if (i >= 0 && i < m->nimages && m->images[i].iframe) {
+    m->images[i].rows = rows > 0 ? rows : 0;
+  }
+}
+
 void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h) {
   if (i >= 0 && i < m->nimages) {
     m->images[i].nw = w > 0 ? w : 0;

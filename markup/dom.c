@@ -1175,3 +1175,86 @@ int ctui_wm_dom_set_text(CTUI_WM_DOM *d, int node, const char *text) {
   d->version++;
   return t >= 0 ? ctui_wm_dom_insert(d, t, node, -1) : 0;
 }
+
+void ctui_wm_dom_text_content(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
+  ctui_wm_buf_add(b, "", 0);
+  for (int n = node; n >= 0; n = ctui_wm_dom_next(d, n, node, 0)) {
+    if (d->nodes[n].type != CTUI_WM_DOM_TEXT) {
+      if (n == node && d->nodes[n].first < 0) {
+        break;
+      }
+      continue;
+    }
+    size_t len;
+    const char *t = ctui_wm_dom_chars(d, n, &len);
+    int raw = d->nodes[n].parent >= 0 && d->nodes[d->nodes[n].parent].raw;
+    for (size_t i = 0; i < len;) {
+      char ent[8];
+      size_t k =
+          !raw && t[i] == '&' ? ctui_wm_markup_entity(t + i, len - i, ent) : 0;
+      if (k) {
+        ctui_wm_buf_add(b, ent, strlen(ent));
+        i += k;
+      } else {
+        ctui_wm_buf_add(b, t + i, 1);
+        i++;
+      }
+    }
+    if (n == node) {
+      break;
+    }
+  }
+}
+
+/* node of from, its copy's children below it too (depth: how deep the
+ * copy is) */
+static int import_at(CTUI_WM_DOM *d, const CTUI_WM_DOM *from, int node,
+                     int depth) {
+  const CTUI_WM_DOM_NODE *x = &from->nodes[node];
+  int c = -1;
+  if (x->type == CTUI_WM_DOM_TEXT) {
+    size_t len;
+    const char *t = ctui_wm_dom_chars(from, node, &len);
+    uint32_t at = 0;
+    if (len < UINT32_MAX && d->pool.len < UINT32_MAX - len - 2) {
+      at = (uint32_t)d->pool.len;
+      ctui_wm_buf_add(&d->pool, t, len);
+      ctui_wm_buf_add(&d->pool, "", 1);
+    }
+    c = d->pool.s && (at || !len) ? slot(d, CTUI_WM_DOM_TEXT) : -1;
+    if (c >= 0) {
+      d->nodes[c].own = 1;
+      d->nodes[c].off = at;
+      d->nodes[c].len = (uint32_t)len;
+    }
+    return c;
+  }
+  if (x->type != CTUI_WM_DOM_ELEM || depth >= DOM_MAX_DEPTH) {
+    return -1;
+  }
+  c = ctui_wm_dom_create(d, name_of(from, node));
+  if (c < 0) {
+    return -1;
+  }
+  d->nodes[c].raw = x->raw;
+  for (uint32_t a = x->attr; a < x->attr + x->nattr; a++) {
+    if (ctui_wm_dom_set_attr(d, c, from->pool.s + from->attrs[a].name,
+                             from->pool.s + from->attrs[a].value) != 0) {
+      return c;
+    }
+  }
+  for (int k = x->first; k >= 0; k = from->nodes[k].next) {
+    int kc = import_at(d, from, k, depth + 1);
+    if (kc >= 0 && ctui_wm_dom_insert(d, kc, c, -1) != 0) {
+      ctui_wm_dom_remove(d, kc);
+    }
+  }
+  return c;
+}
+
+int ctui_wm_dom_import(CTUI_WM_DOM *d, const CTUI_WM_DOM *from, int node) {
+  if (node <= 0 || node >= from->nnodes) {
+    return -1;
+  }
+  return import_at(d, from, node, 0);
+}

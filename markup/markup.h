@@ -107,6 +107,9 @@ typedef struct {
   /* an <iframe>'s box (CTUI_WM_MARKUP_IFRAME_*), 0 a picture: its src
    * the framed page's, its size the page's (300 x 150 px unsaid) */
   int iframe;
+  /* an iframe fitted to its page (ctui_wm_markup_iframe_rows()): that
+   * many rows high, whatever the page says; 0 as it says */
+  int rows;
 } CTUI_WM_MARKUP_IMAGE;
 
 enum {
@@ -124,6 +127,10 @@ int ctui_wm_markup_images(const CTUI_WM_MARKUP *m,
 /* iframe i (a picture of m's that is one) shown as its link line from
  * the next layout on (CTUI_WM_MARKUP_IFRAME_TEXT) */
 void ctui_wm_markup_iframe_text(CTUI_WM_MARKUP *m, int i);
+/* iframe i as high as its page is long, rows (0: as the page says) --
+ * what Wikidot's own script does for an [[html]] block (we lay it out
+ * ourselves): for the layouts from now on */
+void ctui_wm_markup_iframe_rows(CTUI_WM_MARKUP *m, int i, int rows);
 /* picture i's own size, w x h px (0 / negative: it failed), for the
  * layouts from now on */
 void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h);
@@ -186,6 +193,9 @@ typedef struct {
   /* the URL's fragment, decoded (NULL none): the element it names -- an
    * id, else an <a name> -- matches :target */
   char *target;
+  /* the page's scripts run (web v2 set 4): it's shown as its markup says,
+   * never as "an app" (CTUI_WM_MARKUP_PAGE.app) */
+  int scripted;
 } CTUI_WM_MARKUP_STATE;
 
 /* an edit (CTUI_WM_MARKUP_EDIT_*) of node of d (the tree it's for, as

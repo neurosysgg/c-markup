@@ -166,7 +166,10 @@ struct CTUI_WM_MARKUP {
     int link, node;
   } *ctls;
   int nctls, ctls_cap;
-  int forms;   /* parsed with a state: controls are links (else not) */
+  int forms; /* parsed with a state: controls are links (else not) */
+  /* its scripts run (the state's scripted): a button that only a script
+   * makes do something (type=button) is a control too */
+  int scripted;
   int targets; /* its CSS has :target rules */
   /* HTML: the element tree it was made from, and each node's first span
    * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1

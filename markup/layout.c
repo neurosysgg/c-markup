@@ -439,6 +439,9 @@ static void seg_add(WRAP *w, const MU_SPAN *sp, const char *s, size_t n,
 
 /* the most lines a picture takes */
 #define IMG_ROWS 200
+/* the most a framed page fitted to its length is (a fuzzed one can't
+ * ask for more) */
+#define IFRAME_ROWS 4000
 
 /* a cell on screen, px (set_cell()) */
 static int g_cw = 8, g_ch = 16;
@@ -486,6 +489,12 @@ static int img_cells(const CTUI_WM_MARKUP_IMAGE *im, int width, int *cols,
     /* a picture keeps its shape, a framed page its height */
     r = im->iframe ? r : r * width / c;
     c = width;
+  }
+  if (im->iframe && im->rows > 0) {
+    /* fitted to its page: all of it, no scrolling inside */
+    *cols = (int)c;
+    *rows = im->rows < IFRAME_ROWS ? im->rows : IFRAME_ROWS;
+    return 1;
   }
   if (r > IMG_ROWS) {
     c = c * IMG_ROWS / r;

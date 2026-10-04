@@ -87,6 +87,18 @@ void ctui_wm_dom_unlisten(CTUI_WM_DOM *d, int node, const char *type,
   sweep(d);
 }
 
+int ctui_wm_dom_heard_at(const CTUI_WM_DOM *d, int node, const char *type) {
+  const struct CTUI_WM_DOM_EARS *s = d->ears;
+  for (int i = 0; s && i < s->n; i++) {
+    if (!s->e[i].dead && s->e[i].at.node == node &&
+        !strcmp(s->e[i].type, type) &&
+        ctui_wm_dom_deref(d, s->e[i].at) == node) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int ctui_wm_dom_heard(const CTUI_WM_DOM *d, const char *type) {
   const struct CTUI_WM_DOM_EARS *s = d->ears;
   for (int i = 0; s && i < s->n; i++) {

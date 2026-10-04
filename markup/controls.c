@@ -70,7 +70,7 @@ static void control(MU_HTML *h, const CTUI_WM_DOM *d, int e, int kind,
   const char *type = ctui_wm_dom_attr(d, e, "type");
   int was_link = h->link;
   if (h->link < 0 && h->m->forms && !(kind & CTUI_WM_MARKUP_CTL_OFF) &&
-      !(type && !strcasecmp(type, "button"))) {
+      !(type && !strcasecmp(type, "button") && !h->m->scripted)) {
     h->link = ctui_wm_markup_control_link(h->m, e);
   }
   CTUI_WM_BUF b = {0};

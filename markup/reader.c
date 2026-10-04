@@ -788,7 +788,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
   /* what the page says first: its <base> before its sheets are asked for */
   scan(&r, d, NULL, 1);
   if (r.seen < APP_TEXT && !r.frames && !r.media &&
-      (r.js_src > 0 || r.js >= APP_JS)) {
+      (r.js_src > 0 || r.js >= APP_JS) && !(state && state->scripted)) {
     /* an app: what it says it is, over what little it has (the metas
      * first: they're written to be shown) */
     info->app = 1;

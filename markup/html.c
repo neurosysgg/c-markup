@@ -145,7 +145,8 @@ static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   }
   if (!strcmp(nm, "button")) {
     const char *t = ctui_wm_dom_attr(d, e, "type");
-    if ((t && strcasecmp(t, "submit") && strcasecmp(t, "reset")) ||
+    if ((t && strcasecmp(t, "submit") && strcasecmp(t, "reset") &&
+         !(h->m->scripted && !strcasecmp(t, "button"))) ||
         ctui_wm_dom_attr(d, e, "disabled")) {
       return;
     }
@@ -166,7 +167,11 @@ static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
         ctui_wm_dom_attr(d, c, "disabled")) {
       return;
     }
-  } else if (!ctui_wm_markup_widget(d, e)) {
+  } else if (!ctui_wm_markup_widget(d, e) &&
+             !(h->m->scripted && (ctui_wm_dom_attr(d, e, "onclick") ||
+                                  ctui_wm_dom_heard_at(d, e, "click")))) {
+    /* (on a page whose scripts run, what they listen to clicks on is a
+     * control too: SCP-3125's keypad cells) */
     return;
   }
   int link = ctui_wm_markup_control_link(h->m, e);
@@ -837,6 +842,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_html_state(const char *text, size_t len,
   /* the document keeps its tree, and where each element's spans are */
   m->dom = ctui_wm_dom_parse(text, len);
   m->forms = state != NULL;
+  m->scripted = state && state->scripted;
   if (m->dom) {
     ctui_wm_markup_state_apply(m->dom, state);
     m->dom_span = malloc(sizeof(int32_t) * 2 * (size_t)m->dom->nnodes);
@@ -878,6 +884,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_restyle(CTUI_WM_MARKUP *m,
   n->dom = m->dom;
   m->dom = NULL;
   n->forms = m->forms;
+  n->scripted = m->scripted;
   html_dom(n, n->root, n->dom, n->dom_span, linked);
   ctui_wm_markup_hit_index(n);
   n->root->open = 0;

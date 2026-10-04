@@ -130,6 +130,11 @@ void ctui_wm_dom_tag(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
  * node's from its detached top, which nothing matches) */
 void ctui_wm_dom_path(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
 
+/* node's text as the DOM's textContent says it: every text node below it
+ * (a script's and a style's too), entities decoded, white space as it
+ * is; appended to b */
+void ctui_wm_dom_text_content(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
+
 /* node's subtree as HTML (its start tag as dom_tag() writes it, its
  * children, its end tag; text as written), what the tree holds now --
  * changed or not -- appended to b */
@@ -168,6 +173,10 @@ int ctui_wm_dom_detach(CTUI_WM_DOM *d, int node);
 /* node and all in it taken out and gone (their slots free, their
  * refs dead): 0, -1 for the document or no node */
 int ctui_wm_dom_remove(CTUI_WM_DOM *d, int node);
+/* node of another tree (from's: a fragment parsed apart) copied into d,
+ * all below it too, detached: the copy, -1 without memory or past the
+ * depth a parse goes */
+int ctui_wm_dom_import(CTUI_WM_DOM *d, const CTUI_WM_DOM *from, int node);
 /* a text node's text, or an element's children replaced by one text
  * node of text (none for ""; a void element refuses): as it reads --
  * escaped unless the element takes raw text. 0, or -1 */
@@ -204,6 +213,8 @@ int ctui_wm_dom_listen(CTUI_WM_DOM *d, int node, const char *type,
 /* that listener gone (none: nothing) */
 void ctui_wm_dom_unlisten(CTUI_WM_DOM *d, int node, const char *type,
                           CTUI_WM_DOM_LISTENER fn, void *ctx);
+/* 1 if something listens for type on node itself */
+int ctui_wm_dom_heard_at(const CTUI_WM_DOM *d, int node, const char *type);
 /* 1 if anything listens for type anywhere in d (a caller skips the work
  * of an event no one hears) */
 int ctui_wm_dom_heard(const CTUI_WM_DOM *d, const char *type);
