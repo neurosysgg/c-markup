@@ -18,8 +18,30 @@
  * as the tags were (html_build.c), its box and spacing (html_box.c);
  * form controls (form.c) and replaced elements (controls.c) on the way */
 
+/* an attribute set since the parse (a script's, innerHTML's import) has
+ * no text as written: its value, the &s escaped (the tag's readers decode
+ * entities), into *esc's room (sized beforehand: no move) */
+static const char *as_written(const char *v, char **esc, size_t *vl) {
+  if (!strchr(v, '&')) {
+    *vl = strlen(v);
+    return v;
+  }
+  char *out = *esc;
+  for (; *v; v++) {
+    if (*v == '&') {
+      memcpy(*esc, "&amp;", 5);
+      *esc += 5;
+    } else {
+      *(*esc)++ = *v;
+    }
+  }
+  *vl = (size_t)(*esc - out);
+  return out;
+}
+
 /* an element as the tag reader would have read its start (or end) tag:
- * the attributes html.c looks at, pointing into the DOM's copy */
+ * the attributes html.c looks at, pointing into the DOM's copy (or, for
+ * one set since the parse, the escaped copy here: until the next call) */
 static void as_tag(const CTUI_WM_DOM *d, int e, int close, MU_TAG *t) {
   memset(t, 0, sizeof *t);
   const char *nm = ctui_wm_dom_name(d, e);
@@ -31,11 +53,32 @@ static void as_tag(const CTUI_WM_DOM *d, int e, int close, MU_TAG *t) {
     return;
   }
   const CTUI_WM_DOM_NODE *n = &d->nodes[e];
+  static char *room;
+  static size_t room_cap;
+  size_t need = 1;
+  for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
+    if (!d->attrs[a].raw_len) {
+      for (const char *v = d->pool.s + d->attrs[a].value; *v; v++) {
+        need += *v == '&' ? 5 : 1;
+      }
+    }
+  }
+  if (need > room_cap) {
+    char *r = realloc(room, need);
+    if (r) {
+      room = r;
+      room_cap = need;
+    }
+  }
+  char *esc = need <= room_cap ? room : NULL;
   for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
     const CTUI_WM_DOM_ATTR *x = &d->attrs[a];
     const char *an = d->pool.s + x->name;
     const char *v = d->src + x->raw;
     size_t vl = x->raw_len;
+    if (!vl && esc && d->pool.s[x->value]) {
+      v = as_written(d->pool.s + x->value, &esc, &vl);
+    }
 #define MU_ATTR(name, field)                                                   \
   if (!strcmp(an, name) && !t->field) {                                        \
     t->field = v;                                                              \
@@ -199,14 +242,18 @@ static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       return;
     }
   } else if (!ctui_wm_markup_widget(d, e) &&
-             !(h->m->scripted && (((ctui_wm_dom_attr(d, e, "onclick") ||
-                                    ctui_wm_dom_heard_at(d, e, "click")) &&
-                                   bare(d, e)) ||
-                                  tab_stop(d, e)))) {
+             !(h->m->scripted &&
+               (strcmp(nm, "a") || !ctui_wm_dom_attr(d, e, "href")) &&
+               (((ctui_wm_dom_attr(d, e, "onclick") ||
+                  ctui_wm_dom_heard_at(d, e, "click")) &&
+                 bare(d, e)) ||
+                tab_stop(d, e)))) {
     /* (on a page whose scripts run, what they listen to clicks on is a
      * control too: SCP-3125's keypad cells -- unless it holds links or
      * controls, as a page's body listened to for them all (Wikipedia's)
-     * does; and what tabindex= makes a stop: their keys go to it) */
+     * does, or is a link already: following it is clicking it, and a
+     * control would have no address (Codex's menu items); and what
+     * tabindex= makes a stop: their keys go to it) */
     return;
   }
   int link = ctui_wm_markup_control_link(h->m, e);
