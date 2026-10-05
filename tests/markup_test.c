@@ -853,6 +853,14 @@ static void test_control_runs(void) {
        200);
   CTUI_TEST_ASSERT(run_of(0, "heading")->ctl == 0 && run_of(0, "[ ")->ctl == 0,
                    "a card made a button: text in brackets, no control");
+  html("<style>button.t::before { content: '[' } button.t::after { content: "
+       "']' }</style><p>x <button class=t>hide</button> <button>Go</button>"
+       "</p>",
+       80);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "x [hide] [ Go ]"),
+                   "a button its sheet gives edges of its own gets none of "
+                   "ours (MediaWiki's [hide]): %s",
+                   line(0));
   html("<p><input value=x> <input value='rust async' size=4> "
        "<textarea cols=3>abc</textarea><textarea cols=3>abcd</textarea></p>",
        80);

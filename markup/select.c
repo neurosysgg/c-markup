@@ -27,6 +27,7 @@
 enum {
   PC_NEVER,
   PC_ROOT,
+  PC_SCOPE,
   PC_EMPTY,
   PC_FIRST_CHILD,
   PC_LAST_CHILD,
@@ -65,6 +66,10 @@ enum {
 static int g_hover;
 
 void ctui_wm_css_assume_hover(int on) { g_hover = on; }
+
+/* :scope's element while ctui_wm_css_select() looks below it (a script's
+ * querySelectorAll); 0: a sheet's, the root */
+static int g_scope;
 
 static int sel_uses(const CTUI_WM_CSS_SEL *sel, int pc, int pc2);
 
@@ -123,7 +128,7 @@ static const struct {
     {"read-write", PC_READ_WRITE},
     {"defined", PC_DEFINED},
     {"open", PC_OPEN},
-    {"scope", PC_ROOT},
+    {"scope", PC_SCOPE},
     /* a pointer or a focus: what a page shows then is found by assuming
      * them (ctui_wm_css_assume_hover()) */
     {"hover", PC_HOVER},
@@ -1018,6 +1023,11 @@ static int pseudo_match(const SEL_SIMPLE *s, const CTUI_WM_DOM *d, int node) {
     return 0;
   case PC_ALWAYS:
     return 1;
+  case PC_SCOPE:
+    /* a sheet's is the root */
+    return g_scope > 0
+               ? node == g_scope
+               : n->parent >= 0 && d->nodes[n->parent].type == CTUI_WM_DOM_DOC;
   case PC_ROOT:
     return n->parent >= 0 && d->nodes[n->parent].type == CTUI_WM_DOM_DOC;
   case PC_EMPTY:
@@ -1252,6 +1262,8 @@ int ctui_wm_css_select(const CTUI_WM_CSS_SEL *sel, const CTUI_WM_DOM *d,
                        int root, int **out) {
   *out = NULL;
   int n = 0, cap = 0;
+  int was = g_scope;
+  g_scope = root > 0 && d->nodes[root].type == CTUI_WM_DOM_ELEM ? root : 0;
   for (int e = root; e >= 0; e = ctui_wm_dom_next(d, e, root, 0)) {
     if (d->nodes[e].type != CTUI_WM_DOM_ELEM ||
         !ctui_wm_css_sel_match(sel, d, e)) {
@@ -1263,11 +1275,13 @@ int ctui_wm_css_select(const CTUI_WM_CSS_SEL *sel, const CTUI_WM_DOM *d,
       if (o == NULL) {
         free(*out);
         *out = NULL;
+        g_scope = was;
         return -1;
       }
       *out = o;
     }
     (*out)[n++] = e;
   }
+  g_scope = was;
   return n;
 }

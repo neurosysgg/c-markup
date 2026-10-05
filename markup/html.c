@@ -138,15 +138,8 @@ static int walk_mode(const MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   return mode;
 }
 
-/* e is a Tab stop of its own by tabindex= (0 or more) with nothing
- * focusable inside it -- a scrolling box of links stays its links */
-static int tab_stop(const CTUI_WM_DOM *d, int e) {
-  const char *t = ctui_wm_dom_attr(d, e, "tabindex");
-  char *end;
-  long n = t ? strtol(t, &end, 10) : -1;
-  if (!t || end == t || n < 0) {
-    return 0;
-  }
+/* nothing focusable inside e (a link, a control, a tabindex=) */
+static int bare(const CTUI_WM_DOM *d, int e) {
   static const char *const INSIDE[] = {"a",        "button",  "input", "select",
                                        "textarea", "summary", NULL};
   for (int c = e; (c = ctui_wm_dom_next(d, c, e, 0)) >= 0;) {
@@ -165,6 +158,15 @@ static int tab_stop(const CTUI_WM_DOM *d, int e) {
     }
   }
   return 1;
+}
+
+/* e is a Tab stop of its own by tabindex= (0 or more) with nothing
+ * focusable inside it -- a scrolling box of links stays its links */
+static int tab_stop(const CTUI_WM_DOM *d, int e) {
+  const char *t = ctui_wm_dom_attr(d, e, "tabindex");
+  char *end;
+  long n = t ? strtol(t, &end, 10) : -1;
+  return t && end != t && n >= 0 && bare(d, e);
 }
 
 static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
@@ -197,12 +199,14 @@ static void ctl_open(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       return;
     }
   } else if (!ctui_wm_markup_widget(d, e) &&
-             !(h->m->scripted &&
-               (ctui_wm_dom_attr(d, e, "onclick") ||
-                ctui_wm_dom_heard_at(d, e, "click") || tab_stop(d, e)))) {
+             !(h->m->scripted && (((ctui_wm_dom_attr(d, e, "onclick") ||
+                                    ctui_wm_dom_heard_at(d, e, "click")) &&
+                                   bare(d, e)) ||
+                                  tab_stop(d, e)))) {
     /* (on a page whose scripts run, what they listen to clicks on is a
-     * control too: SCP-3125's keypad cells; and what tabindex= makes a
-     * stop: their keys go to it) */
+     * control too: SCP-3125's keypad cells -- unless it holds links or
+     * controls, as a page's body listened to for them all (Wikipedia's)
+     * does; and what tabindex= makes a stop: their keys go to it) */
     return;
   }
   int link = ctui_wm_markup_control_link(h->m, e);
@@ -313,6 +317,12 @@ static void map_links(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   if (n) {
     h->space = 0;
   }
+}
+
+/* a button whose sheet gives it ::before and ::after content (its own
+ * edges) */
+static int self_edged(const CTUI_WM_CSS_STYLE *st) {
+  return st->before && st->after;
 }
 
 static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
@@ -446,10 +456,15 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       if (!h->space && h->leaf) {
         ctui_wm_markup_html_add(h, " ", 1);
       }
-      int kind = ctui_wm_markup_html_button_kind(d, e);
+      /* one whose sheet draws its own edges (::before and ::after:
+       * MediaWiki's "[hide]") gets none of ours */
+      int own = self_edged(st);
+      int kind = own ? 0 : ctui_wm_markup_html_button_kind(d, e);
       ctui_wm_markup_html_ctl(h, kind ? kind | CTUI_WM_MARKUP_CTL_EDGE : 0);
       ctl_open(h, d, e);
-      ctui_wm_markup_html_word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
+      if (!own) {
+        ctui_wm_markup_html_word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
+      }
       h->m->ctl = kind;
     } else {
       ctl_open(h, d, e);
@@ -489,7 +504,9 @@ static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       if (h->m->ctl) {
         h->m->ctl |= CTUI_WM_MARKUP_CTL_EDGE;
       }
-      ctui_wm_markup_html_word(h, " ]", 2, CTUI_WM_MARKUP_MARK);
+      if (!self_edged(&h->st->el[e])) {
+        ctui_wm_markup_html_word(h, " ]", 2, CTUI_WM_MARKUP_MARK);
+      }
       h->m->ctl = 0;
     }
     ctl_close(h, e);

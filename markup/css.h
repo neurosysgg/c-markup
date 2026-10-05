@@ -31,7 +31,8 @@ int ctui_wm_css_sel_match(const CTUI_WM_CSS_SEL *sel, const CTUI_WM_DOM *d,
                           int node);
 /* every element in root's subtree (root itself too) sel matches, in
  * document order, into *out (malloc'd; NULL when none): their count, -1
- * without memory */
+ * without memory. :scope is root there (an element's querySelectorAll:
+ * ":scope > tbody > tr"), the document's root in a sheet */
 int ctui_wm_css_select(const CTUI_WM_CSS_SEL *sel, const CTUI_WM_DOM *d,
                        int root, int **out);
 
