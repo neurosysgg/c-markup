@@ -766,8 +766,10 @@ static void walk(MU_HTML *h, const CTUI_WM_DOM *d, int root, int32_t *span) {
         if (!into && !is_void(d, e)) {
           el_close(h, d, e, mode);
         } else if (!into) {
-          ctui_wm_markup_html_box_pop(
-              h, e); /* a void one has no end tag to close it */
+          /* a void one has no end tag to close it (nor its control: an
+           * <input tabindex=> on a scripted page is one) */
+          ctl_close(h, e);
+          ctui_wm_markup_html_box_pop(h, e);
         }
         if (!into && span) {
           span[e * 2 + 1] = h->m->nspans;

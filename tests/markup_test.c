@@ -871,6 +871,13 @@ static void test_control_runs(void) {
                    line(0));
   CTUI_TEST_ASSERT(run_of(0, "x  ")->ctl == CTUI_WM_MARKUP_CTL_FIELD,
                    "the padding is the field's");
+  html("<style>.all{width:100%} .px{width:40px}</style><p><input class=all "
+       "size=1 value=a> <input class=px size=30 value=b></p>",
+       80);
+  CTUI_TEST_ASSERT(!strcmp(line(0), "[ a                    ] [ b     ]"),
+                   "a width from the sheet before size= (a share: 20; "
+                   "Codex's size=1 search box): %s",
+                   line(0));
   html("<p>a <input type=checkbox>b</p>", 20);
   CTUI_TEST_ASSERT(!strcmp(line(0), "a ☐ b"), "a box's space is its own: %s",
                    line(0));

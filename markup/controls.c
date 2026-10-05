@@ -28,10 +28,16 @@ void ctui_wm_markup_html_ctl(MU_HTML *h, int ctl) {
 }
 
 /* a field's width in cells by its attribute (an input's size, a text
- * area's cols): browsers' 20 without one, at most 60 */
-static int field_cols(const CTUI_WM_DOM *d, int e, const char *attr) {
+ * area's cols): browsers' 20 without one, at most 60 -- a width its sheet
+ * gives it first, as browsers have it (a share of its box: the 20; Codex's
+ * search box is size=1 and 100% wide) */
+static int field_cols(const MU_HTML *h, const CTUI_WM_DOM *d, int e,
+                      const char *attr) {
   const char *v = ctui_wm_dom_attr(d, e, attr);
   long n = v ? strtol(v, NULL, 10) : 0;
+  if (h->st && h->st->box[e].width.v >= 0) {
+    n = h->st->box[e].width.pct ? 20 : h->st->box[e].width.v;
+  }
   return n < 1 ? 20 : n > 60 ? 60 : (int)n;
 }
 
@@ -290,7 +296,7 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
                          empty ? "…" : "");
       control(h, d, e, CTUI_WM_MARKUP_CTL_FIELD, "[ ", b.s, b.len,
               empty ? CTUI_WM_MARKUP_DIM : CTUI_WM_MARKUP_MARK, " ]",
-              field_cols(d, e, "size"));
+              field_cols(h, d, e, "size"));
     }
   } else if (!strcmp(nm, "select")) {
     /* the chosen option (the first without one) */
@@ -335,7 +341,7 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     }
     control(h, d, e, CTUI_WM_MARKUP_CTL_FIELD, "[ ", b.s ? b.s : "", b.len,
             empty ? CTUI_WM_MARKUP_DIM : CTUI_WM_MARKUP_MARK, " ]",
-            field_cols(d, e, "cols"));
+            field_cols(h, d, e, "cols"));
   } else if (!strcmp(nm, "video") || !strcmp(nm, "audio")) {
     v = raw_attr(d, e, "src", &n);
     int src = child_named(d, e, "source");
