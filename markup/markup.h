@@ -277,12 +277,12 @@ enum {
 };
 
 typedef struct {
-  int node;        /* the control it acted on (a label's: its control) */
-  CTUI_WM_BUF url; /* GET / POST's (the caller frees url.s) */
+  int node;     /* the control it acted on (a label's: its control) */
+  CTUI_BUF url; /* GET / POST's (the caller frees url.s) */
   /* POST's: the form's entries as its enctype says -- urlencoded,
    * multipart/form-data (a file input sent empty), text/plain -- in
    * UTF-8 (the caller frees body.s) */
-  CTUI_WM_BUF body;
+  CTUI_BUF body;
   char type[96];
 } CTUI_WM_MARKUP_DID;
 
@@ -296,7 +296,7 @@ int ctui_wm_markup_control_do(const CTUI_WM_MARKUP *m, int link,
 /* text field node's value now, into out; its label (its placeholder, a
  * <label>'s text, its name) into label */
 void ctui_wm_markup_control_value(const CTUI_WM_MARKUP *m, int node,
-                                  CTUI_WM_BUF *out, CTUI_WM_BUF *label);
+                                  CTUI_BUF *out, CTUI_BUF *label);
 /* text field node given text: state changed (CHANGED), or, when its form
  * is sent by Enter in it (a submit button, or it alone to type in), GET
  * / POST as ctui_wm_markup_control_do() */

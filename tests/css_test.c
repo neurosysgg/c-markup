@@ -23,37 +23,37 @@ static void doc(const char *html) {
 }
 
 /* the tree as "name(child child)" with text as '...' */
-static void shape(int node, CTUI_WM_BUF *b) {
+static void shape(int node, CTUI_BUF *b) {
   const CTUI_WM_DOM_NODE *n = &g_d->nodes[node];
   if (n->type == CTUI_WM_DOM_TEXT) {
     size_t len;
     const char *t = ctui_wm_dom_chars(g_d, node, &len);
-    ctui_wm_buf_printf(b, "'%.*s'", (int)len, t);
+    ctui_buf_printf(b, "'%.*s'", (int)len, t);
     return;
   }
   if (n->type == CTUI_WM_DOM_ELEM) {
-    ctui_wm_buf_add(b, ctui_wm_dom_name(g_d, node),
-                    strlen(ctui_wm_dom_name(g_d, node)));
+    ctui_buf_add(b, ctui_wm_dom_name(g_d, node),
+                 strlen(ctui_wm_dom_name(g_d, node)));
   }
   if (n->first < 0) {
     return;
   }
-  ctui_wm_buf_add(b, "(", 1);
+  ctui_buf_add(b, "(", 1);
   for (int c = n->first; c >= 0; c = g_d->nodes[c].next) {
     shape(c, b);
     if (g_d->nodes[c].next >= 0) {
-      ctui_wm_buf_add(b, " ", 1);
+      ctui_buf_add(b, " ", 1);
     }
   }
-  ctui_wm_buf_add(b, ")", 1);
+  ctui_buf_add(b, ")", 1);
 }
 
 static char g_shape[4096];
 
 static const char *tree(const char *html) {
   doc(html);
-  CTUI_WM_BUF b = {0};
-  ctui_wm_buf_add(&b, "", 0);
+  CTUI_BUF b = {0};
+  ctui_buf_add(&b, "", 0);
   shape(0, &b);
   snprintf(g_shape, sizeof g_shape, "%s", b.s);
   free(b.s);
@@ -62,8 +62,8 @@ static const char *tree(const char *html) {
 
 /* g_d's tree as shape() writes it, now */
 static const char *now(void) {
-  CTUI_WM_BUF b = {0};
-  ctui_wm_buf_add(&b, "", 0);
+  CTUI_BUF b = {0};
+  ctui_buf_add(&b, "", 0);
   shape(0, &b);
   snprintf(g_shape, sizeof g_shape, "%s", b.s);
   free(b.s);
@@ -102,7 +102,7 @@ static void test_edits(void) {
   CTUI_TEST_ASSERT(g_d->nodes[li].nth == 3 && g_d->nodes[ul].nelems == 3 &&
                        ctui_wm_dom_attached(g_d, t),
                    "counted among its parent's (:nth-child)");
-  CTUI_WM_BUF b = {0};
+  CTUI_BUF b = {0};
   ctui_wm_dom_text(g_d, li, &b, 0);
   CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "c < d & e"), "its text reads back: %s",
                    b.s);
@@ -163,7 +163,7 @@ static void test_edits(void) {
                        g_d->nodes[ul].nelems == 0,
                    "\"\" empties it: %s", g_shape);
   /* serialised */
-  b = (CTUI_WM_BUF){0};
+  b = (CTUI_BUF){0};
   ctui_wm_dom_html(g_d, 0, &b);
   CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "<ul id=\"l\"></ul><p>new &lt;b></p>"),
                    "the tree as HTML: %s", b.s);
@@ -176,7 +176,7 @@ static void test_edits(void) {
                        ctui_wm_dom_set_text(g_d, st, "p > i { x: 1 }") == 0 &&
                        ctui_wm_dom_insert(g_d, st, 0, -1) == 0,
                    "a made style");
-  b = (CTUI_WM_BUF){0};
+  b = (CTUI_BUF){0};
   ctui_wm_dom_html(g_d, st, &b);
   CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "<style>p > i { x: 1 }</style>"),
                    "its text as written: %s", b.s);
@@ -198,7 +198,7 @@ static void test_edits(void) {
   ctui_wm_dom_insert(g_d, em, div, -1);
   ctui_wm_dom_set_text(g_d, em, "z");
   int lone = ctui_wm_dom_create(g_d, "i");
-  b = (CTUI_WM_BUF){0};
+  b = (CTUI_BUF){0};
   ctui_wm_dom_path(g_d, em, &b);
   CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "div > em"),
                    "a detached node's path: from its top (%s)", b.s);
@@ -392,7 +392,7 @@ static void test_tree(void) {
                        ctui_wm_dom_has_class(g_d, a, "b") &&
                        !ctui_wm_dom_has_class(g_d, a, "a  b"),
                    "class words");
-  CTUI_WM_BUF b = {0};
+  CTUI_BUF b = {0};
   ctui_wm_dom_tag(g_d, a, &b);
   CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "<a href=\"x&y\" class=\" a  b \" "
                                        "data-x=\"1\" hidden>"),
@@ -400,12 +400,12 @@ static void test_tree(void) {
   free(b.s);
 
   doc("<p>One &amp;\n  <b>two</b>\t three </p><script>no</script>");
-  b = (CTUI_WM_BUF){0};
+  b = (CTUI_BUF){0};
   ctui_wm_dom_text(g_d, g_d->nodes[0].first, &b, 0);
   CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "One & two three"),
                    "text: decoded, blanks collapsed, trimmed: '%s'", b.s);
   free(b.s);
-  b = (CTUI_WM_BUF){0};
+  b = (CTUI_BUF){0};
   ctui_wm_dom_text(g_d, g_d->nodes[0].first, &b, 5);
   CTUI_TEST_ASSERT(b.s && !strcmp(b.s, "One &"), "text cut: '%s'", b.s);
   free(b.s);
@@ -591,7 +591,7 @@ static void test_path(void) {
   ctui_wm_css_sel_free(all);
   int ok = n > 0;
   for (int i = 0; i < n; i++) {
-    CTUI_WM_BUF b = {0};
+    CTUI_BUF b = {0};
     ctui_wm_dom_path(g_d, m[i], &b);
     CTUI_WM_CSS_SEL *p = ctui_wm_css_sel_parse(b.s, err, sizeof err);
     int *mm;
@@ -608,7 +608,7 @@ static void test_path(void) {
   }
   free(m);
   CTUI_TEST_ASSERT(ok, "every element's path picks it alone (%d)", n);
-  CTUI_WM_BUF b = {0};
+  CTUI_BUF b = {0};
   ctui_wm_dom_path(g_d, 9, &b);
   CTUI_TEST_ASSERT(b.s != NULL, "a path: %s", b.s ? b.s : "");
   free(b.s);
@@ -1453,7 +1453,7 @@ static void test_explain(void) {
                     "[class~=y] {display: block} div:hover {color: pink}";
   CTUI_WM_CSS_MEDIA m = {.width = 640, .height = 400};
   CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(css, strlen(css), &m);
-  CTUI_WM_BUF out = {0};
+  CTUI_BUF out = {0};
   char err[100];
   CTUI_WM_CSS_SEL *x = ctui_wm_css_sel_parse("#a", err, sizeof err);
   int *mm;
@@ -1482,7 +1482,7 @@ static void test_explain(void) {
                    "what was computed: display, the !important colour over "
                    "the attribute's, padding");
   free(out.s);
-  out = (CTUI_WM_BUF){0};
+  out = (CTUI_BUF){0};
   CTUI_TEST_ASSERT(ctui_wm_css_explain(g_d, &sh, 1, &m, 0, &out) == -1,
                    "the document node: not an element");
   free(out.s);

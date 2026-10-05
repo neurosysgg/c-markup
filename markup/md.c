@@ -30,8 +30,8 @@ static MU_NODE *last_open(const MU_NODE *n) {
 }
 
 static void add_line(MU_NODE *n, const char *s) {
-  ctui_wm_buf_add(&n->text, s, strlen(s));
-  ctui_wm_buf_add(&n->text, "\n", 1);
+  ctui_buf_add(&n->text, s, strlen(s));
+  ctui_buf_add(&n->text, "\n", 1);
 }
 
 static int spaces(const char *s) {
@@ -336,7 +336,7 @@ static void node_close(CTUI_WM_MARKUP *md, MU_NODE *n) {
     }
   } else if (n->type == MU_QUOTE && n->nkids && n->kids[0]->type == MU_PARA &&
              n->kids[0]->text.s) {
-    CTUI_WM_BUF *t = &n->kids[0]->text;
+    CTUI_BUF *t = &n->kids[0]->text;
     for (size_t i = 0; i < sizeof alerts / sizeof *alerts; i++) {
       size_t len = strlen(alerts[i].tag);
       if (strncasecmp(t->s, alerts[i].tag, len) == 0 &&
@@ -615,8 +615,8 @@ static void md_line(MD_P *p, char *l) {
         n--;
       }
     }
-    ctui_wm_buf_add(&h->text, t, n);
-    ctui_wm_buf_add(&h->text, "\n", 1);
+    ctui_buf_add(&h->text, t, n);
+    ctui_buf_add(&h->text, "\n", 1);
     h->open = 0;
     return;
   }
@@ -749,14 +749,14 @@ static void finish(CTUI_WM_MARKUP *m, MU_NODE *n) {
       ctui_wm_markup_slug(m, n->sp);
     }
     free(n->text.s);
-    n->text = (CTUI_WM_BUF){0};
+    n->text = (CTUI_BUF){0};
   } else if (n->type == MU_RAW && n->html) {
     n->type = MU_DIV;
     if (n->text.s) {
       ctui_wm_markup_html_into(m, n, n->text.s, n->text.len);
     }
     free(n->text.s);
-    n->text = (CTUI_WM_BUF){0};
+    n->text = (CTUI_BUF){0};
   } else if (n->type == MU_RAW) {
     n->type = MU_TABLE;
     const char *s = n->text.s;
@@ -772,7 +772,7 @@ static void finish(CTUI_WM_MARKUP *m, MU_NODE *n) {
       s += len + (e != NULL);
     }
     free(n->text.s);
-    n->text = (CTUI_WM_BUF){0};
+    n->text = (CTUI_BUF){0};
   } else {
     for (int i = 0; i < n->nkids; i++) {
       finish(m, n->kids[i]);
@@ -786,24 +786,24 @@ CTUI_WM_MARKUP *ctui_wm_markup_md(const char *text, size_t len) {
     return NULL;
   }
   MD_P p = {.md = md};
-  CTUI_WM_BUF line = {0};
+  CTUI_BUF line = {0};
   size_t i = 0;
   while (i < len) {
     /* one line, tabs to the next multiple of 4, a NUL as U+FFFD */
     line.len = 0;
-    ctui_wm_buf_add(&line, "", 0);
+    ctui_buf_add(&line, "", 0);
     int col = 0;
     for (; i < len && text[i] != '\n'; i++) {
       char ch = text[i];
       if (ch == '\t') {
         do {
-          ctui_wm_buf_add(&line, " ", 1);
+          ctui_buf_add(&line, " ", 1);
         } while (++col % 4);
       } else if (ch == '\0') {
-        ctui_wm_buf_add(&line, "\xef\xbf\xbd", 3);
+        ctui_buf_add(&line, "\xef\xbf\xbd", 3);
         col++;
       } else if (!(ch == '\r' && (i + 1 == len || text[i + 1] == '\n'))) {
-        ctui_wm_buf_add(&line, &ch, 1);
+        ctui_buf_add(&line, &ch, 1);
         col += ((unsigned char)ch & 0xc0) != 0x80;
       }
     }

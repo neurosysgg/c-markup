@@ -1,7 +1,7 @@
 #ifndef CTUI_WM_MARKUP_XML_H
 #define CTUI_WM_MARKUP_XML_H
 
-#include "base/buf.h"
+#include "json/buf.h"
 
 #include <stddef.h>
 
@@ -48,14 +48,14 @@ int ctui_wm_xml_attr(const CTUI_WM_XML *x, const char *name, const char **v,
                      size_t *len);
 
 /* s[0..n) with its entities decoded, appended to b */
-void ctui_wm_xml_unescape(const char *s, size_t n, CTUI_WM_BUF *b);
+void ctui_wm_xml_unescape(const char *s, size_t n, CTUI_BUF *b);
 
 /* after an OPEN: the element's content appended to b, read up to its
  * CLOSE (the next </name> of the same name as deep as it opened: stray
  * tags inside don't matter). raw = 0: its text only (entities decoded,
  * CDATA as is, tags dropped); raw = 1: every byte between the tags as
  * written (XHTML content). A self-closing OPEN has none. */
-void ctui_wm_xml_content(CTUI_WM_XML *x, int raw, CTUI_WM_BUF *b);
+void ctui_wm_xml_content(CTUI_WM_XML *x, int raw, CTUI_BUF *b);
 /* after an OPEN: everything up to its CLOSE skipped */
 void ctui_wm_xml_skip(CTUI_WM_XML *x);
 

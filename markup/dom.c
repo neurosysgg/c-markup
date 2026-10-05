@@ -61,10 +61,10 @@ static const char *name_of(const CTUI_WM_DOM *d, int node) {
 }
 
 static uint32_t pool_add(B *b, const char *s, size_t n) {
-  CTUI_WM_BUF *p = &b->d->pool;
+  CTUI_BUF *p = &b->d->pool;
   size_t at = p->len;
-  ctui_wm_buf_add(p, s, n);
-  ctui_wm_buf_add(p, "", 1);
+  ctui_buf_add(p, s, n);
+  ctui_buf_add(p, "", 1);
   if (p->s == NULL || at > UINT32_MAX - n - 2) {
     b->failed = 1;
     return 0;
@@ -209,17 +209,17 @@ static void add_attr(B *b, int e, const char *s, size_t an, size_t alen,
   a->name = pool_add(b, name, alen);
   a->raw = (uint32_t)v;
   a->raw_len = (uint32_t)vlen;
-  CTUI_WM_BUF dec = {0};
-  ctui_wm_buf_add(&dec, "", 0);
+  CTUI_BUF dec = {0};
+  ctui_buf_add(&dec, "", 0);
   for (size_t i = v; i < v + vlen;) {
     char ent[8];
     size_t k =
         s[i] == '&' ? ctui_wm_markup_entity(s + i, v + vlen - i, ent) : 0;
     if (k) {
-      ctui_wm_buf_add(&dec, ent, strlen(ent));
+      ctui_buf_add(&dec, ent, strlen(ent));
       i += k;
     } else {
-      ctui_wm_buf_add(&dec, s + i, 1);
+      ctui_buf_add(&dec, s + i, 1);
       i++;
     }
   }
@@ -550,8 +550,8 @@ static uint32_t pool_put(CTUI_WM_DOM *d, const char *s) {
   if (at > UINT32_MAX - n - 2) {
     return 0;
   }
-  ctui_wm_buf_add(&d->pool, s, n);
-  ctui_wm_buf_add(&d->pool, "", 1);
+  ctui_buf_add(&d->pool, s, n);
+  ctui_buf_add(&d->pool, "", 1);
   return d->pool.s ? (uint32_t)at : 0;
 }
 
@@ -674,12 +674,12 @@ int ctui_wm_dom_next_elem(const CTUI_WM_DOM *d, int node) {
 }
 
 /* s[0..n) decoded, blanks collapsed, onto b (*space: b ends in one) */
-static void text_add(CTUI_WM_BUF *b, const char *s, size_t n, int *space,
+static void text_add(CTUI_BUF *b, const char *s, size_t n, int *space,
                      size_t max) {
   for (size_t i = 0; i < n && (!max || b->len < max);) {
     if (is_ws(s[i])) {
       if (!*space) {
-        ctui_wm_buf_add(b, " ", 1);
+        ctui_buf_add(b, " ", 1);
         *space = 1;
       }
       i++;
@@ -688,18 +688,17 @@ static void text_add(CTUI_WM_BUF *b, const char *s, size_t n, int *space,
     char ent[8];
     size_t k = s[i] == '&' ? ctui_wm_markup_entity(s + i, n - i, ent) : 0;
     if (k) {
-      ctui_wm_buf_add(b, ent, strlen(ent));
+      ctui_buf_add(b, ent, strlen(ent));
       i += k;
     } else {
-      ctui_wm_buf_add(b, s + i, 1);
+      ctui_buf_add(b, s + i, 1);
       i++;
     }
     *space = 0;
   }
 }
 
-void ctui_wm_dom_text(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b,
-                      size_t max) {
+void ctui_wm_dom_text(const CTUI_WM_DOM *d, int node, CTUI_BUF *b, size_t max) {
   size_t start = b->len;
   int space = 1;
   if (max) {
@@ -729,28 +728,28 @@ void ctui_wm_dom_text(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b,
     b->len = max;
     b->s[max] = '\0';
   }
-  ctui_wm_buf_add(b, "", 0);
+  ctui_buf_add(b, "", 0);
 }
 
-void ctui_wm_dom_tag(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
+void ctui_wm_dom_tag(const CTUI_WM_DOM *d, int node, CTUI_BUF *b) {
   const CTUI_WM_DOM_NODE *n = &d->nodes[node];
-  ctui_wm_buf_printf(b, "<%s", ctui_wm_dom_name(d, node));
+  ctui_buf_printf(b, "<%s", ctui_wm_dom_name(d, node));
   for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
     const char *v = d->pool.s + d->attrs[a].value;
-    ctui_wm_buf_printf(b, " %s", d->pool.s + d->attrs[a].name);
+    ctui_buf_printf(b, " %s", d->pool.s + d->attrs[a].name);
     if (d->attrs[a].raw_len || *v) {
-      ctui_wm_buf_add(b, "=\"", 2);
+      ctui_buf_add(b, "=\"", 2);
       for (; *v; v++) {
         if (*v == '"') {
-          ctui_wm_buf_add(b, "&quot;", 6);
+          ctui_buf_add(b, "&quot;", 6);
         } else {
-          ctui_wm_buf_add(b, is_ws(*v) ? " " : v, 1);
+          ctui_buf_add(b, is_ws(*v) ? " " : v, 1);
         }
       }
-      ctui_wm_buf_add(b, "\"", 1);
+      ctui_buf_add(b, "\"", 1);
     }
   }
-  ctui_wm_buf_add(b, ">", 1);
+  ctui_buf_add(b, ">", 1);
 }
 
 /* 1 if no other element has id */
@@ -784,20 +783,20 @@ static int plain_id(const char *id) {
 
 /* a name as a CSS identifier: what isn't a name character escaped
  * ("p:x" -> "p\\:x"), a leading digit as its code point */
-static void ident(CTUI_WM_BUF *b, const char *s) {
+static void ident(CTUI_BUF *b, const char *s) {
   for (const char *c = s; *c; c++) {
     unsigned char u = (unsigned char)*c;
     if (c == s && isdigit(u)) {
-      ctui_wm_buf_printf(b, "\\%x ", u);
+      ctui_buf_printf(b, "\\%x ", u);
     } else if (isalnum(u) || u == '-' || u == '_' || u >= 0x80) {
-      ctui_wm_buf_add(b, c, 1);
+      ctui_buf_add(b, c, 1);
     } else {
-      ctui_wm_buf_printf(b, "\\%c", *c);
+      ctui_buf_printf(b, "\\%c", *c);
     }
   }
 }
 
-void ctui_wm_dom_path(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
+void ctui_wm_dom_path(const CTUI_WM_DOM *d, int node, CTUI_BUF *b) {
   int steps[DOM_MAX_DEPTH + 1];
   int n = 0;
   int top = -1;
@@ -813,12 +812,12 @@ void ctui_wm_dom_path(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
     steps[n++] = e;
   }
   if (top >= 0) {
-    ctui_wm_buf_printf(b, "#%s", ctui_wm_dom_attr(d, top, "id"));
+    ctui_buf_printf(b, "#%s", ctui_wm_dom_attr(d, top, "id"));
   }
   for (int k = n - 1; k >= 0; k--) {
     int e = steps[k];
     if (b->len) {
-      ctui_wm_buf_add(b, " > ", 3);
+      ctui_buf_add(b, " > ", 3);
     }
     const char *nm = ctui_wm_dom_name(d, e);
     if (d->nodes[e].parent == 0) {
@@ -831,21 +830,21 @@ void ctui_wm_dom_path(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
       }
       ident(b, nm);
       if (!alone) {
-        ctui_wm_buf_add(b, ":root", 5);
+        ctui_buf_add(b, ":root", 5);
       }
       if (!alone && d->nodes[0].nelems > 1) {
-        ctui_wm_buf_printf(b, ":nth-child(%d)", d->nodes[e].nth);
+        ctui_buf_printf(b, ":nth-child(%d)", d->nodes[e].nth);
       }
     } else {
       /* (a detached one's top has no parent: its name alone) */
       int up = d->nodes[e].parent;
       ident(b, nm);
       if (up > 0 && d->nodes[up].nelems > 1) {
-        ctui_wm_buf_printf(b, ":nth-child(%d)", d->nodes[e].nth);
+        ctui_buf_printf(b, ":nth-child(%d)", d->nodes[e].nth);
       }
     }
   }
-  ctui_wm_buf_add(b, "", 0);
+  ctui_buf_add(b, "", 0);
 }
 
 const char *ctui_wm_dom_chars(const CTUI_WM_DOM *d, int node, size_t *n) {
@@ -858,14 +857,14 @@ const char *ctui_wm_dom_chars(const CTUI_WM_DOM *d, int node, size_t *n) {
   return (x->own ? d->pool.s : d->src) + x->off;
 }
 
-void ctui_wm_dom_html(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
+void ctui_wm_dom_html(const CTUI_WM_DOM *d, int node, CTUI_BUF *b) {
   int depth = 0;
   for (int n = node; n >= 0;) {
     const CTUI_WM_DOM_NODE *x = &d->nodes[n];
     if (x->type == CTUI_WM_DOM_TEXT) {
       size_t len;
       const char *t = ctui_wm_dom_chars(d, n, &len);
-      ctui_wm_buf_add(b, t, len);
+      ctui_buf_add(b, t, len);
     } else if (x->type == CTUI_WM_DOM_ELEM) {
       ctui_wm_dom_tag(d, n, b);
     }
@@ -880,7 +879,7 @@ void ctui_wm_dom_html(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
       const CTUI_WM_DOM_NODE *y = &d->nodes[n];
       if (y->type == CTUI_WM_DOM_ELEM &&
           (y->first >= 0 || !in(name_of(d, n), voids))) {
-        ctui_wm_buf_printf(b, "</%s>", name_of(d, n));
+        ctui_buf_printf(b, "</%s>", name_of(d, n));
       }
       if (depth == 0) {
         n = -1;
@@ -894,7 +893,7 @@ void ctui_wm_dom_html(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
       depth--;
     }
   }
-  ctui_wm_buf_add(b, "", 0);
+  ctui_buf_add(b, "", 0);
 }
 
 /* --- changing it --- */
@@ -986,15 +985,15 @@ int ctui_wm_dom_create(CTUI_WM_DOM *d, const char *name) {
  * -- into d's pool: its offset, *n its length; 0 without memory */
 static uint32_t text_put(CTUI_WM_DOM *d, const char *text, int raw,
                          uint32_t *n) {
-  CTUI_WM_BUF t = {0};
-  ctui_wm_buf_add(&t, "", 0);
+  CTUI_BUF t = {0};
+  ctui_buf_add(&t, "", 0);
   for (const char *c = text; *c; c++) {
     if (!raw && *c == '&') {
-      ctui_wm_buf_add(&t, "&amp;", 5);
+      ctui_buf_add(&t, "&amp;", 5);
     } else if (!raw && *c == '<') {
-      ctui_wm_buf_add(&t, "&lt;", 4);
+      ctui_buf_add(&t, "&lt;", 4);
     } else {
-      ctui_wm_buf_add(&t, c, 1);
+      ctui_buf_add(&t, c, 1);
     }
   }
   uint32_t at = t.s && t.len < UINT32_MAX ? pool_put(d, t.s) : 0;
@@ -1176,8 +1175,8 @@ int ctui_wm_dom_set_text(CTUI_WM_DOM *d, int node, const char *text) {
   return t >= 0 ? ctui_wm_dom_insert(d, t, node, -1) : 0;
 }
 
-void ctui_wm_dom_text_content(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
-  ctui_wm_buf_add(b, "", 0);
+void ctui_wm_dom_text_content(const CTUI_WM_DOM *d, int node, CTUI_BUF *b) {
+  ctui_buf_add(b, "", 0);
   for (int n = node; n >= 0; n = ctui_wm_dom_next(d, n, node, 0)) {
     if (d->nodes[n].type != CTUI_WM_DOM_TEXT) {
       if (n == node && d->nodes[n].first < 0) {
@@ -1193,10 +1192,10 @@ void ctui_wm_dom_text_content(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b) {
       size_t k =
           !raw && t[i] == '&' ? ctui_wm_markup_entity(t + i, len - i, ent) : 0;
       if (k) {
-        ctui_wm_buf_add(b, ent, strlen(ent));
+        ctui_buf_add(b, ent, strlen(ent));
         i += k;
       } else {
-        ctui_wm_buf_add(b, t + i, 1);
+        ctui_buf_add(b, t + i, 1);
         i++;
       }
     }
@@ -1218,8 +1217,8 @@ static int import_at(CTUI_WM_DOM *d, const CTUI_WM_DOM *from, int node,
     uint32_t at = 0;
     if (len < UINT32_MAX && d->pool.len < UINT32_MAX - len - 2) {
       at = (uint32_t)d->pool.len;
-      ctui_wm_buf_add(&d->pool, t, len);
-      ctui_wm_buf_add(&d->pool, "", 1);
+      ctui_buf_add(&d->pool, t, len);
+      ctui_buf_add(&d->pool, "", 1);
     }
     c = d->pool.s && (at || !len) ? slot(d, CTUI_WM_DOM_TEXT) : -1;
     if (c >= 0) {

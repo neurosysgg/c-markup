@@ -11,7 +11,7 @@
 #include "markup/dom.h"
 #include "markup/markup.h"
 
-#include "base/buf.h"
+#include "json/buf.h"
 
 enum {
   MU_DOC,
@@ -50,22 +50,22 @@ struct MU_NODE {
   MU_NODE **kids;
   int nkids, cap;
   int open;
-  CTUI_WM_BUF text; /* code: its lines; md, while parsing: a leaf's */
+  CTUI_BUF text; /* code: its lines; md, while parsing: a leaf's */
   /* HTML code: a CTUI_WM_CSS_HUE_* per byte of text, once one isn't 0
    * (those before it 0) */
-  CTUI_WM_BUF hues;
-  CTUI_WM_BUF linked; /* code: MU_LINKED, by from (a source's links) */
-  int sp, nsp;        /* a leaf's spans in the document's */
-  int level;          /* heading: 1-6; quote (text.c): its depth, coloured */
-  int ordered;        /* list */
-  long start;         /* ordered list: the first number */
-  char marker;        /* md list: '-', '+', '*', or '.' / ')' after a number */
-  int loose;          /* list: blank lines between its items */
-  int indent;         /* md item: its content's column */
-  int task;           /* item: -1 none, 0 [ ], 1 [x] */
-  int alert;          /* quote: 0, or a CTUI_WM_MARKUP_NOTE.. role */
-  int titled;         /* alert: its title is in its content (GitHub's HTML) */
-  char fence;         /* md code: '`' / '~', 0 = indented */
+  CTUI_BUF hues;
+  CTUI_BUF linked; /* code: MU_LINKED, by from (a source's links) */
+  int sp, nsp;     /* a leaf's spans in the document's */
+  int level;       /* heading: 1-6; quote (text.c): its depth, coloured */
+  int ordered;     /* list */
+  long start;      /* ordered list: the first number */
+  char marker;     /* md list: '-', '+', '*', or '.' / ')' after a number */
+  int loose;       /* list: blank lines between its items */
+  int indent;      /* md item: its content's column */
+  int task;        /* item: -1 none, 0 [ ], 1 [x] */
+  int alert;       /* quote: 0, or a CTUI_WM_MARKUP_NOTE.. role */
+  int titled;      /* alert: its title is in its content (GitHub's HTML) */
+  char fence;      /* md code: '`' / '~', 0 = indented */
   int fence_len, fence_indent;
   char info[32]; /* code: its language */
   int bare;      /* code: drawn as text, no field round it (a source) */
@@ -130,7 +130,7 @@ typedef struct {
 
 struct CTUI_WM_MARKUP {
   MU_NODE *root;
-  CTUI_WM_BUF text;
+  CTUI_BUF text;
   MU_SPAN *spans;
   int nspans, spans_cap;
   int leaf; /* where the leaf taking spans now began: spans join only

@@ -129,7 +129,7 @@ int ctui_wm_css_complex_hover(const SEL_COMPLEX *x);
 int ctui_wm_css_complex_target(const SEL_COMPLEX *x);
 /* x written out as a selector ("ul.nav > li:nth-child(2n+1)"), appended
  * to b */
-void ctui_wm_css_complex_text(const SEL_COMPLEX *x, CTUI_WM_BUF *b);
+void ctui_wm_css_complex_text(const SEL_COMPLEX *x, CTUI_BUF *b);
 /* a selector list parsed from lx up to (not with) a token of type stop
  * (CSS_EOF, CSS_LBRACE, CSS_RPAREN); relative: :has()'s, each may start
  * with a combinator. NULL with err filled on a mistake */
@@ -262,7 +262,7 @@ struct CTUI_WM_CSS_SHEET {
   int ndecls, dcap;
   CTUI_WM_CSS_SEL **sels; /* the selector lists the rules point into */
   int nsels, scap;
-  CTUI_WM_BUF pool;  /* names and values, NUL after each */
+  CTUI_BUF pool;     /* names and values, NUL after each */
   uint32_t *imports; /* the @imports that hold for media, their URLs as
                       * written (in the pool) */
   int nimports, icap;
@@ -343,13 +343,13 @@ void ctui_wm_css_counters_apply(CSS_COUNTERS *k, int scope, const char *reset,
  * appended to out; style NULL: decimal */
 void ctui_wm_css_counter_text(const CSS_COUNTERS *k, const char *name,
                               const char *sep, const char *style,
-                              CTUI_WM_BUF *out);
+                              CTUI_BUF *out);
 /* ::before / ::after's content value v as text into out (appended): 1 if
  * there is some. node: the element (attr()); quotes: its quotes value,
  * depth: quotes open around it; *opened: 1 if it opens a quote; k: the
  * counters in scope */
 int ctui_wm_css_content(const char *v, const CTUI_WM_DOM *d, int node,
                         const char *quotes, int depth, int *opened,
-                        const CSS_COUNTERS *k, CTUI_WM_BUF *out);
+                        const CSS_COUNTERS *k, CTUI_BUF *out);
 
 #endif

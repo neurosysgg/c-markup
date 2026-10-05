@@ -52,22 +52,22 @@ static int sheet_el(const CTUI_WM_DOM *d, int e, const CTUI_WM_CSS_MEDIA *m) {
 }
 
 /* a <style>'s text onto b */
-static void style_text(const CTUI_WM_DOM *d, int e, CTUI_WM_BUF *b) {
+static void style_text(const CTUI_WM_DOM *d, int e, CTUI_BUF *b) {
   for (int t = d->nodes[e].first; t >= 0; t = d->nodes[t].next) {
     if (d->nodes[t].type == CTUI_WM_DOM_TEXT) {
       size_t n;
       const char *s = ctui_wm_dom_chars(d, t, &n);
-      ctui_wm_buf_add(b, s, n);
+      ctui_buf_add(b, s, n);
     }
   }
-  ctui_wm_buf_add(b, "\n", 1);
+  ctui_buf_add(b, "\n", 1);
 }
 
 CTUI_WM_CSS_SHEET *ctui_wm_css_page_sheet(const CTUI_WM_DOM *d,
                                           const CTUI_WM_CSS_MEDIA *media) {
   CTUI_WM_CSS_MEDIA m =
       media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
-  CTUI_WM_BUF all = {0};
+  CTUI_BUF all = {0};
   for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
        e = ctui_wm_dom_next(d, e, 0, 0)) {
     if (sheet_el(d, e, &m) == 1) {
@@ -158,13 +158,13 @@ static int sheet_gather(GATHER *g, const char *text, size_t len,
 }
 
 /* the <style>s gathered so far as one sheet onto the list */
-static int styles_flush(GATHER *g, CTUI_WM_BUF *b) {
+static int styles_flush(GATHER *g, CTUI_BUF *b) {
   if (!b->s) {
     return 0;
   }
   int rc = sheet_gather(g, b->s, b->len, NULL, 0);
   free(b->s);
-  *b = (CTUI_WM_BUF){0};
+  *b = (CTUI_BUF){0};
   return rc;
 }
 
@@ -186,20 +186,20 @@ int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
       media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
   GATHER g = {.media = &m, .linked = linked};
   int rc = 0;
-  CTUI_WM_BUF styles = {0};
+  CTUI_BUF styles = {0};
   for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0 && rc == 0;
        e = ctui_wm_dom_next(d, e, 0, 0)) {
     int kind = sheet_el(d, e, &m);
     if (kind == 1) {
       /* <style>s in a row are one sheet, but one with an @import starts
        * its own (an @import only counts at a sheet's top) */
-      CTUI_WM_BUF one = {0};
+      CTUI_BUF one = {0};
       style_text(d, e, &one);
       if (one.s && has_import(one.s, one.len)) {
         rc = styles_flush(&g, &styles);
       }
       if (one.s) {
-        ctui_wm_buf_add(&styles, one.s, one.len);
+        ctui_buf_add(&styles, one.s, one.len);
       }
       free(one.s);
       continue;

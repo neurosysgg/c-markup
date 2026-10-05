@@ -437,7 +437,7 @@ static int html_hues(const SRC *x, size_t n) {
 /* the code node's link ranges: [from, to) of its text a link */
 static void range_add(MU_NODE *code, uint32_t from, uint32_t to, int32_t l) {
   MU_LINKED r = {.from = from, .to = to, .link = l};
-  ctui_wm_buf_add(&code->linked, (const char *)&r, sizeof r);
+  ctui_buf_add(&code->linked, (const char *)&r, sizeof r);
 }
 
 CTUI_WM_MARKUP *ctui_wm_markup_source(const char *text, size_t len, int lang) {
@@ -467,9 +467,9 @@ CTUI_WM_MARKUP *ctui_wm_markup_source(const char *text, size_t len, int lang) {
   code->bare = 1;
   /* the bytes as lines: CRs before a line break dropped, tabs to the next
    * eighth column, each byte's hue and link going with it */
-  ctui_wm_buf_add(&code->text, "", 0);
+  ctui_buf_add(&code->text, "", 0);
   if (hue) {
-    ctui_wm_buf_add(&code->hues, "", 0);
+    ctui_buf_add(&code->hues, "", 0);
   }
   int col = 0;
   int32_t cur = -1; /* the link the text written last is in */
@@ -494,9 +494,9 @@ CTUI_WM_MARKUP *ctui_wm_markup_source(const char *text, size_t len, int lang) {
       c = ' ';
     }
     for (int k = 0; k < n; k++) {
-      ctui_wm_buf_add(&code->text, &c, 1);
+      ctui_buf_add(&code->text, &c, 1);
       if (hue) {
-        ctui_wm_buf_add(&code->hues, &h, 1);
+        ctui_buf_add(&code->hues, &h, 1);
       }
     }
     col = c == '\n' ? 0 : ((unsigned char)c & 0xc0) == 0x80 ? col : col + n;

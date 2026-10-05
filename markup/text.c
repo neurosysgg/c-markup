@@ -110,9 +110,9 @@ static void line_text(T *t, const char *s, size_t n) {
     }
     int link;
     if (www) {
-      CTUI_WM_BUF b = {0};
-      ctui_wm_buf_add(&b, "https://", 8);
-      ctui_wm_buf_add(&b, s + i, u);
+      CTUI_BUF b = {0};
+      ctui_buf_add(&b, "https://", 8);
+      ctui_buf_add(&b, s + i, u);
       link = b.s ? ctui_wm_markup_link(t->m, b.s, b.len) : -1;
       free(b.s);
     } else {

@@ -122,7 +122,7 @@ static void run_span(MU_OUT *o, const char *s, size_t n, int role, int attr,
   }
   CTUI_WM_MARKUP_LINE *line = &o->lines[o->nlines - 1];
   CTUI_WM_MARKUP_RUN *last = line->nrun ? &o->runs[o->nruns - 1] : NULL;
-  ctui_wm_buf_add(&o->text, s, n);
+  ctui_buf_add(&o->text, s, n);
   if (last && last->role == role && last->attr == attr && last->hue == hue &&
       last->link == link && last->ctl == (ctl & 0xff) &&
       last->ctl_id == (ctl >> 8 & 0xff) && last->bg == (ctl >> 16 & 0xff) &&
@@ -571,7 +571,7 @@ static void scratch_to(MU_OUT *o, int k, int col) {
     pad = 1;
     size_t at = o->text.len;
     for (int i = have; i < col; i++) {
-      ctui_wm_buf_add(&o->text, " ", 1);
+      ctui_buf_add(&o->text, " ", 1);
     }
     memmove(moved + 1, moved, n * sizeof *moved);
     moved[0] = (CTUI_WM_MARKUP_RUN){.off = (uint32_t)at,
@@ -1747,7 +1747,7 @@ static void orphan_edges(const CTUI_WM_MARKUP *m, MU_OUT *o, int li) {
       int w = width_n(o->text.s + x->off, x->len);
       size_t at = o->text.len;
       for (int c = 0; c < w; c++) {
-        ctui_wm_buf_add(&o->text, " ", 1);
+        ctui_buf_add(&o->text, " ", 1);
       }
       if (o->text.len == at + (size_t)w) {
         x->off = (uint32_t)at;
@@ -1878,7 +1878,7 @@ int ctui_wm_markup_layout_as(const CTUI_WM_MARKUP *m, int width, int flags,
               .chip_id = &chip_id,
               .frames = (flags & CTUI_WM_MARKUP_LAYOUT_FRAMES) != 0};
   MU_OUT o = {0};
-  ctui_wm_buf_add(&o.text, "", 0);
+  ctui_buf_add(&o.text, "", 0);
   ctui_wm_markup_blocks(&L, &o, m->root, width, 0);
   free(memo.t);
   if (L.frames) {

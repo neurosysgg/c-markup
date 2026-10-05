@@ -17,7 +17,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_new(void) {
     free(m);
     return NULL;
   }
-  ctui_wm_buf_add(&m->text, "", 0);
+  ctui_buf_add(&m->text, "", 0);
   m->img = -1;
   return m;
 }
@@ -231,7 +231,7 @@ void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
              last->bg == m->bg && last->img == m->img &&
              last->off + last->len == m->text.len;
   m->nojoin = 0;
-  ctui_wm_buf_add(&m->text, s, n);
+  ctui_buf_add(&m->text, s, n);
   if (join) {
     last->len += (uint32_t)n;
     return;
@@ -332,16 +332,16 @@ void ctui_wm_markup_link_title(CTUI_WM_MARKUP *m, int link, const char *s,
 
 /* s[0..n) with its entities decoded, malloc'd; NULL without memory */
 static char *decoded(const char *s, size_t n) {
-  CTUI_WM_BUF b = {0};
-  ctui_wm_buf_add(&b, "", 0);
+  CTUI_BUF b = {0};
+  ctui_buf_add(&b, "", 0);
   for (size_t i = 0; i < n;) {
     char ent[8];
     size_t k = s[i] == '&' ? ctui_wm_markup_entity(s + i, n - i, ent) : 0;
     if (k) {
-      ctui_wm_buf_add(&b, ent, strlen(ent));
+      ctui_buf_add(&b, ent, strlen(ent));
       i += k;
     } else {
-      ctui_wm_buf_add(&b, s + i, 1);
+      ctui_buf_add(&b, s + i, 1);
       i++;
     }
   }
@@ -430,17 +430,17 @@ void ctui_wm_markup_anchor(CTUI_WM_MARKUP *m, const char *s, size_t n) {
 }
 
 void ctui_wm_markup_slug(CTUI_WM_MARKUP *m, int sp) {
-  CTUI_WM_BUF b = {0};
-  ctui_wm_buf_add(&b, "", 0);
+  CTUI_BUF b = {0};
+  ctui_buf_add(&b, "", 0);
   for (int i = sp; i < m->nspans && b.len < 400; i++) {
     const char *t = m->text.s + m->spans[i].off;
     for (uint32_t k = 0; k < m->spans[i].len; k++) {
       unsigned char c = (unsigned char)t[k];
       if (c >= 0x80 || isalnum(c) || c == '-' || c == '_') {
         char l = (char)(c < 0x80 ? tolower(c) : c);
-        ctui_wm_buf_add(&b, &l, 1);
+        ctui_buf_add(&b, &l, 1);
       } else if (c == ' ') {
-        ctui_wm_buf_add(&b, "-", 1);
+        ctui_buf_add(&b, "-", 1);
       }
     }
   }

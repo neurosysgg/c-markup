@@ -3,8 +3,8 @@
 
 #include "markup/markup_internal.h"
 
-#include "base/json.h"
 #include "ctui.h"
+#include "json/json.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -50,7 +50,7 @@ typedef struct {
   EL *el;
   int nel, cap;
   CTUI_WM_MARKUP_PAGE *info;
-  CTUI_WM_BUF head; /* the page's <style>s and <link>s, in its order */
+  CTUI_BUF head; /* the page's <style>s and <link>s, in its order */
   /* j0: the text a reader sees (letters and digits outside the head,
    * <noscript>, <template>), inline script bytes, scripts linked */
   long seen, js, js_src;
@@ -349,48 +349,47 @@ static void about_set(char *out, size_t cap, const char *s) {
 }
 
 /* a name: a string, or an object's "name" (an array: its first) */
-static const char *name_of(const CTUI_WM_JSON *v) {
-  if (v && v->type == CTUI_WM_JSON_ARRAY) {
+static const char *name_of(const CTUI_JSON *v) {
+  if (v && v->type == CTUI_JSON_ARRAY) {
     v = v->count ? &v->items[0] : NULL;
   }
-  if (v && v->type == CTUI_WM_JSON_OBJECT) {
-    v = ctui_wm_json_get(v, "name");
+  if (v && v->type == CTUI_JSON_OBJECT) {
+    v = ctui_json_get(v, "name");
   }
-  return v && v->type == CTUI_WM_JSON_STRING ? v->string : NULL;
+  return v && v->type == CTUI_JSON_STRING ? v->string : NULL;
 }
 
 /* schema.org's objects in an ld+json value: an Article's headline, a
  * ProfilePage's person, a Product's name; by whom; its description */
-static void island(R *r, const CTUI_WM_JSON *v, int depth) {
+static void island(R *r, const CTUI_JSON *v, int depth) {
   if (!v || depth > 4) {
     return;
   }
-  if (v->type == CTUI_WM_JSON_ARRAY) {
+  if (v->type == CTUI_JSON_ARRAY) {
     for (int i = 0; i < v->count; i++) {
       island(r, &v->items[i], depth + 1);
     }
     return;
   }
-  if (v->type != CTUI_WM_JSON_OBJECT) {
+  if (v->type != CTUI_JSON_OBJECT) {
     return;
   }
-  const CTUI_WM_JSON *graph = ctui_wm_json_get(v, "@graph");
+  const CTUI_JSON *graph = ctui_json_get(v, "@graph");
   if (graph) {
     island(r, graph, depth + 1);
     return;
   }
-  const CTUI_WM_JSON *who = ctui_wm_json_get(v, "mainEntity");
-  const char *head = ctui_wm_json_str(ctui_wm_json_get(v, "headline"), NULL);
+  const CTUI_JSON *who = ctui_json_get(v, "mainEntity");
+  const char *head = ctui_json_str(ctui_json_get(v, "headline"), NULL);
   about_set(r->about, sizeof r->about,
             head ? head
-                 : ctui_wm_json_str(ctui_wm_json_get(v, "name"), name_of(who)));
-  about_set(r->by, sizeof r->by, name_of(ctui_wm_json_get(v, "author")));
+                 : ctui_json_str(ctui_json_get(v, "name"), name_of(who)));
+  about_set(r->by, sizeof r->by, name_of(ctui_json_get(v, "author")));
   about_set(
       r->blurb, sizeof r->blurb,
-      ctui_wm_json_str(
-          ctui_wm_json_get(v, "description"),
-          who ? ctui_wm_json_str(ctui_wm_json_get(who, "description"), NULL)
-              : NULL));
+      ctui_json_str(ctui_json_get(v, "description"),
+                    who ? ctui_json_str(ctui_json_get(who, "description"), NULL)
+                        : NULL));
 }
 
 /* og:title, og:description, description, author */
@@ -428,9 +427,9 @@ static void script_of(R *r, const CTUI_WM_DOM *d, int node) {
       memcpy(s, d->src + d->nodes[x->first].off, n);
       s[n] = '\0';
       char err[64];
-      CTUI_WM_JSON *v = ctui_wm_json_parse(s, err, sizeof err);
+      CTUI_JSON *v = ctui_json_parse(s, err, sizeof err);
       island(r, v, 0);
-      ctui_wm_json_free(v);
+      ctui_json_free(v);
       free(s);
     }
   } else if (!type || !*type || strcasestr(type, "javascript") ||
@@ -450,12 +449,12 @@ static void info_of(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
   size_t n = 0;
   const char *v;
   if (heads && !strcmp(nm, "link")) {
-    ctui_wm_buf_add(&r->head, d->src + x->off, x->len);
+    ctui_buf_add(&r->head, d->src + x->off, x->len);
   } else if (heads && !strcmp(nm, "style")) {
     size_t inner = tag_end(d->src, x->off + x->len, x->off);
     size_t end = content_end(d, node, inner, x->off + x->len);
-    ctui_wm_buf_add(&r->head, d->src + x->off, end - x->off);
-    ctui_wm_buf_add(&r->head, "</style>", 8);
+    ctui_buf_add(&r->head, d->src + x->off, end - x->off);
+    ctui_buf_add(&r->head, "</style>", 8);
   }
   if (!r->info) {
     return;
@@ -635,30 +634,30 @@ static int within(const R *r, int i, int chosen) {
 }
 
 /* el c's content into b, its chrome left out */
-static void copy_out(const R *r, int c, int whole, CTUI_WM_BUF *b) {
+static void copy_out(const R *r, int c, int whole, CTUI_BUF *b) {
   const EL *top_el = &r->el[c];
   size_t at = top_el->inner;
   if (whole) {
-    ctui_wm_buf_add(b, r->s + top_el->open, top_el->inner - top_el->open);
+    ctui_buf_add(b, r->s + top_el->open, top_el->inner - top_el->open);
   }
   for (int i = c + 1; i < r->nel && r->el[i].open < top_el->end; i++) {
     const EL *e = &r->el[i];
     if (e->open < at || !left_out(e) || !within(r, i, c)) {
       continue;
     }
-    ctui_wm_buf_add(b, r->s + at, e->open - at);
+    ctui_buf_add(b, r->s + at, e->open - at);
     at = e->close > e->open ? e->close : e->open;
     if (at > top_el->end) {
       at = top_el->end;
     }
   }
   if (top_el->end > at) {
-    ctui_wm_buf_add(b, r->s + at, top_el->end - at);
+    ctui_buf_add(b, r->s + at, top_el->end - at);
   }
   if (whole) {
-    ctui_wm_buf_add(b, r->s + top_el->end, top_el->close - top_el->end);
+    ctui_buf_add(b, r->s + top_el->end, top_el->close - top_el->end);
   }
-  ctui_wm_buf_add(b, "\n", 1);
+  ctui_buf_add(b, "\n", 1);
 }
 
 /* the content: its elements (in document order) into pick; how many */
@@ -731,40 +730,40 @@ static int choose(R *r, int *pick, int cap) {
 #define APP_JS 1024
 
 /* s HTML-escaped into b */
-static void escaped(CTUI_WM_BUF *b, const char *s) {
+static void escaped(CTUI_BUF *b, const char *s) {
   for (; *s; s++) {
     if (*s == '<') {
-      ctui_wm_buf_add(b, "&lt;", 4);
+      ctui_buf_add(b, "&lt;", 4);
     } else if (*s == '&') {
-      ctui_wm_buf_add(b, "&amp;", 5);
+      ctui_buf_add(b, "&amp;", 5);
     } else {
-      ctui_wm_buf_add(b, s, 1);
+      ctui_buf_add(b, s, 1);
     }
   }
 }
 
 /* an app's page as what it says it is: its own markup is a mount point,
  * a <noscript> asking for JavaScript and its styles, nothing to read */
-static void app_page(const CTUI_WM_MARKUP_PAGE *info, CTUI_WM_BUF *b) {
-  ctui_wm_buf_add(b, "<h1>", 4);
+static void app_page(const CTUI_WM_MARKUP_PAGE *info, CTUI_BUF *b) {
+  ctui_buf_add(b, "<h1>", 4);
   escaped(b, info->about[0]   ? info->about
              : info->title[0] ? info->title
                               : "An app");
-  ctui_wm_buf_add(b, "</h1>", 5);
+  ctui_buf_add(b, "</h1>", 5);
   if (info->by[0]) {
-    ctui_wm_buf_add(b, "<p>by ", 6);
+    ctui_buf_add(b, "<p>by ", 6);
     escaped(b, info->by);
-    ctui_wm_buf_add(b, "</p>", 4);
+    ctui_buf_add(b, "</p>", 4);
   }
   if (info->blurb[0]) {
-    ctui_wm_buf_add(b, "<p>", 3);
+    ctui_buf_add(b, "<p>", 3);
     escaped(b, info->blurb);
-    ctui_wm_buf_add(b, "</p>", 4);
+    ctui_buf_add(b, "</p>", 4);
   }
   static const char note[] =
       "<p><em>This page builds itself with JavaScript, which isn't run "
       "here.</em></p>";
-  ctui_wm_buf_add(b, note, sizeof note - 1);
+  ctui_buf_add(b, note, sizeof note - 1);
 }
 
 CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
@@ -795,7 +794,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
     about_set(info->about, sizeof info->about, r.about);
     about_set(info->by, sizeof info->by, r.by);
     about_set(info->blurb, sizeof info->blurb, r.blurb);
-    CTUI_WM_BUF b = {0};
+    CTUI_BUF b = {0};
     app_page(info, &b);
     ctui_wm_dom_free(d);
     CTUI_WM_MARKUP *m =
@@ -827,32 +826,32 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
     ctui_wm_dom_free(d);
     return ctui_wm_markup_html_state(text, len, linked, state);
   }
-  CTUI_WM_BUF b = {0};
-  ctui_wm_buf_add(&b, "", 0);
+  CTUI_BUF b = {0};
+  ctui_buf_add(&b, "", 0);
   /* the page's style sheets come along (in a head, out of the way): what
    * they hide stays hidden */
-  ctui_wm_buf_add(&b, "<head>", 6);
+  ctui_buf_add(&b, "<head>", 6);
   if (r.head.s) {
-    ctui_wm_buf_add(&b, r.head.s, r.head.len);
+    ctui_buf_add(&b, r.head.s, r.head.len);
   }
   free(r.head.s);
-  ctui_wm_buf_add(&b, "</head>\n", 8);
+  ctui_buf_add(&b, "</head>\n", 8);
   int h1 = 0;
   for (int k = 0; k < np; k++) {
     h1 |= (r.el[pick[k]].flags & EL_H1) != 0;
   }
   if (!h1 && info && info->title[0]) {
-    ctui_wm_buf_add(&b, "<h1>", 4);
+    ctui_buf_add(&b, "<h1>", 4);
     for (const char *c = info->title; *c; c++) {
       if (*c == '<') {
-        ctui_wm_buf_add(&b, "&lt;", 4);
+        ctui_buf_add(&b, "&lt;", 4);
       } else if (*c == '&') {
-        ctui_wm_buf_add(&b, "&amp;", 5);
+        ctui_buf_add(&b, "&amp;", 5);
       } else {
-        ctui_wm_buf_add(&b, c, 1);
+        ctui_buf_add(&b, c, 1);
       }
     }
-    ctui_wm_buf_add(&b, "</h1>\n", 6);
+    ctui_buf_add(&b, "</h1>\n", 6);
   }
   for (int k = 0; k < np; k++) {
     /* a site widget or a part of one (a tab's panel): all of it, its own

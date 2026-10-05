@@ -9,7 +9,7 @@
 #include "markup/markup_internal.h"
 
 typedef struct {
-  CTUI_WM_BUF text;
+  CTUI_BUF text;
   CTUI_WM_MARKUP_RUN *runs;
   size_t nruns, runs_cap;
   CTUI_WM_MARKUP_LINE *lines;

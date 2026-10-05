@@ -92,7 +92,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     /* the dev console's Styles for the first few elements */
     for (int e = 1, k = 0; na >= 0 && e < d->nnodes && k < 3; e++) {
       if (d->nodes[e].type == CTUI_WM_DOM_ELEM) {
-        CTUI_WM_BUF why = {0};
+        CTUI_BUF why = {0};
         FUZZ_CHECK(ctui_wm_css_explain(d, all, na, &m, e, &why) == 0,
                    "no explanation for element %d", e);
         free(why.s);
@@ -127,7 +127,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     ctui_wm_outline_set(&o, d);
     for (int i = 0; i < n && i < 16; i++) {
       FUZZ_CHECK(ctui_wm_css_sel_match(s, d, m[i]), "a match that isn't");
-      CTUI_WM_BUF b = {0};
+      CTUI_BUF b = {0};
       ctui_wm_dom_path(d, m[i], &b);
       CTUI_WM_CSS_SEL *p =
           ctui_wm_css_sel_parse(b.s ? b.s : "", err, sizeof err);
@@ -144,7 +144,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     free(m);
     ctui_wm_outline_free(&o);
-    CTUI_WM_BUF out = {0};
+    CTUI_BUF out = {0};
     ctui_wm_inspect_query(d, sel, CTUI_WM_QUERY_TREE, NULL, &out, err,
                           sizeof err);
     free(out.s);

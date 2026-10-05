@@ -747,7 +747,7 @@ static void dropdown(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     if (!strcmp(nm, "hr") && menu.nitems && items[menu.nitems - 1].label) {
       items[menu.nitems++] = (CTUI_WM_MARKUP_MENU_ITEM){0};
     } else if (!strcmp(nm, "a") && href && *href) {
-      CTUI_WM_BUF b = {0};
+      CTUI_BUF b = {0};
       ctui_wm_dom_text(d, k, &b, 158);
       char *label = b.s && b.len ? b.s : strdup(href);
       if (b.s && !b.len) {

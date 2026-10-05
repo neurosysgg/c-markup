@@ -245,7 +245,7 @@ int ctui_wm_markup_html_inline_chip(const MU_HTML *h, const CTUI_WM_DOM *d,
       }
     }
   }
-  CTUI_WM_BUF t = {0};
+  CTUI_BUF t = {0};
   ctui_wm_dom_text(d, e, &t, BUTTON_LABEL + 2);
   int ok = t.len > 0 && t.len <= BUTTON_LABEL;
   free(t.s);
@@ -289,7 +289,7 @@ void ctui_wm_markup_html_generated(MU_HTML *h, uint32_t off) {
 /* a button's drawn kind (CTUI_WM_MARKUP_CTL_BUTTON, | OFF), 0 when its
  * label is too long (a card someone made a button of: plain brackets) */
 int ctui_wm_markup_html_button_kind(const CTUI_WM_DOM *d, int e) {
-  CTUI_WM_BUF b = {0};
+  CTUI_BUF b = {0};
   ctui_wm_dom_text(d, e, &b, BUTTON_LABEL + 2); /* past a trimmed space */
   int kind = b.len <= BUTTON_LABEL ? CTUI_WM_MARKUP_CTL_BUTTON : 0;
   free(b.s);

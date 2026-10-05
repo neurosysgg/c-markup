@@ -333,17 +333,17 @@ static int owned(const CTUI_WM_DOM *d, int form, int e) {
 /* --- a form sent --- */
 
 /* s as application/x-www-form-urlencoded (a space a '+') onto b */
-static void urlencode(CTUI_WM_BUF *b, const char *s) {
+static void urlencode(CTUI_BUF *b, const char *s) {
   for (; s && *s; s++) {
     unsigned char c = (unsigned char)*s;
     if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
         (c >= '0' && c <= '9') || c == '*' || c == '-' || c == '.' ||
         c == '_') {
-      ctui_wm_buf_add(b, s, 1);
+      ctui_buf_add(b, s, 1);
     } else if (c == ' ') {
-      ctui_wm_buf_add(b, "+", 1);
+      ctui_buf_add(b, "+", 1);
     } else {
-      ctui_wm_buf_printf(b, "%%%02X", c);
+      ctui_buf_printf(b, "%%%02X", c);
     }
   }
 }
@@ -353,50 +353,50 @@ static void urlencode(CTUI_WM_BUF *b, const char *s) {
 enum { ENC_URL, ENC_MULTI, ENC_TEXT };
 
 typedef struct {
-  CTUI_WM_BUF b;
+  CTUI_BUF b;
   int how;
   char boundary[48];
 } ENC;
 
 /* a multipart name: '"' and line breaks escaped as the HTML spec says */
-static void quoted(CTUI_WM_BUF *b, const char *s) {
+static void quoted(CTUI_BUF *b, const char *s) {
   for (; *s; s++) {
     if (*s == '"') {
-      ctui_wm_buf_add(b, "%22", 3);
+      ctui_buf_add(b, "%22", 3);
     } else if (*s == '\r') {
-      ctui_wm_buf_add(b, "%0D", 3);
+      ctui_buf_add(b, "%0D", 3);
     } else if (*s == '\n') {
-      ctui_wm_buf_add(b, "%0A", 3);
+      ctui_buf_add(b, "%0A", 3);
     } else {
-      ctui_wm_buf_add(b, s, 1);
+      ctui_buf_add(b, s, 1);
     }
   }
 }
 
 /* an entry; file: a file input's (sent empty: there's no picking one) */
 static void entry(ENC *q, const char *name, const char *value, int file) {
-  CTUI_WM_BUF *b = &q->b;
+  CTUI_BUF *b = &q->b;
   if (q->how == ENC_MULTI) {
-    ctui_wm_buf_printf(b, "--%s\r\nContent-Disposition: form-data; name=\"",
-                       q->boundary);
+    ctui_buf_printf(b, "--%s\r\nContent-Disposition: form-data; name=\"",
+                    q->boundary);
     quoted(b, name);
-    ctui_wm_buf_add(b, "\"", 1);
+    ctui_buf_add(b, "\"", 1);
     if (file) {
       const char f[] = "; filename=\"\"\r\nContent-Type: "
                        "application/octet-stream";
-      ctui_wm_buf_add(b, f, sizeof f - 1);
+      ctui_buf_add(b, f, sizeof f - 1);
     }
-    ctui_wm_buf_add(b, "\r\n\r\n", 4);
-    ctui_wm_buf_add(b, value, strlen(value));
-    ctui_wm_buf_add(b, "\r\n", 2);
+    ctui_buf_add(b, "\r\n\r\n", 4);
+    ctui_buf_add(b, value, strlen(value));
+    ctui_buf_add(b, "\r\n", 2);
   } else if (q->how == ENC_TEXT) {
-    ctui_wm_buf_printf(b, "%s=%s\r\n", name, value);
+    ctui_buf_printf(b, "%s=%s\r\n", name, value);
   } else if (!file) {
     if (b->len) {
-      ctui_wm_buf_add(b, "&", 1);
+      ctui_buf_add(b, "&", 1);
     }
     urlencode(b, name);
-    ctui_wm_buf_add(b, "=", 1);
+    ctui_buf_add(b, "=", 1);
     urlencode(b, value);
   }
 }
@@ -407,14 +407,14 @@ static void pair(ENC *q, const char *name, const char *value) {
 
 /* a textarea's text now: its value edit, else its content */
 static void area_text(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
-                      int e, CTUI_WM_BUF *out) {
+                      int e, CTUI_BUF *out) {
   const char *v = attr(d, st, e, "value");
   if (v) {
-    ctui_wm_buf_add(out, v, strlen(v));
+    ctui_buf_add(out, v, strlen(v));
   } else {
     ctui_wm_dom_text(d, e, out, 0);
   }
-  ctui_wm_buf_add(out, "", 0);
+  ctui_buf_add(out, "", 0);
 }
 
 int ctui_wm_markup_select_options(const CTUI_WM_DOM *d, int sel, int *opts,
@@ -431,7 +431,7 @@ int ctui_wm_markup_select_options(const CTUI_WM_DOM *d, int sel, int *opts,
 /* an option's value: its value=, else its text */
 static void option_pair(const CTUI_WM_DOM *d, int o, const char *name, ENC *q) {
   const char *v = ctui_wm_dom_attr(d, o, "value");
-  CTUI_WM_BUF t = {0};
+  CTUI_BUF t = {0};
   if (!v) {
     ctui_wm_dom_text(d, o, &t, 0);
   }
@@ -472,8 +472,8 @@ static void entries(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
     int image = named(d, e, "input") && !strcmp(t, "image");
     if (image && e == submitter) {
       /* where it was clicked: its corner */
-      CTUI_WM_BUF k = {0};
-      ctui_wm_buf_printf(&k, "%s%sx", name ? name : "", name ? "." : "");
+      CTUI_BUF k = {0};
+      ctui_buf_printf(&k, "%s%sx", name ? name : "", name ? "." : "");
       pair(q, k.s, "0");
       k.s[k.len - 1] = 'y';
       pair(q, k.s, "0");
@@ -486,7 +486,7 @@ static void entries(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
     if (named(d, e, "select")) {
       select_pairs(d, st, e, name, q);
     } else if (named(d, e, "textarea")) {
-      CTUI_WM_BUF a = {0};
+      CTUI_BUF a = {0};
       area_text(d, st, e, &a);
       pair(q, name, a.s ? a.s : "");
       free(a.s);
@@ -547,31 +547,31 @@ static int submit(const CTUI_WM_DOM *d, const CTUI_WM_MARKUP_STATE *st,
     }
     free(u.b.s);
     free(q.b.s);
-    q.b = (CTUI_WM_BUF){0};
+    q.b = (CTUI_BUF){0};
     snprintf(q.boundary, sizeof q.boundary, "----ctui-web-%016llx", h);
     entries(d, st, form, submitter, &q);
-    ctui_wm_buf_printf(&q.b, "--%s--\r\n", q.boundary);
+    ctui_buf_printf(&q.b, "--%s--\r\n", q.boundary);
   }
   /* a GET's query is the form's, the action's own (and its fragment)
    * give way; a POST keeps the action's query */
   size_t cut = strcspn(action, post ? "#" : "?#");
-  ctui_wm_buf_add(&did->url, action, cut);
+  ctui_buf_add(&did->url, action, cut);
   if (!post) {
-    ctui_wm_buf_add(&did->url, "?", 1);
+    ctui_buf_add(&did->url, "?", 1);
     if (q.b.len) {
-      ctui_wm_buf_add(&did->url, q.b.s, q.b.len);
+      ctui_buf_add(&did->url, q.b.s, q.b.len);
     }
     free(q.b.s);
   } else {
     did->body = q.b;
-    ctui_wm_buf_add(&did->body, "", 0);
+    ctui_buf_add(&did->body, "", 0);
     snprintf(did->type, sizeof did->type, "%s%s",
              q.how == ENC_MULTI  ? "multipart/form-data; boundary="
              : q.how == ENC_TEXT ? "text/plain; charset=UTF-8"
                                  : "application/x-www-form-urlencoded",
              q.how == ENC_MULTI ? q.boundary : "");
   }
-  ctui_wm_buf_add(&did->url, "", 0);
+  ctui_buf_add(&did->url, "", 0);
   return post ? CTUI_WM_MARKUP_DO_POST : CTUI_WM_MARKUP_DO_GET;
 }
 
@@ -687,7 +687,7 @@ int ctui_wm_markup_control_do(const CTUI_WM_MARKUP *m, int link,
 }
 
 void ctui_wm_markup_control_value(const CTUI_WM_MARKUP *m, int node,
-                                  CTUI_WM_BUF *out, CTUI_WM_BUF *label) {
+                                  CTUI_BUF *out, CTUI_BUF *label) {
   const CTUI_WM_DOM *d = m->dom;
   if (!d || node <= 0 || node >= d->nnodes) {
     return;
@@ -696,8 +696,8 @@ void ctui_wm_markup_control_value(const CTUI_WM_MARKUP *m, int node,
     area_text(d, NULL, node, out);
   } else {
     const char *v = ctui_wm_dom_attr(d, node, "value");
-    ctui_wm_buf_add(out, v ? v : "", v ? strlen(v) : 0);
-    ctui_wm_buf_add(out, "", 0);
+    ctui_buf_add(out, v ? v : "", v ? strlen(v) : 0);
+    ctui_buf_add(out, "", 0);
   }
   if (!label) {
     return;
@@ -718,8 +718,8 @@ void ctui_wm_markup_control_value(const CTUI_WM_MARKUP *m, int node,
   for (int i = 0; says[i]; i++) {
     const char *v = ctui_wm_dom_attr(d, node, says[i]);
     if (v && *v) {
-      ctui_wm_buf_add(label, v, strlen(v));
-      ctui_wm_buf_add(label, "", 0);
+      ctui_buf_add(label, v, strlen(v));
+      ctui_buf_add(label, "", 0);
       return;
     }
   }

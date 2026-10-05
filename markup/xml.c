@@ -209,7 +209,7 @@ int ctui_wm_xml_attr(const CTUI_WM_XML *x, const char *name, const char **v,
   return 0;
 }
 
-void ctui_wm_xml_unescape(const char *s, size_t n, CTUI_WM_BUF *b) {
+void ctui_wm_xml_unescape(const char *s, size_t n, CTUI_BUF *b) {
   size_t run = 0;
   for (size_t i = 0; i < n;) {
     char ent[8];
@@ -218,15 +218,15 @@ void ctui_wm_xml_unescape(const char *s, size_t n, CTUI_WM_BUF *b) {
       i++;
       continue;
     }
-    ctui_wm_buf_add(b, s + run, i - run);
-    ctui_wm_buf_add(b, ent, strlen(ent));
+    ctui_buf_add(b, s + run, i - run);
+    ctui_buf_add(b, ent, strlen(ent));
     i += k;
     run = i;
   }
-  ctui_wm_buf_add(b, s + run, n - run);
+  ctui_buf_add(b, s + run, n - run);
 }
 
-void ctui_wm_xml_content(CTUI_WM_XML *x, int raw, CTUI_WM_BUF *b) {
+void ctui_wm_xml_content(CTUI_WM_XML *x, int raw, CTUI_BUF *b) {
   if (x->type != CTUI_WM_XML_OPEN || x->self) {
     return;
   }
@@ -237,7 +237,7 @@ void ctui_wm_xml_content(CTUI_WM_XML *x, int raw, CTUI_WM_BUF *b) {
     int t = ctui_wm_xml_next(x);
     if (t == CTUI_WM_XML_END) {
       if (raw && b) {
-        ctui_wm_buf_add(b, x->s + start, x->n - start);
+        ctui_buf_add(b, x->s + start, x->n - start);
       }
       return;
     }
@@ -247,14 +247,14 @@ void ctui_wm_xml_content(CTUI_WM_XML *x, int raw, CTUI_WM_BUF *b) {
       depth++;
     } else if (same && t == CTUI_WM_XML_CLOSE && --depth == 0) {
       if (raw && b) {
-        ctui_wm_buf_add(b, x->s + start, x->tok_at - start);
+        ctui_buf_add(b, x->s + start, x->tok_at - start);
       }
       return;
     }
     if (!raw && b && t == CTUI_WM_XML_TEXT) {
       ctui_wm_xml_unescape(x->text, x->text_len, b);
     } else if (!raw && b && t == CTUI_WM_XML_CDATA) {
-      ctui_wm_buf_add(b, x->text, x->text_len);
+      ctui_buf_add(b, x->text, x->text_len);
     }
   }
 }

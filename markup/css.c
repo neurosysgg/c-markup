@@ -447,8 +447,8 @@ typedef struct {
 
 static uint32_t sheet_str(CTUI_WM_CSS_SHEET *sh, const char *s, size_t n) {
   size_t at = sh->pool.len;
-  ctui_wm_buf_add(&sh->pool, s, n);
-  ctui_wm_buf_add(&sh->pool, "", 1);
+  ctui_buf_add(&sh->pool, s, n);
+  ctui_buf_add(&sh->pool, "", 1);
   return sh->pool.s ? (uint32_t)at : 0;
 }
 
@@ -1097,7 +1097,7 @@ static int has_amp(const char *s, size_t a, size_t b) {
 
 /* a nested rule's selector made whole: each of child's selectors with
  * '&' as :is(parent), or parent's descendant when it has none */
-static void nest(const char *parent, const char *child, CTUI_WM_BUF *out) {
+static void nest(const char *parent, const char *child, CTUI_BUF *out) {
   size_t n = strlen(child);
   int first = 1;
   for (size_t i = 0; i <= n;) {
@@ -1105,28 +1105,28 @@ static void nest(const char *parent, const char *child, CTUI_WM_BUF *out) {
     size_t a = i, b = e;
     trim(child, &a, &b);
     if (b > a) {
-      ctui_wm_buf_add(out, ", ", first ? 0 : 2);
+      ctui_buf_add(out, ", ", first ? 0 : 2);
       first = 0;
       if (!has_amp(child, a, b)) {
-        ctui_wm_buf_printf(out, ":is(%s) ", parent);
+        ctui_buf_printf(out, ":is(%s) ", parent);
       }
       for (size_t k = a; k < b;) {
         size_t q = skip_quoted(child, b, k);
         if (q != k) {
-          ctui_wm_buf_add(out, child + k, q - k);
+          ctui_buf_add(out, child + k, q - k);
           k = q;
         } else if (child[k] == '&') {
-          ctui_wm_buf_printf(out, ":is(%s)", parent);
+          ctui_buf_printf(out, ":is(%s)", parent);
           k++;
         } else {
-          ctui_wm_buf_add(out, child + k, 1);
+          ctui_buf_add(out, child + k, 1);
           k++;
         }
       }
     }
     i = e + 1;
   }
-  ctui_wm_buf_add(out, "", 0);
+  ctui_buf_add(out, "", 0);
 }
 
 static void rules(SP *p, size_t from, size_t to, const char *parent, int depth);
@@ -1195,7 +1195,7 @@ static void style_block(SP *p, size_t from, size_t to, const char *sel_text,
       continue;
     }
     char *child = strndup(s + a, b - a);
-    CTUI_WM_BUF whole = {0};
+    CTUI_BUF whole = {0};
     if (child) {
       nest(sel_text, child, &whole);
     }
@@ -1363,7 +1363,7 @@ static void rules(SP *p, size_t from, size_t to, const char *parent,
       trim(s, &a, &b);
       char *sel = strndup(s + a, b - a);
       if (sel && parent) {
-        CTUI_WM_BUF whole = {0};
+        CTUI_BUF whole = {0};
         nest(parent, sel, &whole);
         if (whole.s) {
           style_block(p, e + 1, close, whole.s, depth + 1);

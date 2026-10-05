@@ -1383,12 +1383,12 @@ static int trimmed_are(const char *const *want) {
 /* the text tier's lines of s at width, joined (to compare two pages) */
 static char *text_tier(const char *s, int width) {
   html(s, width);
-  CTUI_WM_BUF b = {0};
+  CTUI_BUF b = {0};
   for (int i = 0; i < g_l.nlines; i++) {
-    ctui_wm_buf_add(&b, line(i), strlen(line(i)));
-    ctui_wm_buf_add(&b, "\n", 1);
+    ctui_buf_add(&b, line(i), strlen(line(i)));
+    ctui_buf_add(&b, "\n", 1);
   }
-  ctui_wm_buf_add(&b, "", 0);
+  ctui_buf_add(&b, "", 0);
   return b.s;
 }
 
@@ -2446,7 +2446,7 @@ static void test_forms(void) {
                        CTUI_WM_MARKUP_DO_CHANGED,
                    "a text area given text: changed, not sent");
   form_parse(page);
-  CTUI_WM_BUF v = {0}, label = {0};
+  CTUI_BUF v = {0}, label = {0};
   ctui_wm_markup_control_value(
       g_fm, ctui_wm_markup_control(g_fm, ctl_link("q")), &v, &label);
   CTUI_TEST_ASSERT(v.s && !strcmp(v.s, "") && label.s &&

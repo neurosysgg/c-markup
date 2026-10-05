@@ -1,7 +1,7 @@
 #ifndef CTUI_WM_MARKUP_DOM_H
 #define CTUI_WM_MARKUP_DOM_H
 
-#include "base/buf.h"
+#include "json/buf.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -71,10 +71,10 @@ typedef struct {
   int nnodes, cap;
   CTUI_WM_DOM_ATTR *attrs;
   int nattrs, acap;
-  CTUI_WM_BUF pool; /* names and decoded values, NUL after each */
-  int32_t target;   /* the element the URL's fragment names (:target), 0
-                     * none (markup.h's state sets it) */
-  int32_t free;     /* removed nodes' slots (linked by next), -1 none */
+  CTUI_BUF pool;  /* names and decoded values, NUL after each */
+  int32_t target; /* the element the URL's fragment names (:target), 0
+                   * none (markup.h's state sets it) */
+  int32_t free;   /* removed nodes' slots (linked by next), -1 none */
   /* changed since the parse (an attribute, a node): elements' source
    * ranges no longer show what they hold */
   int changed;
@@ -113,8 +113,7 @@ int ctui_wm_dom_next_elem(const CTUI_WM_DOM *d, int node);
  * a script, style or template below it), entities decoded and white space
  * collapsed into single spaces, trimmed, appended to b; at most max bytes (0 =
  * all) */
-void ctui_wm_dom_text(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b,
-                      size_t max);
+void ctui_wm_dom_text(const CTUI_WM_DOM *d, int node, CTUI_BUF *b, size_t max);
 
 /* a text node's text as written (entities not decoded), its length in
  * *n; "" for anything else */
@@ -122,23 +121,23 @@ const char *ctui_wm_dom_chars(const CTUI_WM_DOM *d, int node, size_t *n);
 
 /* an element's start tag, tidied (<div id="x" class="a b">: every
  * attribute, values decoded, quoted), appended to b */
-void ctui_wm_dom_tag(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
+void ctui_wm_dom_tag(const CTUI_WM_DOM *d, int node, CTUI_BUF *b);
 
 /* a selector that picks out node alone (css.h): its nearest ancestor (or
  * itself) with a unique id, then "tag:nth-child(n)" steps down --
  * "#main > div:nth-child(2) > p:nth-child(1)"; appended to b (a detached
  * node's from its detached top, which nothing matches) */
-void ctui_wm_dom_path(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
+void ctui_wm_dom_path(const CTUI_WM_DOM *d, int node, CTUI_BUF *b);
 
 /* node's text as the DOM's textContent says it: every text node below it
  * (a script's and a style's too), entities decoded, white space as it
  * is; appended to b */
-void ctui_wm_dom_text_content(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
+void ctui_wm_dom_text_content(const CTUI_WM_DOM *d, int node, CTUI_BUF *b);
 
 /* node's subtree as HTML (its start tag as dom_tag() writes it, its
  * children, its end tag; text as written), what the tree holds now --
  * changed or not -- appended to b */
-void ctui_wm_dom_html(const CTUI_WM_DOM *d, int node, CTUI_WM_BUF *b);
+void ctui_wm_dom_html(const CTUI_WM_DOM *d, int node, CTUI_BUF *b);
 
 /* --- changing it --- */
 

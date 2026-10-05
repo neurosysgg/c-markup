@@ -42,7 +42,7 @@ static int field_cols(const MU_HTML *h, const CTUI_WM_DOM *d, int e,
 }
 
 /* b cut to cols cells (its end an ellipsis) when it's wider; its width */
-static int fit(CTUI_WM_BUF *b, int cols) {
+static int fit(CTUI_BUF *b, int cols) {
   int w = 0;
   size_t i = 0;
   while (i < b->len) {
@@ -53,7 +53,7 @@ static int fit(CTUI_WM_BUF *b, int cols) {
     }
     if (w + cw > cols - 1 && i + k < b->len) {
       b->len = i;
-      ctui_wm_buf_add(b, "…", strlen("…"));
+      ctui_buf_add(b, "…", strlen("…"));
       return w + 1;
     }
     w += cw;
@@ -79,9 +79,9 @@ static void control(MU_HTML *h, const CTUI_WM_DOM *d, int e, int kind,
       !(type && !strcasecmp(type, "button") && !h->m->scripted)) {
     h->link = ctui_wm_markup_control_link(h->m, e);
   }
-  CTUI_WM_BUF b = {0};
+  CTUI_BUF b = {0};
   if (cols > 0) {
-    ctui_wm_buf_add(&b, s, n);
+    ctui_buf_add(&b, s, n);
     int w = fit(&b, cols);
     s = b.s ? b.s : "";
     n = b.len;
@@ -164,13 +164,13 @@ static int svg_picture(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     return -1;
   }
   const char *src = d->src + x->off;
-  CTUI_WM_BUF svg = {0};
+  CTUI_BUF svg = {0};
   if (!ctui_wm_dom_attr(d, e, "xmlns")) {
     /* librsvg wants the namespace HTML lets pages leave out */
-    ctui_wm_buf_add(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\"", 39);
-    ctui_wm_buf_add(&svg, src + 4, x->len - 4);
+    ctui_buf_add(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\"", 39);
+    ctui_buf_add(&svg, src + 4, x->len - 4);
   } else {
-    ctui_wm_buf_add(&svg, src, x->len);
+    ctui_buf_add(&svg, src, x->len);
   }
   if (!svg.s) {
     return -1;
@@ -230,10 +230,10 @@ static void options(CTUI_WM_MARKUP *m, const CTUI_WM_DOM *d, int e, int link,
   CTUI_WM_MARKUP_MENU menu = {.link = link,
                               .items = calloc((size_t)n, sizeof *menu.items)};
   for (int i = 0; menu.items && i < n; i++) {
-    CTUI_WM_BUF b = {0};
+    CTUI_BUF b = {0};
     int on = multi ? ctui_wm_dom_attr(d, opts[i], "selected") != NULL
                    : opts[i] == pick;
-    ctui_wm_buf_add(&b, on ? "• " : "  ", strlen(on ? "• " : "  "));
+    ctui_buf_add(&b, on ? "• " : "  ", strlen(on ? "• " : "  "));
     ctui_wm_dom_text(d, opts[i], &b, 158);
     char *href = strdup("");
     if (!b.s || !href) {
@@ -254,7 +254,7 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
   const char *nm = ctui_wm_dom_name(d, e);
   size_t n;
   const char *v;
-  CTUI_WM_BUF b = {0};
+  CTUI_BUF b = {0};
   if (!strcmp(nm, "input")) {
     const char *type = ctui_wm_dom_attr(d, e, "type");
     type = type ? type : "text";
@@ -289,11 +289,11 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       const char *ph = ctui_wm_dom_attr(d, e, "placeholder");
       int empty = !val || !*val;
       int secret = !strcasecmp(type, "password");
-      ctui_wm_buf_printf(&b, "%s%s",
-                         empty    ? (ph ? ph : "")
-                         : secret ? "••••"
-                                  : val,
-                         empty ? "…" : "");
+      ctui_buf_printf(&b, "%s%s",
+                      empty    ? (ph ? ph : "")
+                      : secret ? "••••"
+                               : val,
+                      empty ? "…" : "");
       control(h, d, e, CTUI_WM_MARKUP_CTL_FIELD, "[ ", b.s, b.len,
               empty ? CTUI_WM_MARKUP_DIM : CTUI_WM_MARKUP_MARK, " ]",
               field_cols(h, d, e, "size"));
@@ -327,14 +327,14 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     const char *ph = ctui_wm_dom_attr(d, e, "placeholder");
     const char *typed = ctui_wm_dom_attr(d, e, "value"); /* form.c's */
     if (typed) {
-      ctui_wm_buf_add(&b, typed, strlen(typed));
-      ctui_wm_buf_add(&b, "", 0);
+      ctui_buf_add(&b, typed, strlen(typed));
+      ctui_buf_add(&b, "", 0);
     } else {
       ctui_wm_dom_text(d, e, &b, 60);
     }
     int empty = b.len == 0;
     if (empty && ph) {
-      ctui_wm_buf_printf(&b, "%s…", ph);
+      ctui_buf_printf(&b, "%s…", ph);
     }
     if (!h->space && h->leaf) {
       ctui_wm_markup_html_add(h, " ", 1);
@@ -349,8 +349,8 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       v = raw_attr(d, src, "src", &n);
     }
     const char *title = ctui_wm_dom_attr(d, e, "title");
-    ctui_wm_buf_printf(&b, "[▶ %s%s%s]", nm, title ? ": " : "",
-                       title ? title : "");
+    ctui_buf_printf(&b, "[▶ %s%s%s]", nm, title ? ": " : "",
+                    title ? title : "");
     media_link(h, b.s, v, v ? n : 0);
   } else if (!strcmp(nm, "iframe") || !strcmp(nm, "embed") ||
              !strcmp(nm, "object")) {
@@ -371,9 +371,9 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       hl = end ? (size_t)(end - host) : hl;
     }
     if (title && *title) {
-      ctui_wm_buf_printf(&b, "[embedded: %s]", title);
+      ctui_buf_printf(&b, "[embedded: %s]", title);
     } else {
-      ctui_wm_buf_printf(&b, "[embedded: %.*s]", (int)hl, host);
+      ctui_buf_printf(&b, "[embedded: %.*s]", (int)hl, host);
     }
     /* an <iframe>: a box its size where frames are drawn, the page in it
      * the app's to draw (its link line under it) */
@@ -411,9 +411,9 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     int t = child_named(d, e, "title");
     const char *hid = ctui_wm_dom_attr(d, e, "aria-hidden");
     if (t >= 0 && !(hid && !strcasecmp(hid, "true"))) {
-      ctui_wm_buf_add(&b, "[", 1);
+      ctui_buf_add(&b, "[", 1);
       ctui_wm_dom_text(d, t, &b, 60);
-      ctui_wm_buf_add(&b, "]", 1);
+      ctui_buf_add(&b, "]", 1);
     }
     int img = svg_picture(h, d, e);
     int saved = h->m->img;

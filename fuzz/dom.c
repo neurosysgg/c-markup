@@ -176,7 +176,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
       FUZZ_CHECK(n < 0 || d->nodes[n].type != CTUI_WM_DOM_FREE,
                  "a ref names a free slot");
     }
-    CTUI_WM_BUF b = {0};
+    CTUI_BUF b = {0};
     ctui_wm_dom_html(d, 0, &b);
     ctui_wm_dom_text(d, 0, &b, 0);
     for (int n = 1; n < d->nnodes; n += 7) {

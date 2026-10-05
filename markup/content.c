@@ -120,20 +120,20 @@ void ctui_wm_css_counters_apply(CSS_COUNTERS *k, int scope, const char *reset,
 }
 
 /* v in a counter style (a list-style-type's name) */
-static void format(long v, const char *style, CTUI_WM_BUF *out) {
+static void format(long v, const char *style, CTUI_BUF *out) {
   char b[64];
   int upper = style[0] == 'u';
   if (!strcasecmp(style, "none")) {
     return;
   } else if (!strcasecmp(style, "disc")) {
-    ctui_wm_buf_add(out, "•", strlen("•"));
+    ctui_buf_add(out, "•", strlen("•"));
   } else if (!strcasecmp(style, "circle")) {
-    ctui_wm_buf_add(out, "◦", strlen("◦"));
+    ctui_buf_add(out, "◦", strlen("◦"));
   } else if (!strcasecmp(style, "square")) {
-    ctui_wm_buf_add(out, "▪", strlen("▪"));
+    ctui_buf_add(out, "▪", strlen("▪"));
   } else if (!strcasecmp(style, "decimal-leading-zero")) {
     snprintf(b, sizeof b, v >= 0 && v < 10 ? "0%ld" : "%ld", v);
-    ctui_wm_buf_add(out, b, strlen(b));
+    ctui_buf_add(out, b, strlen(b));
   } else if (v > 0 && (!strcasecmp(style, "lower-alpha") ||
                        !strcasecmp(style, "lower-latin") ||
                        !strcasecmp(style, "upper-alpha") ||
@@ -147,7 +147,7 @@ static void format(long v, const char *style, CTUI_WM_BUF *out) {
       b[i] = b[n - 1 - i];
       b[n - 1 - i] = c;
     }
-    ctui_wm_buf_add(out, b, n);
+    ctui_buf_add(out, b, n);
   } else if (v > 0 && v < 4000 &&
              (!strcasecmp(style, "lower-roman") ||
               !strcasecmp(style, "upper-roman"))) {
@@ -161,19 +161,19 @@ static void format(long v, const char *style, CTUI_WM_BUF *out) {
       for (; v >= r[i].v; v -= r[i].v) {
         for (const char *c = r[i].s; *c; c++) {
           char u = upper ? (char)(*c - 'a' + 'A') : *c;
-          ctui_wm_buf_add(out, &u, 1);
+          ctui_buf_add(out, &u, 1);
         }
       }
     }
   } else {
     snprintf(b, sizeof b, "%ld", v);
-    ctui_wm_buf_add(out, b, strlen(b));
+    ctui_buf_add(out, b, strlen(b));
   }
 }
 
 void ctui_wm_css_counter_text(const CSS_COUNTERS *k, const char *name,
                               const char *sep, const char *style,
-                              CTUI_WM_BUF *out) {
+                              CTUI_BUF *out) {
   style = style && *style ? style : "decimal";
   int any = 0;
   for (int i = sep ? 0 : k->n - 1; i >= 0 && i < k->n; i += sep ? 1 : -1) {
@@ -181,7 +181,7 @@ void ctui_wm_css_counter_text(const CSS_COUNTERS *k, const char *name,
       continue;
     }
     if (any) {
-      ctui_wm_buf_add(out, sep, strlen(sep));
+      ctui_buf_add(out, sep, strlen(sep));
     }
     format(k->c[i].v, style, out);
     any = 1;
@@ -234,7 +234,7 @@ static const char *quote_at(const char *quotes, int depth, int close, char *buf,
 /* counter(name[, style]) / counters(name, sep[, style])'s arguments (its
  * name taken) as text into out */
 static void counter(CSS_LEX *lx, int nested, const CSS_COUNTERS *k,
-                    CTUI_WM_BUF *out) {
+                    CTUI_BUF *out) {
   CSS_TOK t;
   char name[64] = "", sep[64] = "", style[32] = "";
   int arg = 0;
@@ -258,7 +258,7 @@ static void counter(CSS_LEX *lx, int nested, const CSS_COUNTERS *k,
 
 int ctui_wm_css_content(const char *v, const CTUI_WM_DOM *d, int node,
                         const char *quotes, int depth, int *opened,
-                        const CSS_COUNTERS *k, CTUI_WM_BUF *out) {
+                        const CSS_COUNTERS *k, CTUI_BUF *out) {
   CSS_LEX lx = {.s = v, .n = strlen(v)};
   CSS_TOK t;
   size_t start = out->len;
@@ -308,7 +308,7 @@ int ctui_wm_css_content(const char *v, const CTUI_WM_DOM *d, int node,
         break;
       }
       if (!((cp >= 0xe000 && cp <= 0xf8ff) || cp >= 0xf0000)) {
-        ctui_wm_buf_add(out, c, (size_t)k);
+        ctui_buf_add(out, c, (size_t)k);
       }
       c += k;
     }

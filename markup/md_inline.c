@@ -307,11 +307,11 @@ static size_t autolink(CTX *c, PIECES *ps, const char *s, size_t n, int attr) {
   if (e >= n || s[e] != '>' || e == 1 || !(scheme || at == 1)) {
     return 0;
   }
-  CTUI_WM_BUF url = {0};
+  CTUI_BUF url = {0};
   if (!scheme) {
-    ctui_wm_buf_add(&url, "mailto:", 7);
+    ctui_buf_add(&url, "mailto:", 7);
   }
-  ctui_wm_buf_add(&url, s + 1, e - 1);
+  ctui_buf_add(&url, s + 1, e - 1);
   int l = url.s ? ctui_wm_markup_link(c->m, url.s, url.len) : -1;
   free(url.s);
   text(c, ps, s + 1, e - 1, CTUI_WM_MARKUP_LINK, attr, l);
@@ -345,11 +345,11 @@ static size_t bare_url(CTX *c, PIECES *ps, const char *s, size_t n, int attr) {
   if (e == skip || memchr(s + skip, '.', e - skip) == NULL) {
     return 0;
   }
-  CTUI_WM_BUF url = {0};
+  CTUI_BUF url = {0};
   if (skip == 4) {
-    ctui_wm_buf_add(&url, "http://", 7);
+    ctui_buf_add(&url, "http://", 7);
   }
-  ctui_wm_buf_add(&url, s, e);
+  ctui_buf_add(&url, s, e);
   int l = url.s ? ctui_wm_markup_link(c->m, url.s, url.len) : -1;
   free(url.s);
   text(c, ps, s, e, CTUI_WM_MARKUP_LINK, attr, l);

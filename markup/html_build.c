@@ -154,15 +154,15 @@ void ctui_wm_markup_html_add(MU_HTML *h, const char *s, size_t n) {
 static void code_add(MU_HTML *h, const char *s, size_t n) {
   MU_NODE *c = h->code;
   if (h->css_hue && !c->hues.s) {
-    ctui_wm_buf_add(&c->hues, "", 0);
+    ctui_buf_add(&c->hues, "", 0);
     for (size_t k = 0; k < c->text.len; k++) {
-      ctui_wm_buf_add(&c->hues, "", 1);
+      ctui_buf_add(&c->hues, "", 1);
     }
   }
-  ctui_wm_buf_add(&c->text, s, n);
+  ctui_buf_add(&c->text, s, n);
   for (size_t k = 0; c->hues.s && k < n; k++) {
     char hue = (char)h->css_hue;
-    ctui_wm_buf_add(&c->hues, &hue, 1);
+    ctui_buf_add(&c->hues, &hue, 1);
   }
 }
 
@@ -379,7 +379,7 @@ void ctui_wm_markup_html_tag(MU_HTML *h, const MU_TAG *t) {
     if (h->cur->type != MU_TABLE && h->cur->type != MU_ROW &&
         (h->code = ctui_wm_markup_node(h->cur, MU_CODE)) != NULL) {
       made(h, h->code);
-      ctui_wm_buf_add(&h->code->text, "", 0);
+      ctui_buf_add(&h->code->text, "", 0);
     }
   } else if (strcmp(nm, "hr") == 0) {
     ctui_wm_markup_html_leaf_close(h);

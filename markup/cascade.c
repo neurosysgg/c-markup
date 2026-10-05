@@ -93,7 +93,7 @@ typedef struct {
   VAR **vars;       /* per node: its chain */
   uint32_t *quotes; /* per node: its quotes' value in qtext (0: auto) */
   uint8_t *qdepth;  /* per node: quotes open around its children */
-  CTUI_WM_BUF qtext;
+  CTUI_BUF qtext;
   VAR *pool;        /* every VAR, in blocks */
   int npool, cpool; /* in the current block */
   VAR **blocks;
@@ -224,7 +224,7 @@ static const char *var_get(const VAR *v, const char *name, size_t n) {
 
 /* s with its var()s filled in from vars, into out; 0, or -1 if one had
  * neither a value nor a fallback (the declaration is then invalid) */
-static int subst(const char *s, const VAR *vars, CTUI_WM_BUF *out, int depth) {
+static int subst(const char *s, const VAR *vars, CTUI_BUF *out, int depth) {
   if (depth > MAX_VAR_DEPTH) {
     return -1;
   }
@@ -233,14 +233,14 @@ static int subst(const char *s, const VAR *vars, CTUI_WM_BUF *out, int depth) {
     const char *v = strstr(p, "var(");
     if (!v || (v > s && (isalnum((unsigned char)v[-1]) || v[-1] == '-'))) {
       if (!v) {
-        ctui_wm_buf_add(out, p, strlen(p));
+        ctui_buf_add(out, p, strlen(p));
         break;
       }
-      ctui_wm_buf_add(out, p, (size_t)(v - p) + 4);
+      ctui_buf_add(out, p, (size_t)(v - p) + 4);
       p = v + 4;
       continue;
     }
-    ctui_wm_buf_add(out, p, (size_t)(v - p));
+    ctui_buf_add(out, p, (size_t)(v - p));
     const char *a = v + 4;
     while (*a == ' ' || *a == '\t' || *a == '\n') {
       a++;
@@ -280,7 +280,7 @@ static int subst(const char *s, const VAR *vars, CTUI_WM_BUF *out, int depth) {
     }
     p = *end ? end + 1 : end;
   }
-  ctui_wm_buf_add(out, "", 0);
+  ctui_buf_add(out, "", 0);
   return 0;
 }
 
@@ -447,7 +447,7 @@ static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
 
 /* e's quotes from the value v (NULL: its parent's, kept) */
 static void quotes_set(CX *c, int e, const char *v, const VAR *vars) {
-  CTUI_WM_BUF sub = {0};
+  CTUI_BUF sub = {0};
   if (v && strstr(v, "var(")) {
     v = subst(v, vars, &sub, 0) == 0 ? sub.s : NULL;
   }
@@ -460,7 +460,7 @@ static void quotes_set(CX *c, int e, const char *v, const VAR *vars) {
     c->quotes[e] = 0;
   } else {
     size_t at = c->qtext.len;
-    ctui_wm_buf_add(&c->qtext, v, strlen(v) + 1);
+    ctui_buf_add(&c->qtext, v, strlen(v) + 1);
     c->quotes[e] = c->qtext.s ? (uint32_t)at : 0;
   }
   free(sub.s);
@@ -469,7 +469,7 @@ static void quotes_set(CX *c, int e, const char *v, const VAR *vars) {
 /* counter-reset, -increment, -set from w applied, new ones covering
  * scope's subtree */
 static void counters(CX *c, const WORDS *w, const VAR *vars, int scope) {
-  CTUI_WM_BUF sub[3] = {{0}, {0}, {0}};
+  CTUI_BUF sub[3] = {{0}, {0}, {0}};
   const char *v[3];
   for (int i = 0; i < 3; i++) {
     v[i] = w->win[P_COUNTER_RESET + i];
@@ -519,11 +519,11 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   st->marker = st->marker_rgb = 0;
   st->marker_none = 0;
   *bold = *pbold;
-  CTUI_WM_BUF buf[P_COUNT];
+  CTUI_BUF buf[P_COUNT];
   const char *v[P_COUNT];
   for (int p = 0; p < P_CUSTOM; p++) {
     v[p] = NULL;
-    buf[p] = (CTUI_WM_BUF){0};
+    buf[p] = (CTUI_BUF){0};
     if (!w->win[p]) {
       continue;
     }
@@ -1002,7 +1002,7 @@ static void marker(CX *c, const CTUI_WM_DOM *d, int e, WORDS *w, VAR *vars,
     st->marker_none = 1;
     return;
   }
-  CTUI_WM_BUF sub = {0};
+  CTUI_BUF sub = {0};
   if (cv && strstr(cv, "var(") && subst(cv, vars, &sub, 0) == 0 && sub.s) {
     cv = sub.s;
   }
@@ -1014,7 +1014,7 @@ static void marker(CX *c, const CTUI_WM_DOM *d, int e, WORDS *w, VAR *vars,
       if (out->text.len == at) {
         st->marker_none = 1; /* content: "" */
       } else {
-        ctui_wm_buf_add(&out->text, "", 1);
+        ctui_buf_add(&out->text, "", 1);
         st->marker = (uint32_t)at;
       }
     } else if (out->text.s) {
@@ -1161,7 +1161,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     if (k == 2 && w[k].win[P_CLEAR] && !kw(cv, "none")) {
       out->box[e].contains = 1; /* a clearfix */
     }
-    CTUI_WM_BUF sub = {0};
+    CTUI_BUF sub = {0};
     if (strstr(cv, "var(") && subst(cv, vars, &sub, 0) == 0 && sub.s) {
       cv = sub.s;
     }
@@ -1172,7 +1172,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     int s = k == 1 ? CTUI_WM_CSS_RIGHT : CTUI_WM_CSS_LEFT;
     int gap = pb.pad[s] + (pb.margin[s] > 0 ? pb.margin[s] : 0) > 0;
     if (gap && k == 2) {
-      ctui_wm_buf_add(&out->text, " ", 1);
+      ctui_buf_add(&out->text, " ", 1);
     }
     /* ::after closes what ::before opened */
     counters(c, &w[k], vars, e);
@@ -1195,9 +1195,9 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     if (ctui_wm_css_content(cv, d, e, quotes, k == 1 ? depth : depth + opened,
                             &opened, &c->cnt, &out->text)) {
       if (gap && k == 1) {
-        ctui_wm_buf_add(&out->text, " ", 1);
+        ctui_buf_add(&out->text, " ", 1);
       }
-      ctui_wm_buf_add(&out->text, "", 1);
+      ctui_buf_add(&out->text, "", 1);
       if (k == 1) {
         st->before = (uint32_t)at;
       } else {
@@ -1354,7 +1354,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   c.qdepth = calloc((size_t)d->nnodes, 1);
   c.aside = calloc((size_t)d->nnodes, sizeof *c.aside);
   /* offset 0 = auto */
-  ctui_wm_buf_add(&c.qtext, "", 1);
+  ctui_buf_add(&c.qtext, "", 1);
   if (!ua || !all || !attrs || !out->el || !out->box || !bold || !c.vars ||
       !c.quotes || !c.qdepth || !c.aside || !c.qtext.s ||
       index_rules(&c, all, n) != 0) {
@@ -1366,8 +1366,8 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     ctui_wm_css_styles_free(out);
     return -1;
   }
-  ctui_wm_buf_add(&attrs->pool, "", 1);
-  ctui_wm_buf_add(&out->text, "", 1);
+  ctui_buf_add(&attrs->pool, "", 1);
+  ctui_buf_add(&out->text, "", 1);
   out->n = d->nnodes;
   for (int e = 0; e < d->nnodes; e++) {
     ctui_wm_css_box((const char *const[P_COUNT]){0}, 16, &m, &out->box[e]);
@@ -1444,33 +1444,33 @@ static int why_order(const void *a, const void *b) {
 }
 
 static void decls_text(const CTUI_WM_CSS_SHEET *sh, uint32_t from, uint32_t n,
-                       CTUI_WM_BUF *out) {
+                       CTUI_BUF *out) {
   for (uint32_t k = 0; k < n; k++) {
     const CSS_DECL *dl = &sh->decls[from + k];
     const char *name = dl->prop == P_CUSTOM ? sh->pool.s + dl->name
                                             : ctui_wm_css_prop_name(dl->prop);
     const char *v = sh->pool.s + dl->value;
-    ctui_wm_buf_add(out, "  ", 2);
-    ctui_wm_buf_add(out, name, strlen(name));
-    ctui_wm_buf_add(out, ": ", 2);
-    ctui_wm_buf_add(out, v, strlen(v));
-    ctui_wm_buf_add(out, dl->important ? " !important;\n" : ";\n",
-                    dl->important ? 13 : 2);
+    ctui_buf_add(out, "  ", 2);
+    ctui_buf_add(out, name, strlen(name));
+    ctui_buf_add(out, ": ", 2);
+    ctui_buf_add(out, v, strlen(v));
+    ctui_buf_add(out, dl->important ? " !important;\n" : ";\n",
+                 dl->important ? 13 : 2);
   }
 }
 
-static void say(CTUI_WM_BUF *out, const char *fmt, ...) {
+static void say(CTUI_BUF *out, const char *fmt, ...) {
   char line[512];
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(line, sizeof line, fmt, ap);
   va_end(ap);
-  ctui_wm_buf_add(out, line, strlen(line));
+  ctui_buf_add(out, line, strlen(line));
 }
 
 int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
                         int nsheets, const CTUI_WM_CSS_MEDIA *media, int node,
-                        CTUI_WM_BUF *out) {
+                        CTUI_BUF *out) {
   if (node <= 0 || node >= d->nnodes ||
       d->nodes[node].type != CTUI_WM_DOM_ELEM) {
     return -1;
@@ -1513,7 +1513,7 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     CTUI_WM_CSS_SHEET *a = calloc(1, sizeof *a);
     uint32_t an = 0, a0 = 0;
     if (a) {
-      ctui_wm_buf_add(&a->pool, "", 1);
+      ctui_buf_add(&a->pool, "", 1);
       a0 = ctui_wm_css_decls(a, style, strlen(style), &an);
       say(out, "element style=\n");
       decls_text(a, a0, an, out);
@@ -1521,7 +1521,7 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     }
   }
   for (int i = n - 1; i >= 0; i--) {
-    CTUI_WM_BUF sel = {0};
+    CTUI_BUF sel = {0};
     ctui_wm_css_complex_text(w[i].r->x, &sel);
     say(out, "%s  (%s)%s\n", sel.s ? sel.s : "?",
         w[i].sh->where ? w[i].sh->where : "<style>",

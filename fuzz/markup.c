@@ -86,7 +86,7 @@ static CTUI_WM_MARKUP *work(CTUI_WM_MARKUP *m, const char *buf, size_t n,
     int r = ctui_wm_markup_control_do(m, k, st, &did);
     if (r == CTUI_WM_MARKUP_DO_TEXT) {
       free(did.url.s);
-      did.url = (CTUI_WM_BUF){0};
+      did.url = (CTUI_BUF){0};
       r = ctui_wm_markup_control_text(m, did.node, "a b&c=%", st, &did);
     } else if (r == CTUI_WM_MARKUP_DO_CHOOSE) {
       r = ctui_wm_markup_control_pick(m, k, 0, st);
