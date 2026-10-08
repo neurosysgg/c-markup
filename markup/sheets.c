@@ -3,6 +3,7 @@
 
 #include "markup/css_internal.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -222,6 +223,21 @@ int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
   }
   if (rc == 0) {
     rc = styles_flush(&g, &styles);
+  }
+  for (int i = 0; rc == 0 && linked && linked->user && i < IMPORT_MAX; i++) {
+    size_t un = 0;
+    const char *name = NULL, *page = NULL;
+    const char *text = linked->user(linked->ctx, i, &un, &name, &page);
+    if (!text) {
+      break;
+    }
+    CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse_doc(text, un, &m, page);
+    if (sh) {
+      char where[300];
+      snprintf(where, sizeof where, "your style: %s", name ? name : "?");
+      sh->where = strdup(where);
+    }
+    rc = sh ? sheets_add(&g, sh) : -1;
   }
   size_t hn = 0;
   const char *hide = rc == 0 && linked && linked->hide

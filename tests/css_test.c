@@ -1810,9 +1810,84 @@ static void test_document(void) {
                    "too), the rest everywhere; a page's own sheet: none");
 }
 
+/* the user's own sheets through CTUI_WM_CSS_LINKED's user: after the
+ * page's (its origin: equal specificity, theirs wins), before hide's; each
+ * judged on the page's address; named in F12's Styles */
+static const char *const USER_CSS[] = {
+    "p { color: #00ff00 } @-moz-document domain(a.test) { i { color: #0000ff "
+    "} }",
+    "@-moz-document url-prefix('https://b.test/') { p { color: #ffff00 } }"};
+static const char *g_user_page;
+
+static const char *user_get(void *ctx, int i, size_t *len, const char **name,
+                            const char **page) {
+  (void)ctx;
+  static const char *const NAMES[] = {"all.css", "b.test.css"};
+  if (i < 0 || i >= 2) {
+    return NULL;
+  }
+  *len = strlen(USER_CSS[i]);
+  *name = NAMES[i];
+  *page = g_user_page;
+  return USER_CSS[i];
+}
+
+static const char *user_hide(void *ctx, const CTUI_WM_DOM *d, size_t *len) {
+  (void)ctx;
+  (void)d;
+  static const char h[] = "p { color: #ff00ff !important }";
+  *len = sizeof h - 1;
+  return h;
+}
+
+static uint32_t user_colour(const char *page, int hide, const char *sel,
+                            CTUI_BUF *why) {
+  g_user_page = page;
+  doc("<style>p { color: #ff0000 } i { color: #ff0000 }</style><p>x<i>y</i>");
+  CTUI_WM_CSS_LINKED l = {.user = user_get, .hide = hide ? user_hide : NULL};
+  CTUI_WM_CSS_SHEET **all = NULL;
+  int n = ctui_wm_css_page_sheets(g_d, NULL, &l, &all);
+  ctui_wm_css_styles_free(&g_st);
+  uint32_t c = 0;
+  char err[100];
+  CTUI_WM_CSS_SEL *x = ctui_wm_css_sel_parse(sel, err, sizeof err);
+  int *mm = NULL;
+  int k = x ? ctui_wm_css_select(x, g_d, 0, &mm) : 0;
+  if (n >= 0 && k > 0 && ctui_wm_css_cascade(g_d, all, n, NULL, &g_st) == 0) {
+    c = g_st.el[mm[0]].color & 0xffffff;
+    if (why) {
+      ctui_wm_css_explain(g_d, all, n, NULL, mm[0], why);
+    }
+  }
+  free(mm);
+  ctui_wm_css_sel_free(x);
+  ctui_wm_css_sheets_free(all, n > 0 ? n : 0);
+  return c;
+}
+
+static void test_user_sheets(void) {
+  CTUI_TEST_ASSERT(user_colour("https://a.test/", 0, "p", NULL) == 0x00ff00 &&
+                       user_colour("https://a.test/", 0, "i", NULL) == 0x0000ff,
+                   "the user's sheet after the page's: its plain rules win at "
+                   "equal specificity; a domain() block on its site");
+  CTUI_TEST_ASSERT(user_colour("https://c.test/", 0, "i", NULL) == 0xff0000 &&
+                       user_colour("https://b.test/x", 0, "p", NULL) ==
+                           0xffff00,
+                   "the block not for this page left out; a later file's "
+                   "rule over an earlier one's");
+  CTUI_BUF why = {0};
+  CTUI_TEST_ASSERT(user_colour("https://a.test/", 1, "p", &why) == 0xff00ff &&
+                       why.s && strstr(why.s, "your style: all.css"),
+                   "element hiding's sheet still last; F12 names the user's "
+                   "(%s)",
+                   why.s ? why.s : "");
+  free(why.s);
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
   test_document();
+  test_user_sheets();
   test_fit();
   test_outline();
   test_side_colours();

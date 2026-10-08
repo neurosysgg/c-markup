@@ -452,6 +452,13 @@ typedef struct {
    * its !important over theirs --: its text (len bytes; lasting until
    * ctui_wm_css_page_sheets() returns), NULL none. NULL: no such sheet */
   const char *(*hide)(void *ctx, const CTUI_WM_DOM *d, size_t *len);
+  /* the user's own sheets, i from 0: the text (len bytes; lasting until
+   * ctui_wm_css_page_sheets() returns), the name F12's Styles gives it in
+   * *name, the page's address its @-moz-document is judged on in *page;
+   * NULL past the last. After the page's sheets as the page's own origin
+   * (Stylus's way), before hide's. NULL: none */
+  const char *(*user)(void *ctx, int i, size_t *len, const char **name,
+                      const char **page);
 } CTUI_WM_CSS_LINKED;
 
 /* the page's sheets in its order: its <style>s (those in a row as one) and
