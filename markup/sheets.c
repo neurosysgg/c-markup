@@ -223,6 +223,18 @@ int ctui_wm_css_page_sheets(const CTUI_WM_DOM *d,
   if (rc == 0) {
     rc = styles_flush(&g, &styles);
   }
+  size_t hn = 0;
+  const char *hide = rc == 0 && linked && linked->hide
+                         ? linked->hide(linked->ctx, d, &hn)
+                         : NULL;
+  if (hide) {
+    CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(hide, hn, &m);
+    if (sh) {
+      sh->user = 1;
+      sh->where = strdup("the filter lists' element hiding");
+    }
+    rc = sh ? sheets_add(&g, sh) : -1;
+  }
   free(styles.s);
   if (rc != 0) {
     ctui_wm_css_sheets_free(g.list, g.n);

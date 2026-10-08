@@ -15,7 +15,8 @@
 /* The cascade (css.h): each element's matching rules found through an
  * index on their rightmost compound (an id, a class, a tag, or any), put
  * in order -- the user agent's sheet, the page's by specificity and place,
- * the style attribute, then the !important ones -- and the last word on
+ * the style attribute, the user's (a filter list's hiding), then the
+ * !important ones (the user's last) -- and the last word on
  * each property kept; custom properties along the way for var(). Then
  * the few values the terminal honours computed from those words. */
 
@@ -66,7 +67,7 @@ struct VAR {
 typedef struct {
   const CSS_RULE *r;
   const CTUI_WM_CSS_SHEET *sh;
-  uint8_t origin; /* 0 the user agent's, 1 the page's */
+  uint8_t origin; /* 0 the user agent's, 1 the page's, 2 the user's */
   uint32_t seq;   /* place across all sheets */
 } IR;
 
@@ -185,7 +186,9 @@ static int index_rules(CX *c, CTUI_WM_CSS_SHEET *const *sheets, int nsheets) {
       }
       c->ir[c->nir] = (IR){.r = &sh->rules[r],
                            .sh = sh,
-                           .origin = s > 0,
+                           .origin = s == 0     ? 0
+                                     : sh->user ? 2
+                                                : 1,
                            .seq = seq + sh->rules[r].order};
       b->ir[b->n++] = c->nir++;
     }

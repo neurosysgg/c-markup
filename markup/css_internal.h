@@ -267,7 +267,9 @@ struct CTUI_WM_CSS_SHEET {
                       * written (in the pool) */
   int nimports, icap;
   CTUI_WM_CSS_MEDIA media;
-  char *where; /* the URL it came from, NULL a page's <style>s */
+  char *where;  /* the URL it came from, NULL a page's <style>s */
+  uint8_t user; /* the user's (CTUI_WM_CSS_LINKED's hide): after the
+                   page's, its !important over the page's */
 };
 
 /* a property's name ("text-decoration"), "?" for none */

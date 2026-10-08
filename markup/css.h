@@ -435,6 +435,11 @@ typedef struct {
   const char *(*get)(void *ctx, const char *from, const char *href, size_t *len,
                      const char **url);
   void *ctx;
+  /* the user's sheet for the tree d (element hiding: rules with
+   * display: none !important), after the page's -- the user's origin,
+   * its !important over theirs --: its text (len bytes; lasting until
+   * ctui_wm_css_page_sheets() returns), NULL none. NULL: no such sheet */
+  const char *(*hide)(void *ctx, const CTUI_WM_DOM *d, size_t *len);
 } CTUI_WM_CSS_LINKED;
 
 /* the page's sheets in its order: its <style>s (those in a row as one) and
