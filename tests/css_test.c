@@ -1751,8 +1751,68 @@ static void test_grid(void) {
                    "grid-template: the rows before the /");
 }
 
+/* @-moz-document: a user's sheet's blocks for the page shown, none in a
+ * page's own sheet */
+static int doc_rules(const char *css, const char *url) {
+  CTUI_WM_CSS_SHEET *sh =
+      url ? ctui_wm_css_sheet_parse_doc(css, strlen(css), NULL, url)
+          : ctui_wm_css_sheet_parse(css, strlen(css), NULL);
+  int n = ctui_wm_css_sheet_rules(sh);
+  ctui_wm_css_sheet_free(sh);
+  return n;
+}
+
+static int docm(const char *cond, const char *url) {
+  return ctui_wm_css_document_match(cond, strlen(cond), url);
+}
+
+static void test_document(void) {
+  const char *u = "https://www.github.com/user/repo?tab=1#top";
+  CTUI_TEST_ASSERT(
+      docm("domain(\"github.com\")", u) && docm("domain(www.GitHub.com)", u) &&
+          !docm("domain(hub.com)", u) && !docm("domain(\"\")", u) &&
+          docm("domain(example.org)", "http://me@example.org:80/"),
+      "domain(): the host or under it, no case; userinfo and "
+      "port dropped");
+  CTUI_TEST_ASSERT(docm("url-prefix('https://www.github.com/user/')", u) &&
+                       docm("url-prefix(\"\")", u) &&
+                       !docm("url-prefix(http://www)", u) &&
+                       docm("url(\"https://a.test/\"), url(https://b.test/)",
+                            "https://b.test/") &&
+                       !docm("url(https://b.test)", "https://b.test/"),
+                   "url-prefix() a start (\"\" everything), url() the whole "
+                   "address; a list holds when one does");
+  CTUI_TEST_ASSERT(
+      docm("regexp(\"https?://(www\\\\.)?github\\\\.com/.*\")", u) &&
+          docm(
+              "regexp('https://www\\\\.github\\\\.com/\\\\w+/[\\\\w-]+\\\\?tab=\\\\d#top')",
+              u) &&
+          docm("regexp(\"(?:https|http)://.+?/user.*\")", u) &&
+          !docm("regexp(\"github\")", u) && !docm("regexp(\"(?!x).*\")", u) &&
+          !docm("regexp(\"\\\\bx.*\")", u),
+      "regexp(): JavaScript's, the whole address (\\d \\w, (?:), lazy); "
+      "lookaheads and \\b never match");
+  CTUI_TEST_ASSERT(!docm("domain(github.com", u) && !docm("github.com", u) &&
+                       !docm("domain(github.com)", NULL) &&
+                       docm("domain(\"git\\68 ub.com\")", u),
+                   "unclosed, not a function, no page: no; CSS escapes undone");
+  const char *css = "a{color:red}"
+                    "@-moz-document domain(github.com){b{color:red}"
+                    "c{color:red}}"
+                    "@document url-prefix(https://x.test/){d{color:red}}"
+                    "@media screen{@-moz-document domain(github.com){"
+                    "e{color:red}}}";
+  CTUI_TEST_ASSERT(doc_rules(css, u) == 4 &&
+                       doc_rules(css, "https://x.test/a") == 2 &&
+                       doc_rules(css, "https://other.test/") == 1 &&
+                       doc_rules(css, NULL) == 1,
+                   "a user's sheet: the blocks for its page (inside @media "
+                   "too), the rest everywhere; a page's own sheet: none");
+}
+
 int main(void) {
   ctui_log_init(E_ALL);
+  test_document();
   test_fit();
   test_outline();
   test_side_colours();

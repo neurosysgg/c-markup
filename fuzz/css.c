@@ -5,7 +5,8 @@
  * that element alone; the outline revealing each match; the sheet (and
  * the page's own <style>s, the sheet again for each it links to) cascaded
  * over the tree, the first elements' rules explained (selectors written
- * out). */
+ * out); the sheet also as a user's for a page at the selector's text
+ * taken as its URL (@-moz-document's blocks judged on it). */
 #include "fuzz.h"
 
 #include "markup/css.h"
@@ -78,7 +79,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     check_tree(d);
     CTUI_WM_CSS_MEDIA m = {.width = 640, .height = 400};
     CTUI_WM_CSS_SHEET *sh[2] = {ctui_wm_css_page_sheet(d, &m),
-                                ctui_wm_css_sheet_parse(css, cl, &m)};
+                                ctui_wm_css_sheet_parse_doc(css, cl, &m, sel)};
     LINKED l = {css, cl};
     CTUI_WM_CSS_SHEET **all = NULL;
     int na = ctui_wm_css_page_sheets(

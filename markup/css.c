@@ -442,7 +442,8 @@ typedef struct {
   size_t n;
   uint32_t order;
   int failed;
-  int body; /* past where @import may be: a rule or other at-rule seen */
+  int body;        /* past where @import may be: a rule or other at-rule seen */
+  const char *doc; /* a user's sheet's page: @-moz-document judged on it */
 } SP;
 
 static uint32_t sheet_str(CTUI_WM_CSS_SHEET *sh, const char *s, size_t n) {
@@ -1351,6 +1352,9 @@ static void rules(SP *p, size_t from, size_t to, const char *parent,
         ok = sup_cond(&q, 0);
       } else if (at_is(s, i, na, "layer")) {
         ok = 1;
+      } else if (at_is(s, i, na, "-moz-document") ||
+                 at_is(s, i, na, "document")) {
+        ok = ctui_wm_css_document_match(s + na, e - na, p->doc);
       }
       if (ok && parent) {
         /* inside a style rule: declarations for it, and nested rules */
@@ -1400,13 +1404,19 @@ int ctui_wm_css_sheet_rules(const CTUI_WM_CSS_SHEET *sh) {
 
 CTUI_WM_CSS_SHEET *ctui_wm_css_sheet_parse(const char *s, size_t n,
                                            const CTUI_WM_CSS_MEDIA *media) {
+  return ctui_wm_css_sheet_parse_doc(s, n, media, NULL);
+}
+
+CTUI_WM_CSS_SHEET *ctui_wm_css_sheet_parse_doc(const char *s, size_t n,
+                                               const CTUI_WM_CSS_MEDIA *media,
+                                               const char *url) {
   CTUI_WM_CSS_SHEET *sh = calloc(1, sizeof *sh);
   if (!sh) {
     return NULL;
   }
   sh->media = media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
   sheet_str(sh, "", 0);
-  SP p = {.sh = sh, .s = s, .n = n};
+  SP p = {.sh = sh, .s = s, .n = n, .doc = url};
   rules(&p, 0, n, NULL, 0);
   if (p.failed || !sh->pool.s) {
     ctui_wm_css_sheet_free(sh);

@@ -56,6 +56,18 @@ typedef struct CTUI_WM_CSS_SHEET CTUI_WM_CSS_SHEET;
  * other at-rules skipped. NULL only without memory. */
 CTUI_WM_CSS_SHEET *ctui_wm_css_sheet_parse(const char *s, size_t n,
                                            const CTUI_WM_CSS_MEDIA *media);
+/* the same for a user's sheet shown on the page at url: its
+ * @-moz-document / @document blocks kept where they hold for url (below);
+ * a page's own sheets (sheet_parse()) leave them out, as Firefox does */
+CTUI_WM_CSS_SHEET *ctui_wm_css_sheet_parse_doc(const char *s, size_t n,
+                                               const CTUI_WM_CSS_MEDIA *media,
+                                               const char *url);
+/* 1 if @-moz-document's condition s[0..n) (after the name, before the
+ * '{') holds for url: one of its url("whole URL"), url-prefix("start"),
+ * domain("host or a parent of it"), regexp("a JavaScript regexp the whole
+ * URL matches": what POSIX ERE can't say never matches), comma separated;
+ * NULL url: 0 (css_doc.c) */
+int ctui_wm_css_document_match(const char *s, size_t n, const char *url);
 void ctui_wm_css_sheet_free(CTUI_WM_CSS_SHEET *sh);
 /* 1 if a media query list (<style media>'s, @media's, matchMedia()'s)
  * holds for m */
