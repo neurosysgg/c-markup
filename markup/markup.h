@@ -412,12 +412,12 @@ enum {
  * the same numbers), then the layout's own */
 enum {
   CTUI_WM_MARKUP_FRAME_FIELD = CTUI_WM_CSS_BORDER_OUTSET +
-                               1, /* a code
-                                   * block: sunken, the field's colour inside */
-  CTUI_WM_MARKUP_FRAME_INFO,      /* a message box's icon (2 rows high): an
-                                   * alert's (note, tip, important) */
-  CTUI_WM_MARKUP_FRAME_WARNING,   /* (warning) */
-  CTUI_WM_MARKUP_FRAME_ERROR,     /* (caution) */
+      1,                        /* a code
+                                 * block: sunken, the field's colour inside */
+  CTUI_WM_MARKUP_FRAME_INFO,    /* a message box's icon (2 rows high): an
+                                 * alert's (note, tip, important) */
+  CTUI_WM_MARKUP_FRAME_WARNING, /* (warning) */
+  CTUI_WM_MARKUP_FRAME_ERROR,   /* (caution) */
   /* a picture's box (the frame's img): drawn by the app -- the picture
    * over its cells once it has it, else a sunken box with a broken
    * picture's icon in its first two columns and the alt text after a
