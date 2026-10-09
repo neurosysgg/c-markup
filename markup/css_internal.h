@@ -120,9 +120,10 @@ struct CTUI_WM_CSS_SEL {
 /* one complex selector of a list, matched on node: 1 if it does */
 int ctui_wm_css_complex_match(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
                               int node);
-/* :hover / :focus / :focus-within match everything while on (off: never;
- * the cascade's, single-threaded) */
-void ctui_wm_css_assume_hover(int on);
+/* the same with :hover / :focus / :focus-within matching everything
+ * (otherwise never) */
+int ctui_wm_css_complex_match_hover(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+                                    int node);
 /* x needs one of them somewhere (in :is(), :not(), ... too) */
 int ctui_wm_css_complex_hover(const SEL_COMPLEX *x);
 /* x needs :target or :target-within somewhere */

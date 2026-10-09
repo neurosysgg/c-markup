@@ -130,7 +130,7 @@ int ctui_wm_dom_dispatch(CTUI_WM_DOM *d, CTUI_WM_DOM_EVENT *ev) {
       d->nodes[ev->target].type == CTUI_WM_DOM_FREE) {
     return !ev->cancel;
   }
-  static unsigned serial;
+  static unsigned serial; /* the process's events (frames' documents too) */
   ev->serial = ++serial ? serial : ++serial;
   /* the way up, taken before anyone hears it */
   CTUI_WM_DOM_REF path[EV_MAX_PATH];

@@ -46,6 +46,9 @@ typedef struct {
    * (form.c): its element, its link (its text keeps its own role), the
    * link it took over from; -1 none */
   int ctl_el, ctl_link, ctl_keep;
+  /* html.c's as_tag(): the attributes set since the parse, escaped */
+  char *room;
+  size_t room_cap;
 } MU_HTML;
 
 /* s[0..n) as text of the open leaf (one made where there's none), in the

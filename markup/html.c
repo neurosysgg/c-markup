@@ -41,8 +41,10 @@ static const char *as_written(const char *v, char **esc, size_t *vl) {
 
 /* an element as the tag reader would have read its start (or end) tag:
  * the attributes html.c looks at, pointing into the DOM's copy (or, for
- * one set since the parse, the escaped copy here: until the next call) */
-static void as_tag(const CTUI_WM_DOM *d, int e, int close, MU_TAG *t) {
+ * one set since the parse, the escaped copy in h's room: until the next
+ * call) */
+static void as_tag(MU_HTML *h, const CTUI_WM_DOM *d, int e, int close,
+                   MU_TAG *t) {
   memset(t, 0, sizeof *t);
   const char *nm = ctui_wm_dom_name(d, e);
   if (strlen(nm) < sizeof t->name) {
@@ -53,8 +55,6 @@ static void as_tag(const CTUI_WM_DOM *d, int e, int close, MU_TAG *t) {
     return;
   }
   const CTUI_WM_DOM_NODE *n = &d->nodes[e];
-  static char *room;
-  static size_t room_cap;
   size_t need = 1;
   for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
     if (!d->attrs[a].raw_len) {
@@ -63,14 +63,14 @@ static void as_tag(const CTUI_WM_DOM *d, int e, int close, MU_TAG *t) {
       }
     }
   }
-  if (need > room_cap) {
-    char *r = realloc(room, need);
+  if (need > h->room_cap) {
+    char *r = realloc(h->room, need);
     if (r) {
-      room = r;
-      room_cap = need;
+      h->room = r;
+      h->room_cap = need;
     }
   }
-  char *esc = need <= room_cap ? room : NULL;
+  char *esc = need <= h->room_cap ? h->room : NULL;
   for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
     const CTUI_WM_DOM_ATTR *x = &d->attrs[a];
     const char *an = d->pool.s + x->name;
@@ -400,12 +400,12 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     ctui_wm_markup_html_box_push(h, d, e);
   }
   if (mode & W_PRE) {
-    as_tag(d, e, 0, &t);
+    as_tag(h, d, e, 0, &t);
     ctui_wm_markup_html_tag(h, &t); /* its id, as an anchor */
     memcpy(t.name, "pre", 4);
     ctui_wm_markup_html_tag(h, &t);
   } else if (!(mode & W_NOTAG)) {
-    as_tag(d, e, 0, &t);
+    as_tag(h, d, e, 0, &t);
     if (h->st && h->m->forms && ctui_wm_markup_widget(d, e)) {
       /* a site widget's "javascript:;": the control's link instead */
       t.href = NULL;
@@ -418,7 +418,7 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       map_links(h, d, e);
     }
   } else {
-    as_tag(d, e, 0, &t);
+    as_tag(h, d, e, 0, &t);
     if (t.id_len) {
       ctui_wm_markup_anchor(h->m, t.id, t.id_len);
     }
@@ -580,7 +580,7 @@ static void el_close(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
     t.close = 1;
     ctui_wm_markup_html_tag(h, &t);
   } else if (!(mode & W_NOTAG)) {
-    as_tag(d, e, 1, &t);
+    as_tag(h, d, e, 1, &t);
     if (t.name[0]) {
       ctui_wm_markup_html_tag(h, &t);
     }
@@ -846,6 +846,7 @@ static void walk(MU_HTML *h, const CTUI_WM_DOM *d, int root, int32_t *span) {
   }
 }
 
+/* the viewport (set_viewport()): the whole program's, one terminal */
 static CTUI_WM_CSS_MEDIA g_media = {.width = 640, .height = 400};
 
 CTUI_WM_CSS_MEDIA ctui_wm_markup_media(void) { return g_media; }
@@ -919,6 +920,7 @@ static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
     ctui_wm_css_styles_free(&st);
   }
   free(h.box);
+  free(h.room);
   ctui_wm_markup_html_leaf_close(&h);
   if (h.code) {
     h.code->open = 0;

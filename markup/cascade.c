@@ -1311,7 +1311,6 @@ static void dropdowns(CX *c, CTUI_WM_CSS_STYLES *out) {
       hov[n++] = i;
     }
   }
-  ctui_wm_css_assume_hover(1);
   for (int e = n ? ctui_wm_dom_next(d, 0, 0, 0) : -1; e >= 0;
        e = ctui_wm_dom_next(d, e, 0, 0)) {
     const CTUI_WM_DOM_NODE *x = &d->nodes[e];
@@ -1322,12 +1321,11 @@ static void dropdowns(CX *c, CTUI_WM_CSS_STYLES *out) {
     }
     for (int k = 0; k < n && !out->el[e].dropdown; k++) {
       out->el[e].dropdown =
-          (uint8_t)ctui_wm_css_complex_match(c->ir[hov[k]].r->x, d, e);
+          (uint8_t)ctui_wm_css_complex_match_hover(c->ir[hov[k]].r->x, d, e);
     }
     /* an invisible one is out of the text too: it drops down */
     out->el[e].gone |= out->el[e].dropdown;
   }
-  ctui_wm_css_assume_hover(0);
   free(hov);
 }
 
@@ -1486,9 +1484,7 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
       int hover = 0;
       if (rule->x->nc && !ctui_wm_css_complex_match(rule->x, d, node) &&
           ctui_wm_css_complex_hover(rule->x)) {
-        ctui_wm_css_assume_hover(1);
-        hover = ctui_wm_css_complex_match(rule->x, d, node);
-        ctui_wm_css_assume_hover(0);
+        hover = ctui_wm_css_complex_match_hover(rule->x, d, node);
       }
       if (!rule->x->nc ||
           (!hover && !ctui_wm_css_complex_match(rule->x, d, node))) {

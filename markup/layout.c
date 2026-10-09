@@ -453,7 +453,7 @@ static void seg_add(WRAP *w, const MU_SPAN *sp, const char *s, size_t n,
  * ask for more) */
 #define IFRAME_ROWS 4000
 
-/* a cell on screen, px (set_cell()) */
+/* a cell on screen, px (set_cell()): the whole program's, one terminal */
 static int g_cw = 8, g_ch = 16;
 
 void ctui_wm_markup_set_cell(int cw, int ch) {
