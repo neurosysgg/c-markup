@@ -358,57 +358,73 @@ static void close_kids(CTUI_WM_MARKUP *md, MU_NODE *c) {
   }
 }
 
-static void md_line(MD_P *p, char *l) {
-  MU_NODE *c = p->md->root;
-  size_t pos = 0;
-  int all = 1;
+/* a line being read: how far (pos), the container it has reached (c),
+ * the open leaf there (NULL: none, or a container), and whether every
+ * open container went on (all) */
+typedef struct {
+  char *l;
+  size_t pos;
+  MU_NODE *c, *leaf;
+  int all;
+} MD_LINE;
 
-  /* 1: the open containers this line continues */
+/* c's last open child unless it's a container: the leaf a line goes on */
+static MU_NODE *open_leaf(const MU_NODE *c) {
+  MU_NODE *k = last_open(c);
+  return k && (k->type == MU_QUOTE || k->type == MU_LIST || k->type == MU_ITEM)
+             ? NULL
+             : k;
+}
+
+/* 1: the open containers this line continues */
+static void md_continue(MD_LINE *x) {
+  const char *l = x->l;
   for (;;) {
-    MU_NODE *k = last_open(c);
+    MU_NODE *k = last_open(x->c);
     if (k == NULL) {
       break;
     }
     if (k->type == MU_QUOTE) {
-      int ind = spaces(l + pos);
-      if (ind <= 3 && l[pos + ind] == '>') {
-        pos += (size_t)ind + 1;
-        pos += l[pos] == ' ';
-        c = k;
+      int ind = spaces(l + x->pos);
+      if (ind <= 3 && l[x->pos + ind] == '>') {
+        x->pos += (size_t)ind + 1;
+        x->pos += l[x->pos] == ' ';
+        x->c = k;
         continue;
       }
-      all = 0;
+      x->all = 0;
       break;
     }
     if (k->type == MU_LIST) {
-      c = k;
+      x->c = k;
       continue;
     }
     if (k->type == MU_ITEM) {
-      if (is_blank(l + pos)) {
-        pos += strlen(l + pos);
-        c = k;
+      if (is_blank(l + x->pos)) {
+        x->pos += strlen(l + x->pos);
+        x->c = k;
         continue;
       }
-      if (spaces(l + pos) >= k->indent) {
-        pos += (size_t)k->indent;
-        c = k;
+      if (spaces(l + x->pos) >= k->indent) {
+        x->pos += (size_t)k->indent;
+        x->c = k;
         continue;
       }
-      all = 0;
+      x->all = 0;
     }
     break;
   }
+  x->leaf = open_leaf(x->c);
+}
 
-  MU_NODE *leaf = last_open(c);
-  if (leaf && (leaf->type == MU_QUOTE || leaf->type == MU_LIST ||
-               leaf->type == MU_ITEM)) {
-    leaf = NULL;
-  }
-  const char *rest = l + pos;
-
-  /* code and HTML take the line as it is, if every container went on */
-  if (all && leaf && leaf->type == MU_CODE && leaf->fence) {
+/* the line as it is, if it can only go on what's open: code and HTML
+ * when every container went on, a paragraph's lazy continuation when
+ * some didn't (but the line would only be more paragraph); 1 if it went
+ * so */
+static int md_verbatim(MD_P *p, const MD_LINE *x) {
+  MU_NODE *leaf = x->leaf;
+  const char *rest = x->l + x->pos;
+  if (x->all && leaf && leaf->type == MU_CODE && leaf->fence) {
     int ind = spaces(rest);
     const char *s = rest + ind;
     int n = 0;
@@ -422,31 +438,35 @@ static void md_line(MD_P *p, char *l) {
       add_line(leaf, rest + strip);
     }
     p->prev_blank = 0;
-    return;
+    return 1;
   }
-  if (all && leaf && leaf->type == MU_RAW && leaf->html) {
+  if (x->all && leaf && leaf->type == MU_RAW && leaf->html) {
     if (is_blank(rest)) {
       node_close(p->md, leaf);
       p->prev_blank = 1;
     } else {
       add_line(leaf, rest);
     }
-    return;
+    return 1;
   }
-
-  /* a paragraph's lazy continuation: containers left unmatched, but the
-   * line would only be more paragraph */
   MU_NODE *tip = p->md->root;
   while (last_open(tip)) {
     tip = last_open(tip);
   }
-  if (!all && tip->type == MU_PARA && !is_blank(rest) && !starts_block(rest)) {
+  if (!x->all && tip->type == MU_PARA && !is_blank(rest) &&
+      !starts_block(rest)) {
     add_line(tip, rest + spaces(rest));
     p->prev_blank = 0;
-    return;
+    return 1;
   }
+  return 0;
+}
 
-  /* 2: new containers */
+/* 2: new containers (quotes, list items): 0, or -1 without memory */
+static int md_open(MD_P *p, MD_LINE *x) {
+  const char *l = x->l;
+  MU_NODE *c = x->c;
+  size_t pos = x->pos;
   for (;;) {
     int ind = spaces(l + pos);
     const char *s = l + pos + ind;
@@ -457,12 +477,12 @@ static void md_line(MD_P *p, char *l) {
       close_kids(p->md, c);
       MU_NODE *q = ctui_wm_markup_node(c, MU_QUOTE);
       if (q == NULL) {
-        return;
+        return -1;
       }
       c = q;
       pos += (size_t)ind + 1;
       pos += l[pos] == ' ';
-      leaf = NULL;
+      x->leaf = NULL;
       continue;
     }
     int ordered;
@@ -495,7 +515,7 @@ static void md_line(MD_P *p, char *l) {
       close_kids(p->md, c);
       list = ctui_wm_markup_node(c, MU_LIST);
       if (list == NULL) {
-        return;
+        return -1;
       }
       list->ordered = ordered;
       list->start = num;
@@ -503,7 +523,7 @@ static void md_line(MD_P *p, char *l) {
     }
     MU_NODE *item = ctui_wm_markup_node(list, MU_ITEM);
     if (item == NULL) {
-      return;
+      return -1;
     }
     item->indent = indent;
     size_t line_len = strlen(l + pos);
@@ -515,63 +535,48 @@ static void md_line(MD_P *p, char *l) {
       pos += t[3] ? 4 : 3;
     }
     c = item;
-    leaf = NULL;
+    x->leaf = NULL;
     p->prev_blank = 0;
   }
+  x->c = c;
+  x->pos = pos;
+  return 0;
+}
 
-  /* 3: the leaf */
-  if (c->type == MU_LIST) {
-    /* none of its items went on, and no new one came */
-    node_close(p->md, c);
-    c = c->parent;
-    leaf = NULL;
-  }
-  rest = l + pos;
-  if (leaf == NULL) {
-    leaf = last_open(c);
-    if (leaf && (leaf->type == MU_QUOTE || leaf->type == MU_LIST ||
-                 leaf->type == MU_ITEM)) {
-      leaf = NULL;
-    }
-  }
-  MU_NODE *ck = last_open(c);
-  if (ck && ck != leaf) {
-    close_kids(p->md, c); /* a container this line didn't continue */
-    leaf = NULL;
-  }
-  if (is_blank(rest)) {
-    if (leaf && leaf->type == MU_CODE && !leaf->fence) {
-      add_line(leaf, "");
-    } else if (leaf) {
-      node_close(p->md, leaf);
-    }
-    p->prev_blank = 1;
+/* an ATX heading (s at its first '#', level of them) in c */
+static void atx_heading(MD_P *p, MU_NODE *c, const char *s, int level) {
+  close_kids(p->md, c);
+  MU_NODE *h = ctui_wm_markup_node(c, MU_HEADING);
+  if (h == NULL) {
     return;
   }
-  if (p->prev_blank && c->type == MU_ITEM && c->nkids > 0 && c->parent) {
-    c->parent->loose = 1;
+  h->level = level;
+  const char *t = s + level;
+  t += spaces(t);
+  size_t n = strlen(t);
+  while (n > 0 && t[n - 1] == ' ') {
+    n--;
   }
-  p->prev_blank = 0;
+  size_t k = n;
+  while (k > 0 && t[k - 1] == '#') {
+    k--;
+  }
+  if (k == 0 || t[k - 1] == ' ') {
+    n = k;
+    while (n > 0 && t[n - 1] == ' ') {
+      n--;
+    }
+  }
+  ctui_buf_add(&h->text, t, n);
+  ctui_buf_add(&h->text, "\n", 1);
+  h->open = 0;
+}
 
-  int ind = spaces(rest);
-  const char *s = rest + ind;
+/* a line's text s (indented less than 4) in c, the open leaf there leaf:
+ * the block it starts, or more of leaf */
+static void md_block(MD_P *p, MU_NODE *c, MU_NODE *leaf, const char *s,
+                     int ind) {
   int para = leaf && leaf->type == MU_PARA;
-
-  if (ind >= 4 && !para) {
-    if (!(leaf && leaf->type == MU_CODE && !leaf->fence)) {
-      close_kids(p->md, c);
-      leaf = ctui_wm_markup_node(c, MU_CODE);
-      if (leaf == NULL) {
-        return;
-      }
-    }
-    add_line(leaf, rest + 4);
-    return;
-  }
-  if (ind >= 4) {
-    add_line(leaf, s);
-    return;
-  }
   char fc;
   int flen = fence_open(s, &fc);
   if (flen) {
@@ -593,31 +598,7 @@ static void md_line(MD_P *p, char *l) {
   }
   int level = atx_level(s);
   if (level) {
-    close_kids(p->md, c);
-    MU_NODE *h = ctui_wm_markup_node(c, MU_HEADING);
-    if (h == NULL) {
-      return;
-    }
-    h->level = level;
-    const char *t = s + level;
-    t += spaces(t);
-    size_t n = strlen(t);
-    while (n > 0 && t[n - 1] == ' ') {
-      n--;
-    }
-    size_t k = n;
-    while (k > 0 && t[k - 1] == '#') {
-      k--;
-    }
-    if (k == 0 || t[k - 1] == ' ') {
-      n = k;
-      while (n > 0 && t[n - 1] == ' ') {
-        n--;
-      }
-    }
-    ctui_buf_add(&h->text, t, n);
-    ctui_buf_add(&h->text, "\n", 1);
-    h->open = 0;
+    atx_heading(p, c, s, level);
     return;
   }
   if (para && (*s == '=' || *s == '-')) {
@@ -678,6 +659,68 @@ static void md_line(MD_P *p, char *l) {
     }
   }
   add_line(leaf, s);
+}
+
+/* 3: the leaf -- what's open that the line didn't continue closed, a
+ * blank line ending it, indented code, else the block it starts */
+static void md_leaf(MD_P *p, MD_LINE *x) {
+  MU_NODE *c = x->c, *leaf = x->leaf;
+  if (c->type == MU_LIST) {
+    /* none of its items went on, and no new one came */
+    node_close(p->md, c);
+    c = c->parent;
+    leaf = NULL;
+  }
+  const char *rest = x->l + x->pos;
+  if (leaf == NULL) {
+    leaf = open_leaf(c);
+  }
+  MU_NODE *ck = last_open(c);
+  if (ck && ck != leaf) {
+    close_kids(p->md, c); /* a container this line didn't continue */
+    leaf = NULL;
+  }
+  if (is_blank(rest)) {
+    if (leaf && leaf->type == MU_CODE && !leaf->fence) {
+      add_line(leaf, "");
+    } else if (leaf) {
+      node_close(p->md, leaf);
+    }
+    p->prev_blank = 1;
+    return;
+  }
+  if (p->prev_blank && c->type == MU_ITEM && c->nkids > 0 && c->parent) {
+    c->parent->loose = 1;
+  }
+  p->prev_blank = 0;
+
+  int ind = spaces(rest);
+  int para = leaf && leaf->type == MU_PARA;
+  if (ind >= 4 && !para) {
+    if (!(leaf && leaf->type == MU_CODE && !leaf->fence)) {
+      close_kids(p->md, c);
+      leaf = ctui_wm_markup_node(c, MU_CODE);
+      if (leaf == NULL) {
+        return;
+      }
+    }
+    add_line(leaf, rest + 4);
+    return;
+  }
+  if (ind >= 4) {
+    add_line(leaf, rest + ind);
+    return;
+  }
+  md_block(p, c, leaf, rest + ind, ind);
+}
+
+static void md_line(MD_P *p, char *l) {
+  MD_LINE x = {.l = l, .c = p->md->root, .all = 1};
+  md_continue(&x);
+  if (md_verbatim(p, &x) || md_open(p, &x) != 0) {
+    return;
+  }
+  md_leaf(p, &x);
 }
 
 /* one table row's cells (split at unescaped pipes, an outer pair
