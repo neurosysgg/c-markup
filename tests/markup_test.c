@@ -72,7 +72,9 @@ static const char *line(int i) {
   size_t k = 0;
   buf[0] = '\0';
   if (i < 0 || i >= g_l.nlines) {
-    return "(none)";
+    /* in buf too: tests compare at offsets past what "(none)" holds */
+    snprintf(buf, sizeof buf, "(none)");
+    return buf;
   }
   const CTUI_WM_MARKUP_LINE *l = &g_l.lines[i];
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {

@@ -357,10 +357,10 @@ static size_t tag(B *b, const char *s, size_t n, size_t i) {
     /* as browsers do: a stray </p> is an empty paragraph, </br> a break */
     if ((!strcmp(name, "p") && !find_open(b, "p", NULL, 1)) ||
         !strcmp(name, "br")) {
-      int e = node_new(b, CTUI_WM_DOM_ELEM, i);
-      if (e >= 0) {
-        b->d->nodes[e].name = pool_add(b, name, k);
-        b->d->nodes[e].len = (uint32_t)(end - i);
+      int ni = node_new(b, CTUI_WM_DOM_ELEM, i);
+      if (ni >= 0) {
+        b->d->nodes[ni].name = pool_add(b, name, k);
+        b->d->nodes[ni].len = (uint32_t)(end - i);
       }
       return end;
     }

@@ -303,14 +303,14 @@ int ctui_wm_css_content(const char *v, const CTUI_WM_DOM *d, int node,
     /* icon fonts' private-use glyphs mean nothing here */
     for (const char *c = add; *c;) {
       uint32_t cp;
-      int k = ctui_utf8_decode(c, &cp);
-      if (k <= 0) {
+      int len = ctui_utf8_decode(c, &cp);
+      if (len <= 0) {
         break;
       }
       if (!((cp >= 0xe000 && cp <= 0xf8ff) || cp >= 0xf0000)) {
-        ctui_buf_add(out, c, (size_t)k);
+        ctui_buf_add(out, c, (size_t)len);
       }
-      c += k;
+      c += len;
     }
   }
   int any = 0;

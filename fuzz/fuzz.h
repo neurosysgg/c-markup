@@ -13,6 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* libFuzzer's entry, each target's one function */
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
 /* a property of the parser's that the input broke: says which (the
  * first line tools/fuzz.py --triage groups by), then crashes */
 #define FUZZ_CHECK(cond, ...)                                                  \

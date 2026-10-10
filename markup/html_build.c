@@ -195,7 +195,7 @@ void ctui_wm_markup_html_text(MU_HTML *h, const char *s, size_t n) {
       }
       if (h->preline && lines &&
           (h->leaf || ctui_wm_markup_html_leaf_open(h, MU_PARA, 0))) {
-        for (int k = 0; k < lines; k++) {
+        for (int li = 0; li < lines; li++) {
           ctui_wm_markup_break(h->m);
         }
         h->space = 1;

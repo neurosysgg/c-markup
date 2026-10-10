@@ -506,13 +506,13 @@ static void el_open(MU_HTML *h, const CTUI_WM_DOM *d, int e, int mode) {
       /* one whose sheet draws its own edges (::before and ::after:
        * MediaWiki's "[hide]") gets none of ours */
       int own = self_edged(st);
-      int kind = own ? 0 : ctui_wm_markup_html_button_kind(d, e);
-      ctui_wm_markup_html_ctl(h, kind ? kind | CTUI_WM_MARKUP_CTL_EDGE : 0);
+      int btn = own ? 0 : ctui_wm_markup_html_button_kind(d, e);
+      ctui_wm_markup_html_ctl(h, btn ? btn | CTUI_WM_MARKUP_CTL_EDGE : 0);
       ctl_open(h, d, e);
       if (!own) {
         ctui_wm_markup_html_word(h, "[ ", 2, CTUI_WM_MARKUP_MARK);
       }
-      h->m->ctl = kind;
+      h->m->ctl = btn;
     } else {
       ctl_open(h, d, e);
     }
