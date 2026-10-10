@@ -58,10 +58,19 @@ void ctui_wm_markup_frames_in(MU_OUT *o, int from) {
   }
 }
 
+/* a total order: qsort isn't stable (musl's is smoothsort), so ties --
+ * the cells of one table row -- go by column, as they were made */
 int ctui_wm_markup_frame_cmp(const void *a, const void *b) {
   const CTUI_WM_MARKUP_FRAME *x = a, *y = b;
-  return x->first != y->first ? (x->first > y->first) - (x->first < y->first)
-                              : (x->depth > y->depth) - (x->depth < y->depth);
+  int k[][2] = {{x->first, y->first}, {x->depth, y->depth},
+                {x->col, y->col},     {x->last, y->last},
+                {x->cols, y->cols},   {x->style, y->style}};
+  for (size_t i = 0; i < sizeof k / sizeof *k; i++) {
+    if (k[i][0] != k[i][1]) {
+      return (k[i][0] > k[i][1]) - (k[i][0] < k[i][1]);
+    }
+  }
+  return 0;
 }
 
 /* src's frames starting on line li put where it lands: dst's last line,
