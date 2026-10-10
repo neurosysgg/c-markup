@@ -6,7 +6,6 @@
 #include "markup/html_internal.h"
 
 #include "markup/css.h"
-#include "markup/dom.h"
 
 #include "ctui.h"
 
