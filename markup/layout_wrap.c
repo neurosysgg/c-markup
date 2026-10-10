@@ -305,8 +305,8 @@ static void scratch_to(MU_OUT *o, int k, int col) {
                                     .span = -1};
   }
   o->nruns = sl.run;
-  if (pad && o->nruns == o->runs_cap) {
-    size_t cap = o->runs_cap * 2;
+  if (o->nruns + n + pad > o->runs_cap) { /* the blanks' run: one more */
+    size_t cap = o->runs_cap ? o->runs_cap * 2 : 64;
     CTUI_WM_MARKUP_RUN *r = realloc(o->runs, cap * sizeof *r);
     if (r == NULL) {
       free(moved);

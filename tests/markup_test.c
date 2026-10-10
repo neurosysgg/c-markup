@@ -2032,6 +2032,25 @@ static void test_tall_inline(void) {
       CTUI_TEST_ASSERT(0, "line %d's runs don't follow on", i);
     }
   }
+  /* the rows above, padded with a run of blanks, when the runs array is
+   * full right then (64, 128, ...): it used to grow only for a line
+   * without runs, and wrote one run past the end (under SAN=1) */
+  int follow = 1;
+  for (int k = 0; k < 150 && follow; k++) {
+    CTUI_BUF page = {0};
+    ctui_buf_printf(&page, "<p>");
+    for (int i = 0; i < k; i++) {
+      ctui_buf_printf(&page, i % 2 ? "<b>w</b> " : "<i>w</i> ");
+    }
+    ctui_buf_printf(&page, "made with <img src=a.gif width=88 height=31> "
+                           "end</p>");
+    html_as(page.s, 60, F);
+    free(page.s);
+    for (int i = 0; i + 1 < g_l.nlines; i++) {
+      follow &= g_l.lines[i].run + g_l.lines[i].nrun == g_l.lines[i + 1].run;
+    }
+  }
+  CTUI_TEST_ASSERT(follow, "an 88x31 after 0-149 runs: the runs follow on");
   html_as("<p>x <img src=a.gif width=88 height=31> y</p>", 60, 0);
   CTUI_TEST_ASSERT(g_l.nlines == 1 && !strcmp(line(0), "x [image] y"),
                    "the text tier: alt text as before");

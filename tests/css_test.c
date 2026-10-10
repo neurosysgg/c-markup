@@ -184,7 +184,7 @@ static void test_edits(void) {
   CTUI_WM_CSS_MEDIA m = {.width = 640, .height = 400};
   ctui_wm_dom_set_text(g_d, st, ".a { font-weight: bold }");
   CTUI_WM_CSS_SHEET *sh = ctui_wm_css_page_sheet(g_d, &m);
-  CTUI_WM_CSS_STYLES out;
+  CTUI_WM_CSS_STYLES out = {0};
   int pe = first_named("p");
   CTUI_TEST_ASSERT(sh && ctui_wm_css_cascade(g_d, &sh, 1, &m, &out) == 0 &&
                        (out.el[pe].attr & CTUI_ATTR_BOLD) && !out.el[pe].gone,
