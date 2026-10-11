@@ -74,7 +74,11 @@ typedef struct {
   CTUI_BUF pool;  /* names and decoded values, NUL after each */
   int32_t target; /* the element the URL's fragment names (:target), 0
                    * none (markup.h's state sets it) */
-  int32_t free;   /* removed nodes' slots (linked by next), -1 none */
+  /* the element under the pointer (:hover: it and its ancestors) and the
+   * one with the focus (:focus; :focus-within its ancestors too), 0 none
+   * (markup.h's state sets them) */
+  int32_t hover, focus;
+  int32_t free; /* removed nodes' slots (linked by next), -1 none */
   /* changed since the parse (an attribute, a node): elements' source
    * ranges no longer show what they hold */
   int changed;

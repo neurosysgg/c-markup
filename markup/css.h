@@ -14,8 +14,13 @@
  * the combinators ' ' > + ~, :root :empty :first-/:last-/:only-child
  * :nth-child(an+b [of S]) :nth-last-child :*-of-type :not() :is()
  * :where() :has() :link :any-link :checked :disabled :enabled :required
- * :optional :lang() :defined :open; :hover, :focus, :visited and the like
- * parse and never match; ::before/::after (and :before/:after), ::marker
+ * :optional :lang() :defined :open :target; :hover :focus :focus-within
+ * where the tree has them (dom.h's hover and focus: the pointer's element,
+ * the selected link's) -- but a rule of them that shows what it matches
+ * (display, visibility, opacity) never does: the menu it drops down is
+ * one (CTUI_WM_CSS_STYLE.dropdown), not text pushed aside under the
+ * pointer; :visited, :active and the like parse and never match;
+ * ::before/::after (and :before/:after), ::marker
  * (its content and colour). One
  * extension for people, not pages: :contains(text) -- the element's text
  * holds text, any case. */
@@ -390,7 +395,19 @@ typedef struct {
   CTUI_WM_CSS_GRID *grids; /* the grids' columns (a box's grid - 1) */
   int ngrids;
   int targets; /* a rule asks for :target (a new fragment restyles) */
+  /* per node (NULL: no rule needs :hover / :focus), CTUI_WM_CSS_LIVE_*:
+   * its hover (focus) coming or going can change what a rule matches --
+   * one of the rule's compounds with the pseudo-class (inside :is(),
+   * :has(), ... too) matches it; live_all: any element's can (there was
+   * no memory to say which) */
+  uint8_t *live;
+  int live_all;
 } CTUI_WM_CSS_STYLES;
+
+enum {
+  CTUI_WM_CSS_LIVE_HOVER = 1,
+  CTUI_WM_CSS_LIVE_FOCUS = 2,
+};
 
 /* the tree's computed styles from the user agent's sheet (HTML's own
  * look: display, bold, italic, ... per element), sheets (the page's, in

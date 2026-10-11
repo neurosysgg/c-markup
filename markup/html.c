@@ -904,7 +904,7 @@ static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
    * HTML's own */
   CTUI_WM_CSS_SHEET **sheets = NULL;
   int ns = ctui_wm_css_page_sheets(d, &g_media, linked, &sheets);
-  CTUI_WM_CSS_STYLES st;
+  CTUI_WM_CSS_STYLES st = {0};
   if (ns >= 0 && ctui_wm_css_cascade(d, sheets, ns, &g_media, &st) == 0) {
     h.st = &st;
     m->targets = st.targets;
@@ -917,6 +917,13 @@ static void html_dom(CTUI_WM_MARKUP *m, MU_NODE *parent, const CTUI_WM_DOM *d,
   ctui_wm_css_sheets_free(sheets, ns > 0 ? ns : 0);
   walk(&h, d, 0, span);
   if (h.st) {
+    if (d == m->dom) {
+      free(m->live);
+      m->live = st.live;
+      m->nlive = st.live ? st.n : 0;
+      m->live_all = st.live_all;
+      st.live = NULL;
+    }
     ctui_wm_css_styles_free(&st);
   }
   free(h.box);

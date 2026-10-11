@@ -1131,6 +1131,12 @@ int ctui_wm_dom_remove(CTUI_WM_DOM *d, int node) {
     if (d->target == n) {
       d->target = 0;
     }
+    if (d->hover == n) {
+      d->hover = 0;
+    }
+    if (d->focus == n) {
+      d->focus = 0;
+    }
     if (n == node) {
       break;
     }

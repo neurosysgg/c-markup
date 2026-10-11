@@ -171,6 +171,10 @@ struct CTUI_WM_MARKUP {
    * makes do something (type=button) is a control too */
   int scripted;
   int targets; /* its CSS has :target rules */
+  /* its tree's elements whose hover / focus can change what its CSS
+   * matches (css.h's CTUI_WM_CSS_STYLES.live, live_all) */
+  uint8_t *live; /* nlive of them: nodes made since can't be told */
+  int nlive, live_all;
   /* HTML: the element tree it was made from, and each node's first span
    * and the one after its last (dom_span[node * 2], [node * 2 + 1]; -1
    * for nodes not shown) */

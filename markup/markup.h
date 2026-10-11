@@ -196,6 +196,10 @@ typedef struct {
   /* the page's scripts run (web v2 set 4): it's shown as its markup says,
    * never as "an app" (CTUI_WM_MARKUP_PAGE.app) */
   int scripted;
+  /* the element under the pointer and the one with the focus (the tree
+   * the page parses into; node 0 none): :hover, :focus and :focus-within
+   * match them (dom.h's hover, focus) */
+  CTUI_WM_DOM_REF hover, focus;
 } CTUI_WM_MARKUP_STATE;
 
 /* an edit (CTUI_WM_MARKUP_EDIT_*) of node of d (the tree it's for, as
@@ -214,6 +218,11 @@ void ctui_wm_markup_state_clear(CTUI_WM_MARKUP_STATE *s);
 int ctui_wm_markup_state_target(CTUI_WM_MARKUP_STATE *s, const char *frag);
 /* m's CSS has :target rules (a new fragment restyles it) */
 int ctui_wm_markup_uses_target(const CTUI_WM_MARKUP *m);
+/* the hover (bit CTUI_WM_CSS_LIVE_HOVER) or focus (_FOCUS) moving from
+ * element was to now of m's tree (0 or -1: none) can change what m's CSS
+ * matches: 1 if so (a restyle shows it), 0 if it can't */
+int ctui_wm_markup_live_moved(const CTUI_WM_MARKUP *m, int bit, int was,
+                              int now);
 
 /* ctui_wm_markup_page() with state's edits made to its tree; with a
  * state (an empty one too) the controls are links, without (NULL, and

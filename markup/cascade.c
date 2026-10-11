@@ -68,8 +68,15 @@ typedef struct {
   const CSS_RULE *r;
   const CTUI_WM_CSS_SHEET *sh;
   uint8_t origin; /* 0 the user agent's, 1 the page's, 2 the user's */
-  uint32_t seq;   /* place across all sheets */
+  /* it needs :hover / :focus(-within): live, matched where the DOM has
+   * them; or still, never matched there -- it shows what it matches
+   * (dropdowns(): a menu that drops down, not text shoved aside under the
+   * pointer) */
+  uint8_t live, still;
+  uint32_t seq; /* place across all sheets */
 } IR;
+
+static int shows(const IR *ir);
 
 typedef struct {
   char *key; /* "#id", ".class", "tag", "*" */
@@ -190,6 +197,12 @@ static int index_rules(CX *c, CTUI_WM_CSS_SHEET *const *sheets, int nsheets) {
                                      : sh->user ? 2
                                                 : 1,
                            .seq = seq + sh->rules[r].order};
+      IR *ir = &c->ir[c->nir];
+      /* (one with nothing the terminal honours changes nothing) */
+      if (ir->r->ndecl && ctui_wm_css_complex_hover(ir->r->x)) {
+        ir->still = (uint8_t)shows(ir);
+        ir->live = !ir->still;
+      }
       b->ir[b->n++] = c->nir++;
     }
     seq += sh ? (uint32_t)sh->nrules + 1 : 0;
@@ -1085,7 +1098,8 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     BUCKET *b = bucket(c, keys[k], 0);
     for (int i = 0; b && i < b->n; i++) {
       const IR *ir = &c->ir[b->ir[i]];
-      if (!ctui_wm_css_complex_match(ir->r->x, d, e)) {
+      if (!(ir->still ? ctui_wm_css_complex_match_still(ir->r->x, d, e)
+                      : ctui_wm_css_complex_match(ir->r->x, d, e))) {
         continue;
       }
       if (nm == cap) {
@@ -1219,6 +1233,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
 
 void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st) {
   free(st->el);
+  free(st->live);
   free(st->box);
   free(st->text.s);
   free(st->grids);
@@ -1290,6 +1305,28 @@ static int shows(const IR *ir) {
     }
   }
   return 0;
+}
+
+/* the elements whose hover or focus coming or going can change what the
+ * live rules match (out->live; without memory to say, live_all: any) */
+static void lives(CX *c, CTUI_WM_CSS_STYLES *out) {
+  const CTUI_WM_DOM *d = c->d;
+  for (int i = 0; i < c->nir; i++) {
+    const IR *ir = &c->ir[i];
+    if (!ir->live) {
+      continue;
+    }
+    if (!out->live && !(out->live = calloc((size_t)d->nnodes, 1))) {
+      out->live_all = CTUI_WM_CSS_LIVE_HOVER | CTUI_WM_CSS_LIVE_FOCUS;
+      return;
+    }
+    for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
+         e = ctui_wm_dom_next(d, e, 0, 0)) {
+      if (d->nodes[e].type == CTUI_WM_DOM_ELEM) {
+        out->live[e] |= (uint8_t)ctui_wm_css_complex_live(ir->r->x, d, e);
+      }
+    }
+  }
 }
 
 /* the page's menus that drop down on hover: an element gone (or
@@ -1409,6 +1446,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     out->targets = c.ir[i].r && ctui_wm_css_complex_target(c.ir[i].r->x);
   }
   dropdowns(&c, out);
+  lives(&c, out);
   ctui_wm_css_inline_rows(d, out);
   ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - cascade: %d nodes, %d rules @ tick %d\n",
             d->nnodes, c.nir, ctui_tick_advance());

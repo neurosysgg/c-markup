@@ -137,7 +137,10 @@ void ctui_wm_markup_run_span(MU_OUT *o, const char *s, size_t n, int role,
   if (last && last->role == role && last->attr == attr && last->hue == hue &&
       last->link == link && last->ctl == (ctl & 0xff) &&
       last->ctl_id == (ctl >> 8 & 0xff) && last->bg == (ctl >> 16 & 0xff) &&
-      last->off + last->len == o->text.len - n) {
+      last->off + last->len == o->text.len - n &&
+      /* another span's (an element of its own): a run of its own, so a
+       * cell tells which one it is (hit.c) */
+      (span < 0 || last->span < 0 || last->span == span)) {
     last->len += (uint32_t)n;
     if (span >= 0) {
       last->span = span;

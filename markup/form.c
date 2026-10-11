@@ -125,6 +125,10 @@ void ctui_wm_markup_state_apply(CTUI_WM_DOM *d,
     }
   }
   d->seq = state ? state->seq : d->seq;
+  int h = state ? ctui_wm_dom_deref(d, state->hover) : -1;
+  int f = state ? ctui_wm_dom_deref(d, state->focus) : -1;
+  d->hover = h > 0 ? h : 0;
+  d->focus = f > 0 ? f : 0;
   d->target = 0;
   const char *t = state ? state->target : NULL;
   for (int pass = 0; t && pass < 2 && !d->target; pass++) {
@@ -185,6 +189,47 @@ int ctui_wm_markup_control_link(CTUI_WM_MARKUP *m, int node) {
 
 int ctui_wm_markup_uses_target(const CTUI_WM_MARKUP *m) {
   return m && m->targets;
+}
+
+/* 1 if node is e or one of its ancestors */
+static int holds(const CTUI_WM_DOM *d, int node, int e) {
+  for (; e > 0; e = d->nodes[e].parent) {
+    if (e == node) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int ctui_wm_markup_live_moved(const CTUI_WM_MARKUP *m, int bit, int was,
+                              int now) {
+  if (!m || !m->dom || (!m->live && !m->live_all) || was == now) {
+    return 0;
+  }
+  if (m->live_all & bit) {
+    return 1;
+  }
+  if (!m->live) {
+    return 0;
+  }
+  const CTUI_WM_DOM *d = m->dom;
+  int nn = m->dom->nnodes;
+  was = was < nn ? was : 0;
+  now = now < nn ? now : 0;
+  /* the elements one chain has and the other hasn't: their :hover
+   * (:focus-within) is what changed */
+  for (int k = 0; k < 2; k++) {
+    int from = k ? now : was, other = k ? was : now;
+    for (int e = from; e > 0; e = d->nodes[e].parent) {
+      if (holds(d, e, other)) {
+        break;
+      }
+      if (e >= m->nlive || (m->live[e] & bit)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
 }
 
 int ctui_wm_markup_control(const CTUI_WM_MARKUP *m, int link) {

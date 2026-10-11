@@ -124,8 +124,18 @@ int ctui_wm_css_complex_match(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
  * (otherwise never) */
 int ctui_wm_css_complex_match_hover(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
                                     int node);
+/* the same with them matching nowhere (the DOM's hover and focus left
+ * out) */
+int ctui_wm_css_complex_match_still(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+                                    int node);
 /* x needs one of them somewhere (in :is(), :not(), ... too) */
 int ctui_wm_css_complex_hover(const SEL_COMPLEX *x);
+/* which of x's compounds with :hover (CTUI_WM_CSS_LIVE_HOVER) or :focus /
+ * :focus-within (_FOCUS) node matches (inside :is(), :has(), ... too;
+ * the simple selectors needing them left out): the elements whose hover
+ * or focus coming or going can change what x matches (css.h's live) */
+int ctui_wm_css_complex_live(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+                             int node);
 /* x needs :target or :target-within somewhere */
 int ctui_wm_css_complex_target(const SEL_COMPLEX *x);
 /* x written out as a selector ("ul.nav > li:nth-child(2n+1)"), appended

@@ -56,23 +56,32 @@ enum {
   PC_OPEN,
   PC_CONTAINS,
   PC_ALWAYS,
-  PC_HOVER,         /* :hover, :focus, :focus-within: only while assumed */
+  PC_HOVER,         /* the element under the pointer and its ancestors */
+  PC_FOCUS,         /* the element with the focus */
+  PC_FOCUS_WITHIN,  /* it or one of its ancestors */
   PC_TARGET,        /* the URL's fragment's element (dom.h's target) */
   PC_TARGET_WITHIN, /* it or one of its ancestors */
 };
 
-/* what a match assumes: :hover and :focus match (the cascade looking
- * for what a page shows under the pointer); :scope's element while
- * ctui_wm_css_select() looks below it (a script's querySelectorAll), 0: a
- * sheet's, the root */
+/* what a match assumes: hover, :hover and :focus match everywhere (the
+ * cascade looking for what a page shows under the pointer); still, they
+ * match nowhere (not where the DOM's hover and focus are); :scope's
+ * element while ctui_wm_css_select() looks below it (a script's
+ * querySelectorAll), 0: a sheet's, the root */
 typedef struct {
-  int hover, scope;
+  int hover, still, scope;
+  /* the simple selectors needing :hover / :focus(-within), nested ones
+   * too, left out (pass) */
+  int loose;
 } MATCH;
 
 static int sel_match(const MATCH *mx, const CTUI_WM_CSS_SEL *sel,
                      const CTUI_WM_DOM *d, int node);
 
 static int sel_uses(const CTUI_WM_CSS_SEL *sel, int pc, int pc2);
+
+static int live_bit(int pc);
+static int live_simple(const SEL_SIMPLE *sp);
 
 /* x has pseudo-class pc or pc2 somewhere (in :is(), :not(), ... too) */
 static int uses(const SEL_COMPLEX *x, int pc, int pc2) {
@@ -98,7 +107,7 @@ static int sel_uses(const CTUI_WM_CSS_SEL *sel, int pc, int pc2) {
 }
 
 int ctui_wm_css_complex_hover(const SEL_COMPLEX *x) {
-  return uses(x, PC_HOVER, PC_HOVER);
+  return uses(x, PC_HOVER, PC_FOCUS) || uses(x, PC_FOCUS_WITHIN, PC_FOCUS);
 }
 
 int ctui_wm_css_complex_target(const SEL_COMPLEX *x) {
@@ -130,11 +139,12 @@ static const struct {
     {"defined", PC_DEFINED},
     {"open", PC_OPEN},
     {"scope", PC_SCOPE},
-    /* a pointer or a focus: what a page shows then is found by assuming
-     * them (ctui_wm_css_assume_hover()) */
+    /* a pointer or a focus: where the DOM has them (dom.h's hover and
+     * focus); what a page shows then is also found by assuming them
+     * (ctui_wm_css_complex_match_hover()) */
     {"hover", PC_HOVER},
-    {"focus", PC_HOVER},
-    {"focus-within", PC_HOVER},
+    {"focus", PC_FOCUS},
+    {"focus-within", PC_FOCUS_WITHIN},
     /* what needs a pointer, a focus, a history or a script */
     {"active", PC_NEVER},
     {"focus-visible", PC_NEVER},
@@ -204,7 +214,7 @@ static const char *pc_name(int pc) {
       return funcs[i].name;
     }
   }
-  return pc == PC_HOVER ? "hover" : "never";
+  return "never";
 }
 
 static void simple_text(const SEL_SIMPLE *sp, CTUI_BUF *b) {
@@ -1014,7 +1024,19 @@ static int pseudo_match(const MATCH *mx, const SEL_SIMPLE *s,
   case PC_NEVER:
     return 0;
   case PC_HOVER:
-    return mx->hover;
+  case PC_FOCUS_WITHIN:
+    if (mx->hover || mx->still) {
+      return mx->hover;
+    }
+    for (int e = s->pc == PC_HOVER ? d->hover : d->focus; e > 0;
+         e = d->nodes[e].parent) {
+      if (e == node) {
+        return 1;
+      }
+    }
+    return 0;
+  case PC_FOCUS:
+    return mx->hover || (!mx->still && d->focus > 0 && node == d->focus);
   case PC_TARGET:
     return d->target > 0 && node == d->target;
   case PC_TARGET_WITHIN:
@@ -1133,6 +1155,9 @@ static int compound_match(const MATCH *mx, const SEL_COMPOUND *c,
   for (int i = 0; i < c->ns; i++) {
     const SEL_SIMPLE *s = &c->s[i];
     int ok;
+    if (mx->loose && live_simple(s)) {
+      continue;
+    }
     switch (s->kind) {
     case SEL_ID: {
       const char *id = ctui_wm_dom_attr(d, node, "id");
@@ -1232,6 +1257,60 @@ int ctui_wm_css_complex_match(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
 int ctui_wm_css_complex_match_hover(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
                                     int node) {
   return complex_match(&(MATCH){.hover = 1}, x, d, node);
+}
+
+int ctui_wm_css_complex_match_still(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+                                    int node) {
+  return complex_match(&(MATCH){.still = 1}, x, d, node);
+}
+
+/* the CTUI_WM_CSS_LIVE_* bit for pc, 0 for any other */
+static int live_bit(int pc) {
+  return pc == PC_HOVER                            ? CTUI_WM_CSS_LIVE_HOVER
+         : pc == PC_FOCUS || pc == PC_FOCUS_WITHIN ? CTUI_WM_CSS_LIVE_FOCUS
+                                                   : 0;
+}
+
+/* a simple selector needing :hover / :focus(-within), itself or inside */
+static int live_simple(const SEL_SIMPLE *sp) {
+  return sp->kind == SEL_PSEUDO &&
+         (live_bit(sp->pc) ||
+          (sp->sub && (sel_uses(sp->sub, PC_HOVER, PC_FOCUS) ||
+                       sel_uses(sp->sub, PC_FOCUS_WITHIN, PC_FOCUS))));
+}
+
+/* the element whose :hover a selector asks about is one its compound
+ * holding the :hover matches -- at any depth: ".menu:hover .x"'s .menu,
+ * "a:not(:hover)"'s a, ":has(> li:hover)"'s li. Matched without the
+ * simple selectors needing them (loose): what's told is more, never
+ * less, than what can change. outer: the compound x's subject is the
+ * element of too (x inside its :is(), :not(), ...), NULL none */
+static int live_at(const SEL_COMPLEX *x, const SEL_COMPOUND *outer,
+                   const CTUI_WM_DOM *d, int node) {
+  const MATCH loose = {.loose = 1};
+  int bits = 0;
+  for (int c = 0; c < x->nc; c++) {
+    const SEL_COMPOUND *cc = &x->c[c];
+    int want = 0;
+    for (int k = 0; k < cc->ns; k++) {
+      const SEL_SIMPLE *sp = &cc->s[k];
+      want |= sp->kind == SEL_PSEUDO ? live_bit(sp->pc) : 0;
+      /* :has()'s are other elements than this compound's */
+      for (int i = 0; sp->sub && i < sp->sub->n; i++) {
+        bits |= live_at(&sp->sub->x[i], sp->pc == PC_HAS ? NULL : cc, d, node);
+      }
+    }
+    if ((want & ~bits) && compound_match(&loose, cc, d, node) &&
+        (c > 0 || !outer || compound_match(&loose, outer, d, node))) {
+      bits |= want;
+    }
+  }
+  return bits;
+}
+
+int ctui_wm_css_complex_live(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+                             int node) {
+  return live_at(x, NULL, d, node);
 }
 
 static int sel_match(const MATCH *mx, const CTUI_WM_CSS_SEL *sel,

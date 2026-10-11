@@ -533,6 +533,21 @@ static void test_select(void) {
   SEL("p:contains()", "!a word or a string expected at 12");
   SEL("a:hover", "");
   SEL("a:hover, #p1", "p1");
+  /* where the tree has them (dom.h's hover and focus: the state's) */
+  for (int e = 1; e < g_d->nnodes; e++) {
+    const char *id = ctui_wm_dom_attr(g_d, e, "id");
+    g_d->hover = id && !strcmp(id, "p2") ? e : g_d->hover;
+    g_d->focus = id && !strcmp(id, "i1") ? e : g_d->focus;
+  }
+  SEL("p:hover", "p2");
+  SEL(":hover", "html body d1 p2");
+  SEL("div:has(p:hover) > h2", "h1");
+  SEL(":not(:hover)", "h1 p1 a1 d2 p3 s1 i1 p4 u l1 l2 l3 l4 l5 a2");
+  SEL(":focus", "i1");
+  SEL(":focus-within", "html body d2 i1");
+  SEL("div:focus-within", "d2");
+  g_d->hover = g_d->focus = 0;
+  SEL(":hover, :focus, :focus-within", "");
   SEL("p::before", "p1 p2 p3 p4");
   SEL("p:after", "p1 p2 p3 p4");
   SEL("html body div p", "p1 p2 p3 p4");
@@ -1438,6 +1453,67 @@ static void test_dropdowns(void) {
   CTUI_TEST_ASSERT(!sel("li:hover") || !strcmp(sel("li:hover"), ""),
                    "a selector query: :hover matches nothing ('%s')",
                    sel("li:hover"));
+  /* the pointer on the menu's item: its list shows no more than without
+   * (a drop-down still, not text pushed aside); a:hover's colour does */
+  for (int e = 1; e < g_d->nnodes; e++) {
+    if (!strcmp(ctui_wm_dom_name(g_d, e), "a")) {
+      g_d->hover = e;
+      break;
+    }
+  }
+  const char *sheet = css;
+  CTUI_WM_CSS_MEDIA md = {.width = 640, .height = 400};
+  CTUI_WM_CSS_SHEET *sh = ctui_wm_css_sheet_parse(sheet, strlen(sheet), &md);
+  ctui_wm_css_styles_free(&g_st);
+  ctui_wm_css_cascade(g_d, &sh, 1, &md, &g_st);
+  ctui_wm_css_sheet_free(sh);
+  int a = g_d->hover, ml = -1;
+  for (int e = 1; e < g_d->nnodes; e++) {
+    const char *id = ctui_wm_dom_attr(g_d, e, "id");
+    ml = id && !strcmp(id, "m") ? e : ml;
+  }
+  CTUI_TEST_ASSERT(a > 0 && ml > 0 && g_st.el[a].color == 0xff0000,
+                   "hovered: a:hover's colour is the link's (%06x)",
+                   a > 0 ? g_st.el[a].color : 0);
+  CTUI_TEST_ASSERT(ml > 0 && g_st.el[ml].gone && g_st.el[ml].dropdown,
+                   "hovered: li:hover > ul still a drop-down");
+  /* what the pointer coming or going can change: the links (a:hover),
+   * the items (li:hover; the rule that shows stays still, so not those),
+   * p (p:focus-within) */
+  CTUI_TEST_ASSERT(g_st.live && (g_st.live[a] & CTUI_WM_CSS_LIVE_HOVER) &&
+                       !(g_st.live[ml] & CTUI_WM_CSS_LIVE_HOVER) &&
+                       !g_st.live_all,
+                   "live: the links, not the list");
+  int v = -1;
+  for (int e = 1; e < g_d->nnodes; e++) {
+    const char *id = ctui_wm_dom_attr(g_d, e, "id");
+    v = id && !strcmp(id, "v") ? e : v;
+  }
+  CTUI_TEST_ASSERT(v > 0 && !(g_st.live[v] & CTUI_WM_CSS_LIVE_FOCUS),
+                   "p:focus-within shows: still, not live");
+  g_d->hover = 0;
+  /* nested: the element the :hover is of -- :not()'s its compound's,
+   * :has()'s the one inside; a rule of nothing honoured: none */
+  styled("<ul id=u><li id=i><a id=a href=#>x</a></ul><p id=p>t</p>",
+         "a:not(:hover) {color: red} ul:has(> li:hover) {color: blue} "
+         "p:focus {zoom: 2}",
+         640, "#u");
+  int ids[4] = {0};
+  static const char *const names[] = {"u", "i", "a", "p"};
+  for (int e = 1; e < g_d->nnodes; e++) {
+    const char *id = ctui_wm_dom_attr(g_d, e, "id");
+    for (int k = 0; id && k < 4; k++) {
+      ids[k] = !strcmp(id, names[k]) ? e : ids[k];
+    }
+  }
+  CTUI_TEST_ASSERT(
+      g_st.live && g_st.live[ids[2]] == CTUI_WM_CSS_LIVE_HOVER &&
+          g_st.live[ids[1]] == CTUI_WM_CSS_LIVE_HOVER && !g_st.live[ids[0]] &&
+          !g_st.live[ids[3]],
+      "live: a (:not), li (:has), not ul, not p (zoom isn't "
+      "honoured): %d %d %d %d",
+      g_st.live ? g_st.live[ids[0]] : -1, g_st.live ? g_st.live[ids[1]] : -1,
+      g_st.live ? g_st.live[ids[2]] : -1, g_st.live ? g_st.live[ids[3]] : -1);
   const char *nested = "<ul class=nav><li><a href=#>M</a><ul><li><a>x</a>"
                        "<ul id=deep><li>y</ul></ul></ul>";
   CTUI_TEST_ASSERT(!styled(nested, css, 640, "#deep")->dropdown,
