@@ -137,7 +137,35 @@ static BUCKET *bucket(CX *c, const char *key, int make) {
   }
 }
 
-/* the rightmost compound's most telling part */
+/* an attribute value's keys in the index (the filter lists' hiding:
+ * hundreds of a[href^="https://ad.example/"]): "@NAME:" and the scheme
+ * and host when v names them whole (a '/' after the host), "@NAME^" and
+ * its first VALUE_KEY bytes when it's that long. A value starting with
+ * another has the same keys as far as the other's go, so a rule keyed by
+ * its [NAME^=v] or [NAME=v] is found from each element it can match.
+ * How many keys (0-2) into k1, k2 */
+#define VALUE_KEY 16
+#define ATTR_KEYS 96 /* an element's attributes' keys looked up, at most */
+static int value_keys(const char *name, const char *v, char *k1, char *k2,
+                      size_t cap) {
+  int n = 0;
+  const char *h = !strncmp(v, "https://", 8)  ? v + 8
+                  : !strncmp(v, "http://", 7) ? v + 7
+                                              : NULL;
+  const char *sl = h ? strchr(h, '/') : NULL;
+  if (sl && sl > h &&
+      snprintf(k1, cap, "@%s:%.*s", name, (int)(sl - v), v) < (int)cap) {
+    n++;
+  }
+  if (strlen(v) >= VALUE_KEY &&
+      snprintf(n ? k2 : k1, cap, "@%s^%.*s", name, VALUE_KEY, v) < (int)cap) {
+    n++;
+  }
+  return n;
+}
+
+/* the rightmost compound's most telling part: an id, a class, an
+ * attribute's value, a tag, an attribute's name, or none ("*") */
 static void key_of(const SEL_COMPLEX *x, char *key, size_t cap) {
   const SEL_COMPOUND *c = &x->c[0];
   for (int i = 0; i < c->ns; i++) {
@@ -152,7 +180,27 @@ static void key_of(const SEL_COMPLEX *x, char *key, size_t cap) {
       return;
     }
   }
-  snprintf(key, cap, "%s", c->tag ? c->tag : "*");
+  const SEL_SIMPLE *attr = NULL;
+  for (int i = 0; i < c->ns; i++) {
+    const SEL_SIMPLE *s = &c->s[i];
+    if (s->kind != SEL_ATTR) {
+      continue;
+    }
+    char k2[256];
+    /* the narrower of its keys: the host's when it names one */
+    if ((s->op == SEL_OP_PREFIX || s->op == SEL_OP_EQ) && !s->icase &&
+        s->value && value_keys(s->name, s->value, key, k2, cap)) {
+      return;
+    }
+    attr = attr ? attr : s;
+  }
+  if (c->tag) {
+    snprintf(key, cap, "%s", c->tag);
+  } else if (attr) {
+    snprintf(key, cap, "[%s", attr->name);
+  } else {
+    snprintf(key, cap, "*");
+  }
 }
 
 static int index_rules(CX *c, CTUI_WM_CSS_SHEET *const *sheets, int nsheets) {
@@ -1056,7 +1104,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
   MATCH *mt = stack;
   int nm = 0, cap = 256;
   char key[300];
-  const char *keys[64];
+  const char *keys[64 + ATTR_KEYS];
   int nkeys = 0;
   const char *id = ctui_wm_dom_attr(d, e, "id");
   char idkey[300];
@@ -1094,6 +1142,21 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
   snprintf(key, sizeof key, "%s", ctui_wm_dom_name(d, e));
   keys[nkeys++] = key;
   keys[nkeys++] = "*";
+  /* its attributes': their names, their values' (value_keys()) */
+  char akeys[ATTR_KEYS][300];
+  int nak = 0;
+  const CTUI_WM_DOM_NODE *nd = &d->nodes[e];
+  for (uint32_t a = nd->attr; a < nd->attr + nd->nattr && nak + 3 <= ATTR_KEYS;
+       a++) {
+    const char *an = d->pool.s + d->attrs[a].name;
+    const char *av = d->pool.s + d->attrs[a].value;
+    snprintf(akeys[nak], sizeof akeys[nak], "[%s", an);
+    keys[nkeys++] = akeys[nak++];
+    int nv = value_keys(an, av, akeys[nak], akeys[nak + 1], sizeof akeys[nak]);
+    for (int v = 0; v < nv; v++) {
+      keys[nkeys++] = akeys[nak++];
+    }
+  }
   for (int k = 0; k < nkeys; k++) {
     BUCKET *b = bucket(c, keys[k], 0);
     for (int i = 0; b && i < b->n; i++) {

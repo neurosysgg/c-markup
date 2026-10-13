@@ -767,6 +767,50 @@ static void test_import(void) {
   }
 }
 
+/* rules found by their attributes' values (cascade.c's value_keys():
+ * the filter lists' hundreds of a[href^=...]) match as the plain way */
+static void test_value_keys(void) {
+  static const struct {
+    const char *href, *css;
+    int gone;
+  } C[] = {
+      {"https://ad.example/x?1",
+       "a[href^='https://ad.example/'] {display:none}", 1},
+      {"https://ad.example.org/x",
+       "a[href^='https://ad.example/'] {display:none}", 0},
+      {"https://ad.example/xyz",
+       "a[href^='https://ad.example/x'] {display:none}", 1},
+      {"https://seduced.community/",
+       "a[href^='https://seduced.com'] {display:none}", 1},
+      {"https://seduced.co/", "a[href^='https://seduced.com'] {display:none}",
+       0},
+      {"https://h.example/p", "a[href='https://h.example/p'] {display:none}",
+       1},
+      {"https://h.example/p/q", "a[href='https://h.example/p'] {display:none}",
+       0},
+      {"HTTPS://AD.EXAMPLE/x",
+       "a[href^='https://ad.example/' i] {display:none}", 1},
+      {"https://ad.example/x", "[href^='https://ad.example/'] {display:none}",
+       1},
+      {"/go.php?a_aid=1", "a[href*='/go.php?a_aid='] {display:none}", 1},
+      {"/x", "[data-x] {display:none}", 0},
+      {"https://ad.example/x",
+       "a[href^='https://ad.example/'][rel] {display:none}", 0},
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    char html[256];
+    snprintf(html, sizeof html, "<p><a href=\"%s\">x</a></p>", C[i].href);
+    const CTUI_WM_CSS_STYLE *s = styled(html, C[i].css, 640, "a");
+    CTUI_TEST_ASSERT(s && (s->display == CTUI_WM_CSS_NONE) == C[i].gone,
+                     "an attribute's value as the index's key: %s on %s",
+                     C[i].css, C[i].href);
+  }
+  const CTUI_WM_CSS_STYLE *s = styled("<p><span data-x=1>a</span></p>",
+                                      "[data-x] {display:none}", 640, "span");
+  CTUI_TEST_ASSERT(s && s->display == CTUI_WM_CSS_NONE,
+                   "an attribute's name as the key: [data-x]");
+}
+
 static void test_cascade(void) {
   const CTUI_WM_CSS_STYLE *s;
   s = styled("<p>x<b>y</b></p><script>z</script>", "", 640, "b");
@@ -1977,6 +2021,7 @@ int main(void) {
   test_sheet();
   test_import();
   test_cascade();
+  test_value_keys();
   test_color();
   test_counters();
   test_box();
