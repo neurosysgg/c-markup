@@ -558,4 +558,10 @@ int ctui_wm_markup_link_node(const CTUI_WM_MARKUP *m,
  * (restyle()); unlike a state's edits it isn't made again by a parse. */
 CTUI_WM_DOM *ctui_wm_markup_dom_edit(CTUI_WM_MARKUP *m);
 
+/* an entity at s ("&amp;", "&#233;", "&nbsp;", "&#x1F600;"): the bytes
+ * it takes, its UTF-8 in out (NUL-terminated); 0 if s isn't one. HTML's
+ * names, the ones pages use -- also what the XML from the net (feeds,
+ * OPML, OpenSearch) is read with: ctui's json/xml.h's entity hook. */
+size_t ctui_wm_markup_entity(const char *s, size_t n, char out[8]);
+
 #endif

@@ -229,10 +229,6 @@ void ctui_wm_markup_anchor(CTUI_WM_MARKUP *m, const char *s, size_t n);
  * case, spaces to '-', punctuation dropped, "-1", "-2" after repeats */
 void ctui_wm_markup_slug(CTUI_WM_MARKUP *m, int sp);
 
-/* an entity at s ("&amp;", "&#233;", "&#x1F600;"): the bytes it takes,
- * its UTF-8 in out (NUL-terminated); 0 if s isn't one */
-size_t ctui_wm_markup_entity(const char *s, size_t n, char out[8]);
-
 /* an HTML tag (or comment, doctype, ...) at s */
 typedef struct {
   char name[12]; /* lower case; "" for a comment/doctype/unknown */
