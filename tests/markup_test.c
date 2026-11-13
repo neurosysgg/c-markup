@@ -652,6 +652,32 @@ static int bar_hook(CTUI_WIDGET *self, CTUI_COMPOSITOR *comp, int row, int col,
   return 1;
 }
 
+/* CSS's decoration styles and colours onto the cells */
+static void test_view_decoration(void) {
+  CTUI_COMPOSITOR *comp = ctui_compositor_create(2, 20);
+  CTUI_WM_MARKUP_VIEW v = {0};
+  CTUI_WIDGET w =
+      ctui_widget_make(0, 0, 20, 2, &v, ctui_wm_markup_view_render, NULL);
+  ctui_widget_init(&w, comp);
+  const char *s = "<p><span style='text-decoration: underline wavy red'>w"
+                  "</span> <span style='text-decoration: underline "
+                  "double'>d</span></p>";
+  ctui_wm_markup_view_set(&v, ctui_wm_markup_html(s, strlen(s)));
+  ctui_compositor_clear(comp);
+  ctui_wm_markup_view_render(&w, comp);
+  const CTUI_CELL *a = &comp->cells[0], *b = &comp->cells[2];
+  CTUI_TEST_ASSERT(a->ch == 'w' && a->attr == CTUI_ATTR_UL(CTUI_UL_CURLY) &&
+                       a->ul_mode != 0,
+                   "wavy red: a curly underline in a colour of its own "
+                   "(attr %x, mode %d)",
+                   a->attr, a->ul_mode);
+  CTUI_TEST_ASSERT(b->ch == 'd' && b->attr == CTUI_ATTR_UL(CTUI_UL_DOUBLE) &&
+                       b->ul_mode == 0,
+                   "double in the text's colour");
+  ctui_wm_markup_view_set(&v, NULL);
+  ctui_compositor_free(comp);
+}
+
 static void test_view(void) {
   CTUI_COMPOSITOR *comp = ctui_compositor_create(4, 20);
   CTUI_WM_MARKUP_VIEW v = {0};
@@ -3261,6 +3287,7 @@ int main(void) {
   test_n4();
   test_github_bits();
   test_fuzzed();
+  test_view_decoration();
   test_view();
   test_colours();
   test_source();

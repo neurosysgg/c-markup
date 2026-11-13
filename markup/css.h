@@ -140,8 +140,16 @@ enum {
 };
 
 /* text-decoration: blink, in CTUI_WM_CSS_STYLE.attr beside CTUI_ATTR_*
- * (bits ctui doesn't use) */
+ * (a bit ctui doesn't use in this byte) */
 #define CTUI_WM_CSS_ATTR_BLINK 0x80
+/* the underline's style (text-decoration-style: CTUI_UL_*) and the hue
+ * of its colour (text-decoration-color: CTUI_WM_CSS_HUE_*, 0 the text's)
+ * in attr's high byte */
+#define CTUI_WM_CSS_UL_SHIFT 8
+#define CTUI_WM_CSS_UL_HUE_SHIFT 11
+#define CTUI_WM_CSS_UL_STYLE(a) (((unsigned)(a) >> CTUI_WM_CSS_UL_SHIFT) & 7u)
+#define CTUI_WM_CSS_UL_HUE(a)                                                  \
+  (((unsigned)(a) >> CTUI_WM_CSS_UL_HUE_SHIFT) & 15u)
 
 typedef struct {
   uint8_t display; /* CTUI_WM_CSS_* above */
@@ -160,9 +168,10 @@ typedef struct {
   uint8_t ws;        /* white-space (inherited) */
   uint8_t transform; /* text-transform (inherited) */
   uint8_t list;      /* list-style-type (inherited) */
-  uint8_t attr;      /* CTUI_ATTR_* from font-weight, -style, -size,
+  uint16_t attr;     /* CTUI_ATTR_* from font-weight, -style, -size,
                       * text-decoration (inherited), and
-                      * CTUI_WM_CSS_ATTR_BLINK */
+                      * CTUI_WM_CSS_ATTR_BLINK; the underline's style and
+                      * hue above (CTUI_WM_CSS_UL_*) */
   uint8_t mono;      /* font-family ends in monospace (inherited) */
   uint8_t align;     /* text-align: CTUI_WM_CSS_ALIGN_* (inherited) */
   float size;        /* font-size in px (inherited; the root's 16); text
@@ -188,6 +197,9 @@ typedef struct {
   uint8_t marker_none;
   uint8_t marker_hue;
   uint32_t marker_rgb;
+  /* text-decoration-color (0x1000000 | 0xRRGGBB, 0 unsaid: the text's;
+   * inherited with the decoration) */
+  uint32_t deco_rgb;
 } CTUI_WM_CSS_STYLE;
 
 /* a background as the look can paint it (where controls are drawn, n4):

@@ -385,7 +385,8 @@ enum {
 typedef struct {
   uint32_t off, len; /* bytes of the lines' text */
   uint8_t role;      /* CTUI_WM_MARKUP_* */
-  uint8_t attr;      /* CTUI_ATTR_*, CTUI_WM_MARKUP_ATTR_BLINK */
+  uint16_t attr;     /* CTUI_ATTR_*, CTUI_WM_MARKUP_ATTR_BLINK; the underline's
+                      * style and hue above (css.h's CTUI_WM_CSS_UL_*) */
   /* what the page's CSS colour says (CTUI_WM_CSS_HUE_*, 0 none): the
    * view draws text and code in its role's colour (HUE_DIM: DIM's) */
   uint8_t hue;

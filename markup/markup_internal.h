@@ -113,7 +113,8 @@ struct MU_NODE {
 
 typedef struct {
   uint32_t off, len; /* in the document's text */
-  uint8_t role, attr;
+  uint8_t role;
+  uint16_t attr;       /* CTUI_ATTR_*, blink, the underline's (css.h's UL_*) */
   int16_t link;        /* -1 none */
   uint8_t brk;         /* a hard line break (no text) */
   uint8_t hue;         /* CTUI_WM_CSS_HUE_* (html.c's) */

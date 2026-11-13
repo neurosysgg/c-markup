@@ -37,6 +37,7 @@ static const char UA[] =
     "b, strong, th, h1, h2, h3, h4, h5, h6, dt, summary {font-weight: bold}"
     "i, em, cite, var, dfn, address {font-style: italic}"
     "u, ins {text-decoration: underline}"
+    "abbr[title], acronym[title] {text-decoration: underline dotted}"
     "s, strike, del {text-decoration: line-through}"
     "blink {text-decoration: blink}"
     "small, sub, sup {font-size: smaller}"
@@ -415,6 +416,26 @@ static int display_of(const char *v, int parent, uint8_t *atomic) {
   return outer >= 0 ? outer : parent;
 }
 
+/* a text-decoration-style word as ctui's underline style (CTUI_UL_*):
+ * 1 when it is one */
+static int deco_style(const char *w, unsigned *style) {
+  static const struct {
+    const char *name;
+    unsigned style;
+  } k[] = {{"solid", CTUI_UL_SINGLE},
+           {"double", CTUI_UL_DOUBLE},
+           {"wavy", CTUI_UL_CURLY},
+           {"dotted", CTUI_UL_DOTTED},
+           {"dashed", CTUI_UL_DASHED}};
+  for (size_t i = 0; i < sizeof k / sizeof *k; i++) {
+    if (!strcasecmp(w, k[i].name)) {
+      *style = k[i].style;
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static float font_size(const char *v, float parent,
                        const CTUI_WM_CSS_MEDIA *m) {
   static const struct {
@@ -474,7 +495,8 @@ static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
   static const int longhands[][10] = {
       {P_LIST_STYLE, P_LIST_STYLE_TYPE, -1},
       {P_FONT, P_FONT_WEIGHT, P_FONT_STYLE, P_FONT_SIZE, P_FONT_FAMILY, -1},
-      {P_TEXT_DECORATION, P_TEXT_DECORATION_LINE, -1},
+      {P_TEXT_DECORATION, P_TEXT_DECORATION_LINE, P_TEXT_DECORATION_STYLE,
+       P_TEXT_DECORATION_COLOR, -1},
       {P_BACKGROUND, P_BACKGROUND_COLOR, P_BACKGROUND_IMAGE, -1},
       {P_PADDING, P_PADDING_TOP, P_PADDING_RIGHT, P_PADDING_BOTTOM,
        P_PADDING_LEFT, P_PADDING_INLINE, P_PADDING_INLINE_START,
@@ -640,6 +662,7 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   int under = (st->attr & CTUI_ATTR_UNDERLINE) != 0;
   int strike = (st->attr & CTUI_ATTR_STRIKE) != 0;
   int blink = (st->attr & CTUI_WM_CSS_ATTR_BLINK) != 0;
+  unsigned ul_style = CTUI_WM_CSS_UL_STYLE(st->attr);
   if (v[P_FONT]) {
     CSS_LEX lx = {.s = v[P_FONT], .n = strlen(v[P_FONT])};
     CSS_TOK t;
@@ -704,6 +727,12 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   }
   const char *deco = v[P_TEXT_DECORATION_LINE] ? v[P_TEXT_DECORATION_LINE]
                                                : v[P_TEXT_DECORATION];
+  if (deco && deco == v[P_TEXT_DECORATION]) {
+    /* the shorthand sets its style and colour too: solid, the text's,
+     * unless it says */
+    ul_style = CTUI_UL_SINGLE;
+    st->deco_rgb = 0;
+  }
   if (deco) {
     CSS_LEX lx = {.s = deco, .n = strlen(deco)};
     CSS_TOK t;
@@ -713,6 +742,10 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
       }
       if (!strcasecmp(t.v, "none") || !strcasecmp(t.v, "initial")) {
         under = strike = blink = 0;
+        ul_style = CTUI_UL_SINGLE;
+        st->deco_rgb = 0;
+      } else if (deco_style(t.v, &ul_style)) {
+        /* the shorthand's style (underline wavy) */
       } else if (!strcasecmp(t.v, "blink")) {
         blink = 1;
       } else if (!strcasecmp(t.v, "underline")) {
@@ -721,6 +754,26 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
         strike = 1;
       }
     }
+  }
+  /* the decoration's style and colour: the shorthand's (underline wavy
+   * red), the longhands over it */
+  uint32_t drgb;
+  int dalpha;
+  if (v[P_TEXT_DECORATION] && !v[P_TEXT_DECORATION_LINE] &&
+      ctui_wm_css_color(v[P_TEXT_DECORATION], 1, parent->color, m->dark, &drgb,
+                        &dalpha)) {
+    st->deco_rgb = 0x1000000u | (drgb & 0xffffffu);
+  }
+  if (v[P_TEXT_DECORATION_STYLE]) {
+    CSS_TOK t;
+    first(v[P_TEXT_DECORATION_STYLE], &t);
+    deco_style(t.v, &ul_style);
+  }
+  if (v[P_TEXT_DECORATION_COLOR]) {
+    st->deco_rgb = ctui_wm_css_color(v[P_TEXT_DECORATION_COLOR], 0,
+                                     parent->color, m->dark, &drgb, &dalpha)
+                       ? 0x1000000u | (drgb & 0xffffffu)
+                       : 0;
   }
   /* the paper first (a translucent one over its parent's), then the ink
    * on it; the longhand over the shorthand */
@@ -741,13 +794,14 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   }
   float base = c->base > 0 ? c->base : 16;
   st->attr =
-      (uint8_t)((*bold || st->size >= base * 1.25f ? CTUI_ATTR_BOLD : 0) |
-                (italic ? CTUI_ATTR_ITALIC : 0) |
-                (under ? CTUI_ATTR_UNDERLINE : 0) |
-                (strike ? CTUI_ATTR_STRIKE : 0) |
-                (blink ? CTUI_WM_CSS_ATTR_BLINK : 0) |
-                (st->size < base * 0.85f && st->size > 0.5f ? CTUI_ATTR_DIM
-                                                            : 0));
+      (uint16_t)((*bold || st->size >= base * 1.25f ? CTUI_ATTR_BOLD : 0) |
+                 (italic ? CTUI_ATTR_ITALIC : 0) |
+                 (under ? CTUI_ATTR_UNDERLINE : 0) |
+                 (strike ? CTUI_ATTR_STRIKE : 0) |
+                 (blink ? CTUI_WM_CSS_ATTR_BLINK : 0) |
+                 (st->size < base * 0.85f && st->size > 0.5f ? CTUI_ATTR_DIM
+                                                             : 0) |
+                 ul_style << CTUI_WM_CSS_UL_SHIFT);
   if (v[P_TEXT_ALIGN]) {
     CSS_TOK t;
     first(v[P_TEXT_ALIGN], &t);
@@ -992,6 +1046,13 @@ static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
   for (int e = 0; e < d->nnodes; e++) {
     CTUI_WM_CSS_STYLE *st = &out->el[e];
     st->hue = (uint8_t)ctui_wm_css_hue(st->color, st->bg, page);
+    /* the decoration's own colour as a hue too (0: the text's) */
+    unsigned dh =
+        st->deco_rgb
+            ? (unsigned)ctui_wm_css_hue(st->deco_rgb & 0xffffffu, st->bg, page)
+            : 0;
+    st->attr = (uint16_t)((st->attr & ~(15u << CTUI_WM_CSS_UL_HUE_SHIFT)) |
+                          (dh & 15u) << CTUI_WM_CSS_UL_HUE_SHIFT);
     st->marker_hue =
         st->marker_rgb
             ? (uint8_t)ctui_wm_css_hue(st->marker_rgb & 0xffffffu, st->bg, page)
@@ -1651,7 +1712,14 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   say(out, "  font: %.4gpx%s%s%s%s%s%s\n", (double)e->size,
       e->attr & CTUI_ATTR_BOLD ? " bold" : "",
       e->attr & CTUI_ATTR_ITALIC ? " italic" : "",
-      e->attr & CTUI_ATTR_UNDERLINE ? " underline" : "",
+      e->attr & CTUI_ATTR_UNDERLINE
+          ? (const char *[]){" underline", " underline double",
+                             " underline wavy", " underline dotted",
+                             " underline dashed",
+                             " underline"}[CTUI_WM_CSS_UL_STYLE(e->attr) < 5
+                                               ? CTUI_WM_CSS_UL_STYLE(e->attr)
+                                               : 5]
+          : "",
       e->attr & CTUI_ATTR_STRIKE ? " line-through" : "",
       e->attr & CTUI_WM_CSS_ATTR_BLINK ? " blink" : "",
       e->mono ? " monospace" : "");

@@ -1030,6 +1030,33 @@ static void test_cascade(void) {
              "p { text-decoration: underline } i { text-decoration: none }",
              640, "i");
   CTUI_TEST_ASSERT(!(s->attr & CTUI_ATTR_UNDERLINE), "decoration off again");
+  s = styled(page, "p { text-decoration: underline wavy red }", 640, "i");
+  CTUI_TEST_ASSERT((s->attr & CTUI_ATTR_UNDERLINE) &&
+                       CTUI_WM_CSS_UL_STYLE(s->attr) == CTUI_UL_CURLY &&
+                       CTUI_WM_CSS_UL_HUE(s->attr) == CTUI_WM_CSS_HUE_RED,
+                   "the shorthand's style and colour, inherited (style %u, "
+                   "hue %u)",
+                   CTUI_WM_CSS_UL_STYLE(s->attr), CTUI_WM_CSS_UL_HUE(s->attr));
+  s = styled(page,
+             "p { text-decoration-line: underline; text-decoration-style: "
+             "dashed; text-decoration-color: #0000ff }",
+             640, "p");
+  CTUI_TEST_ASSERT((s->attr & CTUI_ATTR_UNDERLINE) &&
+                       CTUI_WM_CSS_UL_STYLE(s->attr) == CTUI_UL_DASHED &&
+                       CTUI_WM_CSS_UL_HUE(s->attr) == CTUI_WM_CSS_HUE_BLUE,
+                   "the longhands: dashed, blue");
+  s = styled(page,
+             "p { text-decoration: underline dotted green } i { "
+             "text-decoration: none; text-decoration: underline }",
+             640, "i");
+  CTUI_TEST_ASSERT((s->attr & CTUI_ATTR_UNDERLINE) &&
+                       CTUI_WM_CSS_UL_STYLE(s->attr) == CTUI_UL_SINGLE &&
+                       CTUI_WM_CSS_UL_HUE(s->attr) == 0,
+                   "none drops the style and colour it inherited");
+  s = styled("<p><abbr title=x>HTML</abbr></p>", "", 640, "abbr");
+  CTUI_TEST_ASSERT((s->attr & CTUI_ATTR_UNDERLINE) &&
+                       CTUI_WM_CSS_UL_STYLE(s->attr) == CTUI_UL_DOTTED,
+                   "abbr with a title: dotted, as browsers draw it");
   s = styled(page, "p { font-weight: bold } i { font-weight: inherit }", 640,
              "i");
   CTUI_TEST_ASSERT(s->attr & CTUI_ATTR_BOLD, "inherit");
