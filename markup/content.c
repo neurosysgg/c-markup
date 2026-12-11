@@ -3,7 +3,8 @@
 
 #include "markup/css_internal.h"
 
-#include "ctui.h"
+#include "core/utf8.h"
+#include "json/buf.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -19,7 +20,7 @@
  * the instances in scope form a stack along the path to the root. */
 
 /* is a an ancestor of e (or e)? */
-static int covers(const CTUI_WM_DOM *d, int a, int e) {
+static int covers(const CMARKUP_DOM *d, int a, int e) {
   for (; e >= 0; e = d->nodes[e].parent) {
     if (e == a) {
       return 1;
@@ -28,7 +29,7 @@ static int covers(const CTUI_WM_DOM *d, int a, int e) {
   return 0;
 }
 
-void ctui_wm_css_counters_enter(CSS_COUNTERS *k, const CTUI_WM_DOM *d, int e) {
+void cmarkup_css_counters_enter(CSS_COUNTERS *k, const CMARKUP_DOM *d, int e) {
   while (k->n > 0 && !covers(d, k->c[k->n - 1].scope, d->nodes[e].parent)) {
     k->n--;
   }
@@ -76,8 +77,8 @@ static void apply(CSS_COUNTERS *k, int what, const char *v, int scope) {
   CSS_LEX lx = {.s = v, .n = strlen(v)};
   CSS_TOK t, num;
   for (;;) {
-    ctui_wm_css_skip_ws(&lx);
-    if (ctui_wm_css_lex(&lx, &t) == CSS_EOF) {
+    cmarkup_css_skip_ws(&lx);
+    if (cmarkup_css_lex(&lx, &t) == CSS_EOF) {
       return;
     }
     if (t.type != CSS_IDENT || !strcasecmp(t.v, "none") ||
@@ -86,9 +87,9 @@ static void apply(CSS_COUNTERS *k, int what, const char *v, int scope) {
       continue; /* list-item: the lists number themselves */
     }
     long by = what == 1 ? 1 : 0;
-    ctui_wm_css_skip_ws(&lx);
-    if (ctui_wm_css_peek(&lx, &num) == CSS_NUMBER && num.integer) {
-      ctui_wm_css_lex(&lx, &num);
+    cmarkup_css_skip_ws(&lx);
+    if (cmarkup_css_peek(&lx, &num) == CSS_NUMBER && num.integer) {
+      cmarkup_css_lex(&lx, &num);
       by = (long)num.num;
     }
     CSS_COUNTER *c = innermost(k, t.v);
@@ -106,7 +107,7 @@ static void apply(CSS_COUNTERS *k, int what, const char *v, int scope) {
   }
 }
 
-void ctui_wm_css_counters_apply(CSS_COUNTERS *k, int scope, const char *reset,
+void cmarkup_css_counters_apply(CSS_COUNTERS *k, int scope, const char *reset,
                                 const char *incr, const char *set) {
   if (reset) {
     apply(k, 0, reset, scope);
@@ -171,7 +172,7 @@ static void format(long v, const char *style, CTUI_BUF *out) {
   }
 }
 
-void ctui_wm_css_counter_text(const CSS_COUNTERS *k, const char *name,
+void cmarkup_css_counter_text(const CSS_COUNTERS *k, const char *name,
                               const char *sep, const char *style,
                               CTUI_BUF *out) {
   style = style && *style ? style : "decimal";
@@ -199,8 +200,8 @@ void ctui_wm_css_counter_text(const CSS_COUNTERS *k, const char *name,
 static int kw(const char *value, const char *word) {
   CSS_LEX lx = {.s = value, .n = strlen(value)};
   CSS_TOK t;
-  ctui_wm_css_skip_ws(&lx);
-  return ctui_wm_css_lex(&lx, &t) == CSS_IDENT && !strcasecmp(t.v, word);
+  cmarkup_css_skip_ws(&lx);
+  return cmarkup_css_lex(&lx, &t) == CSS_IDENT && !strcasecmp(t.v, word);
 }
 
 /* the open (or close) quote at depth from a quotes value (NULL / "auto":
@@ -215,7 +216,7 @@ static const char *quote_at(const char *quotes, int depth, int close, char *buf,
   CSS_TOK t;
   int n = 0, want = -1;
   /* the strings in pairs; past the last pair, the last again */
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type == CSS_IDENT) {
       return kw(quotes, "none") ? "" : dflt[depth > 0][close];
     }
@@ -238,7 +239,7 @@ static void counter(CSS_LEX *lx, int nested, const CSS_COUNTERS *k,
   CSS_TOK t;
   char name[64] = "", sep[64] = "", style[32] = "";
   int arg = 0;
-  while (ctui_wm_css_lex(lx, &t) != CSS_EOF && t.type != CSS_RPAREN) {
+  while (cmarkup_css_lex(lx, &t) != CSS_EOF && t.type != CSS_RPAREN) {
     if (t.type == CSS_COMMA) {
       arg++;
     } else if (t.type == CSS_IDENT && arg == 0) {
@@ -248,22 +249,22 @@ static void counter(CSS_LEX *lx, int nested, const CSS_COUNTERS *k,
     } else if (t.type == CSS_IDENT && arg == 1 + nested) {
       snprintf(style, sizeof style, "%s", t.v);
     } else if (t.type == CSS_FUNCTION || t.type == CSS_LPAREN) {
-      ctui_wm_css_skip_block(lx, CSS_RPAREN);
+      cmarkup_css_skip_block(lx, CSS_RPAREN);
     }
   }
   if (name[0]) {
-    ctui_wm_css_counter_text(k, name, nested ? sep : NULL, style, out);
+    cmarkup_css_counter_text(k, name, nested ? sep : NULL, style, out);
   }
 }
 
-int ctui_wm_css_content(const char *v, const CTUI_WM_DOM *d, int node,
+int cmarkup_css_content(const char *v, const CMARKUP_DOM *d, int node,
                         const char *quotes, int depth, int *opened,
                         const CSS_COUNTERS *k, CTUI_BUF *out) {
   CSS_LEX lx = {.s = v, .n = strlen(v)};
   CSS_TOK t;
   size_t start = out->len;
   char q[sizeof t.v];
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     const char *add = NULL;
     if (t.type == CSS_STRING) {
       add = t.v;
@@ -285,15 +286,15 @@ int ctui_wm_css_content(const char *v, const CTUI_WM_DOM *d, int node,
     } else if (t.type == CSS_FUNCTION) {
       if (!strcasecmp(t.v, "attr")) {
         CSS_TOK a;
-        ctui_wm_css_skip_ws(&lx);
-        if (ctui_wm_css_lex(&lx, &a) == CSS_IDENT) {
+        cmarkup_css_skip_ws(&lx);
+        if (cmarkup_css_lex(&lx, &a) == CSS_IDENT) {
           for (char *c = a.v; *c; c++) {
             *c = (char)tolower((unsigned char)*c);
           }
-          add = ctui_wm_dom_attr(d, node, a.v);
+          add = cmarkup_dom_attr(d, node, a.v);
         }
       }
-      ctui_wm_css_skip_block(&lx, CSS_RPAREN);
+      cmarkup_css_skip_block(&lx, CSS_RPAREN);
     } else if (t.type == CSS_DELIM && t.delim == '/') {
       break; /* the alternative text after it: not shown */
     }

@@ -1,9 +1,10 @@
 /* strcasestr */
 #define _GNU_SOURCE
 
+#include "markup/log.h"
 #include "markup/markup_internal.h"
 
-#include "ctui.h"
+#include "json/buf.h"
 #include "json/json.h"
 
 #include <ctype.h>
@@ -49,7 +50,7 @@ typedef struct {
   size_t n;
   EL *el;
   int nel, cap;
-  CTUI_WM_MARKUP_PAGE *info;
+  CMARKUP_PAGE *info;
   CTUI_BUF head; /* the page's <style>s and <link>s, in its order */
   /* j0: the text a reader sees (letters and digits outside the head,
    * <noscript>, <template>), inline script bytes, scripts linked */
@@ -133,9 +134,9 @@ static size_t tag_end(const char *s, size_t n, size_t at) {
 
 /* where an element's content ends: its end tag's "</name" when it has
  * one, else close (the end of its last child) */
-static size_t content_end(const CTUI_WM_DOM *d, int node, size_t inner,
+static size_t content_end(const CMARKUP_DOM *d, int node, size_t inner,
                           size_t close) {
-  const char *s = d->src, *nm = ctui_wm_dom_name(d, node);
+  const char *s = d->src, *nm = cmarkup_dom_name(d, node);
   size_t k = strlen(nm);
   if (close < inner + k + 3 || s[close - 1] != '>') {
     return close;
@@ -150,9 +151,9 @@ static size_t content_end(const CTUI_WM_DOM *d, int node, size_t inner,
 
 /* an attribute as written (entities and all), its length into *n; NULL
  * if node has none by that name */
-static const char *attr_raw(const CTUI_WM_DOM *d, int node, const char *name,
+static const char *attr_raw(const CMARKUP_DOM *d, int node, const char *name,
                             size_t *n) {
-  const CTUI_WM_DOM_NODE *x = &d->nodes[node];
+  const CMARKUP_DOM_NODE *x = &d->nodes[node];
   for (uint32_t a = x->attr; a < x->attr + x->nattr; a++) {
     if (!strcmp(d->pool.s + d->attrs[a].name, name)) {
       *n = d->attrs[a].raw_len;
@@ -165,8 +166,8 @@ static const char *attr_raw(const CTUI_WM_DOM *d, int node, const char *name,
 /* element node as an EL under parent (an EL, -1 none), dropped as chrome
  * when its name, role or attributes say so or the page's styles (st:
  * NULL without) hide it; its index, -1 past the limit */
-static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
-                   int parent, const CTUI_WM_CSS_STYLES *st, int widget) {
+static int open_el(R *r, const CMARKUP_DOM *d, int node, const char *nm,
+                   int parent, const CMARKUP_CSS_STYLES *st, int widget) {
   if (r->nel >= MAX_ELEMENTS) {
     return -1;
   }
@@ -179,7 +180,7 @@ static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
     r->el = e;
     r->cap = cap;
   }
-  const CTUI_WM_DOM_NODE *x = &d->nodes[node];
+  const CMARKUP_DOM_NODE *x = &d->nodes[node];
   EL *e = &r->el[r->nel];
   memset(e, 0, sizeof *e);
   e->parent = parent;
@@ -189,17 +190,17 @@ static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
   e->inner = tag_end(d->src, e->close, e->open);
   e->end = content_end(d, node, e->inner, e->close);
   snprintf(e->name, sizeof e->name, "%s", nm);
-  const char *role = ctui_wm_dom_attr(d, node, "role");
-  const char *aria = ctui_wm_dom_attr(d, node, "aria-hidden");
+  const char *role = cmarkup_dom_attr(d, node, "role");
+  const char *aria = cmarkup_dom_attr(d, node, "aria-hidden");
   /* a site widget's part (its tab bar, a folded log, another tab's
    * panel) is the widget's to show, not chrome; inside a hidden one, only
    * an element's own display hides it */
-  int part = ctui_wm_markup_widget_part(d, node) > 0;
+  int part = cmarkup_widget_part(d, node) > 0;
   int unseen = st && node < st->n &&
                (st->el[node].gone || st->el[node].hidden) &&
-               (!widget || (!part && st->el[node].display == CTUI_WM_CSS_NONE));
+               (!widget || (!part && st->el[node].display == CMARKUP_CSS_NONE));
   if ((is_in(nm, chrome) && !part) || unseen ||
-      ctui_wm_dom_attr(d, node, "hidden") ||
+      cmarkup_dom_attr(d, node, "hidden") ||
       (aria && !strcasecmp(aria, "true")) ||
       (role && mentions(role, strlen(role), chrome_roles))) {
     e->flags |= EL_DROP;
@@ -211,7 +212,7 @@ static int open_el(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
     e->flags |= EL_HEADING | (nm[1] == '1' ? EL_H1 : 0);
   }
   for (int k = 0; k < 2; k++) {
-    const char *v = ctui_wm_dom_attr(d, node, k ? "id" : "class");
+    const char *v = cmarkup_dom_attr(d, node, k ? "id" : "class");
     size_t vn = v ? strlen(v) : 0;
     if (vn && mentions(v, vn, positive)) {
       e->flags |= EL_POS;
@@ -259,7 +260,7 @@ static void title_of(R *r, const char *s, size_t n) {
   int space = 1;
   for (size_t i = 0; i < n && k + 8 < cap;) {
     char ent[8];
-    size_t e = s[i] == '&' ? ctui_wm_markup_entity(s + i, n - i, ent) : 0;
+    size_t e = s[i] == '&' ? cmarkup_entity(s + i, n - i, ent) : 0;
     if (e) {
       size_t l = strlen(ent);
       memcpy(out + k, ent, l);
@@ -393,14 +394,14 @@ static void island(R *r, const CTUI_JSON *v, int depth) {
 }
 
 /* og:title, og:description, description, author */
-static void metas(R *r, const CTUI_WM_DOM *d, int node) {
-  const char *k = ctui_wm_dom_attr(d, node, "property");
-  k = k ? k : ctui_wm_dom_attr(d, node, "name");
-  const char *v = ctui_wm_dom_attr(d, node, "content");
+static void metas(R *r, const CMARKUP_DOM *d, int node) {
+  const char *k = cmarkup_dom_attr(d, node, "property");
+  k = k ? k : cmarkup_dom_attr(d, node, "name");
+  const char *v = cmarkup_dom_attr(d, node, "content");
   if (!k || !v || !r->info) {
     return;
   }
-  CTUI_WM_MARKUP_PAGE *in = r->info;
+  CMARKUP_PAGE *in = r->info;
   if (!strcasecmp(k, "og:title")) {
     about_set(in->about, sizeof in->about, v);
   } else if (!strcasecmp(k, "og:description") ||
@@ -412,10 +413,10 @@ static void metas(R *r, const CTUI_WM_DOM *d, int node) {
 }
 
 /* a <script>: linked, counted, or a data island read */
-static void script_of(R *r, const CTUI_WM_DOM *d, int node) {
-  const CTUI_WM_DOM_NODE *x = &d->nodes[node];
-  const char *type = ctui_wm_dom_attr(d, node, "type");
-  if (ctui_wm_dom_attr(d, node, "src")) {
+static void script_of(R *r, const CMARKUP_DOM *d, int node) {
+  const CMARKUP_DOM_NODE *x = &d->nodes[node];
+  const char *type = cmarkup_dom_attr(d, node, "type");
+  if (cmarkup_dom_attr(d, node, "src")) {
     r->js_src++;
     return;
   }
@@ -440,12 +441,12 @@ static void script_of(R *r, const CTUI_WM_DOM *d, int node) {
 
 /* what element node says about the page (its title, <base>, a meta
  * refresh) and, with heads, its <style>s and <link>s, into r */
-static void info_of(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
+static void info_of(R *r, const CMARKUP_DOM *d, int node, const char *nm,
                     int heads) {
   if (!d->src) {
     return;
   }
-  const CTUI_WM_DOM_NODE *x = &d->nodes[node];
+  const CMARKUP_DOM_NODE *x = &d->nodes[node];
   size_t n = 0;
   const char *v;
   if (heads && !strcmp(nm, "link")) {
@@ -480,7 +481,7 @@ static void info_of(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
   } else if (!heads && !strcmp(nm, "script")) {
     script_of(r, d, node);
   }
-  const char *equiv = ctui_wm_dom_attr(d, node, "http-equiv");
+  const char *equiv = cmarkup_dom_attr(d, node, "http-equiv");
   if (!strcmp(nm, "meta") && !r->info->refresh[0] && equiv &&
       !strcasecmp(equiv, "refresh") && (v = attr_raw(d, node, "content", &n))) {
     refresh_of(r, v, n);
@@ -491,7 +492,7 @@ static void info_of(R *r, const CTUI_WM_DOM *d, int node, const char *nm,
  * children), their text counted: the void ones left out, script, style
  * and foreign (svg, math) text not counted; st: the page's styles (NULL:
  * none). info only: what the page says, no ELs */
-static void scan(R *r, const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
+static void scan(R *r, const CMARKUP_DOM *d, const CMARKUP_CSS_STYLES *st,
                  int info_only) {
   enum { IN_LINK = 1, NO_TEXT = 2, IN_WIDGET = 4, QUIET = 8 };
   int *el_of = malloc(sizeof *el_of * (size_t)d->nnodes);
@@ -502,12 +503,12 @@ static void scan(R *r, const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
     return;
   }
   for (int i = 0; i < d->nnodes; i++) {
-    const CTUI_WM_DOM_NODE *x = &d->nodes[i];
+    const CMARKUP_DOM_NODE *x = &d->nodes[i];
     int up = x->parent >= 0 && x->parent < i ? x->parent : -1;
     el_of[i] = -1;
     in[i] = up >= 0 ? in[up] : 0;
     int pe = up >= 0 ? el_of[up] : -1;
-    if (x->type == CTUI_WM_DOM_TEXT) {
+    if (x->type == CMARKUP_DOM_TEXT) {
       if (!info_only && !(in[i] & NO_TEXT) && !(up >= 0 && d->nodes[up].raw)) {
         text_in(r, pe, d->src + x->off, x->len, in[i] & IN_LINK);
       }
@@ -519,10 +520,10 @@ static void scan(R *r, const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
       }
       continue;
     }
-    if (x->type != CTUI_WM_DOM_ELEM) {
+    if (x->type != CMARKUP_DOM_ELEM) {
       continue;
     }
-    const char *nm = ctui_wm_dom_name(d, i);
+    const char *nm = cmarkup_dom_name(d, i);
     info_of(r, d, i, nm, !info_only);
     in[i] |= !strcmp(nm, "head") || !strcmp(nm, "noscript") ||
                      !strcmp(nm, "template")
@@ -539,8 +540,8 @@ static void scan(R *r, const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
     }
     in[i] |= !strcmp(nm, "a") ? IN_LINK : 0;
     in[i] |= !strcmp(nm, "svg") || !strcmp(nm, "math") ? NO_TEXT : 0;
-    in[i] |= st && ctui_wm_markup_widget_part(d, i) > 0 &&
-                     !st->el[ctui_wm_markup_widget_part(d, i)].gone
+    in[i] |= st && cmarkup_widget_part(d, i) > 0 &&
+                     !st->el[cmarkup_widget_part(d, i)].gone
                  ? IN_WIDGET
                  : 0;
     /* a void one (or one past the limit): its parent's */
@@ -744,7 +745,7 @@ static void escaped(CTUI_BUF *b, const char *s) {
 
 /* an app's page as what it says it is: its own markup is a mount point,
  * a <noscript> asking for JavaScript and its styles, nothing to read */
-static void app_page(const CTUI_WM_MARKUP_PAGE *info, CTUI_BUF *b) {
+static void app_page(const CMARKUP_PAGE *info, CTUI_BUF *b) {
   ctui_buf_add(b, "<h1>", 4);
   escaped(b, info->about[0]   ? info->about
              : info->title[0] ? info->title
@@ -766,22 +767,22 @@ static void app_page(const CTUI_WM_MARKUP_PAGE *info, CTUI_BUF *b) {
   ctui_buf_add(b, note, sizeof note - 1);
 }
 
-CTUI_WM_MARKUP *ctui_wm_markup_page(const char *text, size_t len, int reader,
-                                    CTUI_WM_MARKUP_PAGE *info,
-                                    const CTUI_WM_CSS_LINKED *linked) {
-  return ctui_wm_markup_page_as(text, len, reader, info, linked, NULL);
+CMARKUP_MARKUP *cmarkup_page(const char *text, size_t len, int reader,
+                             CMARKUP_PAGE *info,
+                             const CMARKUP_CSS_LINKED *linked) {
+  return cmarkup_page_as(text, len, reader, info, linked, NULL);
 }
 
-CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
-                                       CTUI_WM_MARKUP_PAGE *info,
-                                       const CTUI_WM_CSS_LINKED *linked,
-                                       const CTUI_WM_MARKUP_STATE *state) {
-  CTUI_WM_MARKUP_PAGE own;
+CMARKUP_MARKUP *cmarkup_page_as(const char *text, size_t len, int reader,
+                                CMARKUP_PAGE *info,
+                                const CMARKUP_CSS_LINKED *linked,
+                                const CMARKUP_STATE *state) {
+  CMARKUP_PAGE own;
   info = info ? info : &own;
   memset(info, 0, sizeof *info);
-  CTUI_WM_DOM *d = ctui_wm_dom_parse(text, len);
+  CMARKUP_DOM *d = cmarkup_dom_parse(text, len);
   if (!d) {
-    return ctui_wm_markup_html_state(text, len, linked, state);
+    return cmarkup_html_state(text, len, linked, state);
   }
   R r = {.s = d->src, .n = d->len, .info = info};
   /* what the page says first: its <base> before its sheets are asked for */
@@ -796,35 +797,34 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
     about_set(info->blurb, sizeof info->blurb, r.blurb);
     CTUI_BUF b = {0};
     app_page(info, &b);
-    ctui_wm_dom_free(d);
-    CTUI_WM_MARKUP *m =
-        b.s ? ctui_wm_markup_html_state(b.s, b.len, linked, state)
-            : ctui_wm_markup_html_state(text, len, linked, state);
+    cmarkup_dom_free(d);
+    CMARKUP_MARKUP *m = b.s ? cmarkup_html_state(b.s, b.len, linked, state)
+                            : cmarkup_html_state(text, len, linked, state);
     free(b.s);
     return m;
   }
   if (!reader) {
-    ctui_wm_dom_free(d);
-    return ctui_wm_markup_html_state(text, len, linked, state);
+    cmarkup_dom_free(d);
+    return cmarkup_html_state(text, len, linked, state);
   }
   /* what the page's styles hide is chrome too (a hidden help text, a
    * notice its theme hides once it's loaded) */
-  CTUI_WM_CSS_MEDIA media = ctui_wm_markup_media();
-  CTUI_WM_CSS_SHEET **sheets = NULL;
-  int ns = ctui_wm_css_page_sheets(d, &media, linked, &sheets);
-  CTUI_WM_CSS_STYLES st = {0};
+  CMARKUP_CSS_MEDIA media = cmarkup_media();
+  CMARKUP_CSS_SHEET **sheets = NULL;
+  int ns = cmarkup_css_page_sheets(d, &media, linked, &sheets);
+  CMARKUP_CSS_STYLES st = {0};
   int styled =
-      ctui_wm_css_cascade(d, sheets, ns > 0 ? ns : 0, &media, &st) == 0;
-  ctui_wm_css_sheets_free(sheets, ns > 0 ? ns : 0);
+      cmarkup_css_cascade(d, sheets, ns > 0 ? ns : 0, &media, &st) == 0;
+  cmarkup_css_sheets_free(sheets, ns > 0 ? ns : 0);
   scan(&r, d, styled ? &st : NULL, 0);
-  ctui_wm_css_styles_free(&st);
+  cmarkup_css_styles_free(&st);
   score(&r);
   int pick[64], np = choose(&r, pick, 64);
   if (np == 0) {
     free(r.el);
     free(r.head.s);
-    ctui_wm_dom_free(d);
-    return ctui_wm_markup_html_state(text, len, linked, state);
+    cmarkup_dom_free(d);
+    return cmarkup_html_state(text, len, linked, state);
   }
   CTUI_BUF b = {0};
   ctui_buf_add(&b, "", 0);
@@ -856,7 +856,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
   for (int k = 0; k < np; k++) {
     /* a site widget or a part of one (a tab's panel): all of it, its own
      * tags too (what it's known by) */
-    int w = ctui_wm_markup_widget_around(d, r.el[pick[k]].node);
+    int w = cmarkup_widget_around(d, r.el[pick[k]].node);
     for (int i = pick[k]; w > 0 && i >= 0; i = r.el[i].parent) {
       if (r.el[i].node == w) {
         pick[k] = i;
@@ -867,15 +867,14 @@ CTUI_WM_MARKUP *ctui_wm_markup_page_as(const char *text, size_t len, int reader,
     }
     copy_out(&r, pick[k], w > 0, &b);
   }
-  ctui_logf(E_DBG,
-            "[CTUI_WM:MARKUP] - reader: %d elements, content <%s> (%d "
-            "part%s), %zu of %zu bytes @ tick %d\n",
-            r.nel, r.el[pick[0]].name, np, np == 1 ? "" : "s", b.len, len,
-            ctui_tick_advance());
+  cmarkup_logf(CMARKUP_LOG_DEBUG,
+               "reader: %d elements, content <%s> (%d "
+               "part%s), %zu of %zu bytes",
+               r.nel, r.el[pick[0]].name, np, np == 1 ? "" : "s", b.len, len);
   free(r.el);
-  ctui_wm_dom_free(d);
-  CTUI_WM_MARKUP *m = b.s ? ctui_wm_markup_html_state(b.s, b.len, linked, state)
-                          : ctui_wm_markup_html_state(text, len, linked, state);
+  cmarkup_dom_free(d);
+  CMARKUP_MARKUP *m = b.s ? cmarkup_html_state(b.s, b.len, linked, state)
+                          : cmarkup_html_state(text, len, linked, state);
   free(b.s);
   return m;
 }

@@ -1,7 +1,8 @@
 #include "markup/css.h"
 #include "markup/layout_internal.h"
 
-#include "ctui.h"
+#include "core/utf8.h"
+#include "json/buf.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -62,14 +63,14 @@ static void sink_flush(WRAP *w) {
     most = w->sink[i].rows > most ? w->sink[i].rows : most;
   }
   for (int r = 0; r < most; r++) {
-    ctui_wm_markup_line_new(w->o, 0);
+    cmarkup_line_new(w->o, 0);
     int at = 0;
     for (int i = 0; i < w->nsink; i++) {
       if (r >= w->sink[i].rows) {
         continue;
       }
       for (; at < w->sink[i].col; at++) {
-        ctui_wm_markup_run_add(w->o, " ", 1, CTUI_WM_MARKUP_TEXT, 0, -1);
+        cmarkup_run_add(w->o, " ", 1, CMARKUP_TEXT, 0, -1);
       }
       img_row(w->o, w->sink[i].sp, w->sink[i].span, NULL, 0, w->sink[i].cols);
       at += w->sink[i].cols;
@@ -81,7 +82,7 @@ static void sink_flush(WRAP *w) {
 /* the line being written ends: the next one begins */
 static void wrap_line(WRAP *w) {
   sink_flush(w);
-  ctui_wm_markup_line_new(w->o, 0);
+  cmarkup_line_new(w->o, 0);
   w->col = 0;
 }
 
@@ -90,15 +91,15 @@ static void wrap_line(WRAP *w) {
 /* a and b are the same inline chip's */
 static int same_chip(const MU_SPAN *a, const MU_SPAN *b) {
   return a && b && a->ctl_id == b->ctl_id &&
-         (a->ctl & CTUI_WM_MARKUP_CTL_KIND) == CTUI_WM_MARKUP_CTL_CHIP &&
-         (b->ctl & CTUI_WM_MARKUP_CTL_KIND) == CTUI_WM_MARKUP_CTL_CHIP;
+         (a->ctl & CMARKUP_CTL_KIND) == CMARKUP_CTL_CHIP &&
+         (b->ctl & CMARKUP_CTL_KIND) == CMARKUP_CTL_CHIP;
 }
 
 static void seg_emit(WRAP *w, const SEG *g) {
   int32_t span = (int32_t)(g->sp - w->spans);
   if (w->col + g->w <= ww(w)) {
-    ctui_wm_markup_run_span(w->o, g->s, g->n, g->sp->role, g->sp->attr,
-                            g->sp->hue, g->sp->link, span, CTL(g->sp));
+    cmarkup_run_span(w->o, g->s, g->n, g->sp->role, g->sp->attr, g->sp->hue,
+                     g->sp->link, span, CTL(g->sp));
     w->col += g->w;
     return;
   }
@@ -113,8 +114,8 @@ static void seg_emit(WRAP *w, const SEG *g) {
     if (w->col + cw > ww(w) && w->col > 0) {
       wrap_line(w);
     }
-    ctui_wm_markup_run_span(w->o, g->s + i, k, g->sp->role, g->sp->attr,
-                            g->sp->hue, g->sp->link, span, CTL(g->sp));
+    cmarkup_run_span(w->o, g->s + i, k, g->sp->role, g->sp->attr, g->sp->hue,
+                     g->sp->link, span, CTL(g->sp));
     w->col += cw;
     i += k;
   }
@@ -128,9 +129,9 @@ static void word_flush(WRAP *w) {
     int sp = w->space != NULL;
     if (w->col + sp + w->word_w <= ww(w)) {
       if (sp) {
-        ctui_wm_markup_run_span(
-            w->o, " ", 1, w->space->role, w->space->attr, w->space->hue,
-            w->space->link, (int32_t)(w->space - w->spans), w->space->bg << 16);
+        cmarkup_run_span(w->o, " ", 1, w->space->role, w->space->attr,
+                         w->space->hue, w->space->link,
+                         (int32_t)(w->space - w->spans), w->space->bg << 16);
         w->col++;
       }
     } else if (sp || w->word_w <= ww(w)) {
@@ -177,7 +178,7 @@ static void seg_add(WRAP *w, const MU_SPAN *sp, const char *s, size_t n,
 /* a cell on screen, px (set_cell()): the whole program's, one terminal */
 static int g_cw = 8, g_ch = 16;
 
-void ctui_wm_markup_set_cell(int cw, int ch) {
+void cmarkup_set_cell(int cw, int ch) {
   int ok = cw > 0 && ch > 0 && cw < 256 && ch < 512;
   g_cw = ok ? cw : 8;
   g_ch = ok ? ch : 16;
@@ -186,8 +187,7 @@ void ctui_wm_markup_set_cell(int cw, int ch) {
 /* picture im's box at width, a cell g_cw x g_ch px: 1 with *cols x *rows,
  * 0 when its size isn't known (its alt text then, in a box of its own),
  * -1 when there's nothing to see (a spacer, a tracking pixel) */
-static int img_cells(const CTUI_WM_MARKUP_IMAGE *im, int width, int *cols,
-                     int *rows) {
+static int img_cells(const CMARKUP_IMAGE *im, int width, int *cols, int *rows) {
   long w = im->pct ? 0 : im->w, h = im->h;
   if (im->pct && im->w > 0 && !MEASURING(width)) {
     w = (long)im->w * width * g_cw / 100;
@@ -245,8 +245,8 @@ static void img_row(MU_OUT *o, const MU_SPAN *sp, int32_t span, const char *alt,
   int ctl = CTL(sp) & 0xffff;
   if (alt) {
     int k = cols < 3 ? cols : 3;
-    ctui_wm_markup_run_span(o, "   ", (size_t)k, CTUI_WM_MARKUP_TEXT, 0, 0,
-                            sp->link, span, ctl);
+    cmarkup_run_span(o, "   ", (size_t)k, CMARKUP_TEXT, 0, 0, sp->link, span,
+                     ctl);
     col = k;
     size_t i = 0;
     while (i < altn) {
@@ -255,15 +255,14 @@ static void img_row(MU_OUT *o, const MU_SPAN *sp, int32_t span, const char *alt,
       if (c == 0 || col + cw > cols) {
         break;
       }
-      ctui_wm_markup_run_span(o, alt + i, c, sp->role, sp->attr, sp->hue,
-                              sp->link, span, ctl);
+      cmarkup_run_span(o, alt + i, c, sp->role, sp->attr, sp->hue, sp->link,
+                       span, ctl);
       col += cw;
       i += c;
     }
   }
   for (; col < cols; col++) {
-    ctui_wm_markup_run_span(o, " ", 1, CTUI_WM_MARKUP_TEXT, 0, 0, sp->link,
-                            span, ctl);
+    cmarkup_run_span(o, " ", 1, CMARKUP_TEXT, 0, 0, sp->link, span, ctl);
   }
 }
 
@@ -275,15 +274,14 @@ static void img_row(MU_OUT *o, const MU_SPAN *sp, int32_t span, const char *alt,
  * runs, after the blanks that bring k to col; the lines after k keep
  * theirs */
 static void scratch_to(MU_OUT *o, int k, int col) {
-  CTUI_WM_MARKUP_LINE sl = o->lines[--o->nlines];
+  CMARKUP_LINE sl = o->lines[--o->nlines];
   int have = 0;
   for (uint32_t r = o->lines[k].run; r < o->lines[k].run + o->lines[k].nrun;
        r++) {
-    have +=
-        ctui_wm_markup_text_width(o->text.s + o->runs[r].off, o->runs[r].len);
+    have += cmarkup_text_width(o->text.s + o->runs[r].off, o->runs[r].len);
   }
   size_t n = sl.nrun;
-  CTUI_WM_MARKUP_RUN *moved = malloc((n + 1) * sizeof *moved);
+  CMARKUP_RUN *moved = malloc((n + 1) * sizeof *moved);
   if (moved == NULL) {
     o->nruns = sl.run; /* dropped */
     return;
@@ -298,16 +296,16 @@ static void scratch_to(MU_OUT *o, int k, int col) {
       ctui_buf_add(&o->text, " ", 1);
     }
     memmove(moved + 1, moved, n * sizeof *moved);
-    moved[0] = (CTUI_WM_MARKUP_RUN){.off = (uint32_t)at,
-                                    .len = (uint32_t)(col - have),
-                                    .role = CTUI_WM_MARKUP_TEXT,
-                                    .link = -1,
-                                    .span = -1};
+    moved[0] = (CMARKUP_RUN){.off = (uint32_t)at,
+                             .len = (uint32_t)(col - have),
+                             .role = CMARKUP_TEXT,
+                             .link = -1,
+                             .span = -1};
   }
   o->nruns = sl.run;
   if (o->nruns + n + pad > o->runs_cap) { /* the blanks' run: one more */
     size_t cap = o->runs_cap ? o->runs_cap * 2 : 64;
-    CTUI_WM_MARKUP_RUN *r = realloc(o->runs, cap * sizeof *r);
+    CMARKUP_RUN *r = realloc(o->runs, cap * sizeof *r);
     if (r == NULL) {
       free(moved);
       return;
@@ -342,7 +340,7 @@ static void rise_to(WRAP *w, int rise) {
   }
   int fill = o->lines[cur].fill;
   for (int i = 0; i < more; i++) {
-    ctui_wm_markup_line_new(o, fill);
+    cmarkup_line_new(o, fill);
   }
   if (o->nlines != cur + 1 + more) {
     o->nlines = cur + 1; /* without memory: no rise */
@@ -352,8 +350,8 @@ static void rise_to(WRAP *w, int rise) {
   memmove(o->lines + top + more, o->lines + top,
           (size_t)(cur + 1 - top) * sizeof *o->lines);
   for (int i = 0; i < more; i++) {
-    o->lines[top + i] = (CTUI_WM_MARKUP_LINE){.run = o->lines[top + more].run,
-                                              .fill = (uint8_t)fill};
+    o->lines[top + i] =
+        (CMARKUP_LINE){.run = o->lines[top + more].run, .fill = (uint8_t)fill};
   }
   for (int f = 0; f < o->nframes; f++) {
     if (o->frames[f].first >= top) {
@@ -370,7 +368,7 @@ static void rise_to(WRAP *w, int rise) {
  * empty, else from the next; the paragraph's lines beside it narrower */
 static int img_float(const MU_LAY *L, WRAP *w, int from, int to) {
   const MU_SPAN *sp = &L->m->spans[from];
-  const CTUI_WM_MARKUP_IMAGE *im = &L->m->images[sp->img];
+  const CMARKUP_IMAGE *im = &L->m->images[sp->img];
   MU_FLOAT *fl = w->fl;
   int cols, rows, full = w->wide;
   if (!fl || fl->side || !im->floated || w->narrow ||
@@ -380,22 +378,21 @@ static int img_float(const MU_LAY *L, WRAP *w, int from, int to) {
   }
   MU_OUT *f = &fl->f;
   for (int r = 0; r < rows; r++) {
-    ctui_wm_markup_line_new(f, 0);
+    cmarkup_line_new(f, 0);
     img_row(f, sp, to - 1, NULL, 0, cols);
   }
   if (f->nlines != rows) {
-    ctui_wm_markup_out_free(f);
+    cmarkup_out_free(f);
     return 0;
   }
-  ctui_wm_markup_frame(f, 0, rows - 1, 0, cols, CTUI_WM_MARKUP_FRAME_IMAGE, 0xf,
-                       1,
-                       CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
+  cmarkup_frame(f, 0, rows - 1, 0, cols, CMARKUP_FRAME_IMAGE, 0xf, 1,
+                CMARKUP_FLUSH_ROWS | CMARKUP_FLUSH_COLS);
   if (f->nframes) {
     f->frames[0].img = sp->img;
   }
-  fl->side = im->floated == CTUI_WM_CSS_FLOAT_LEFT ? CTUI_WM_CSS_FLOAT_LEFT
-                                                   : CTUI_WM_CSS_FLOAT_RIGHT;
-  fl->cols = fl->side == CTUI_WM_CSS_FLOAT_LEFT ? cols + 1 : cols;
+  fl->side = im->floated == CMARKUP_CSS_FLOAT_LEFT ? CMARKUP_CSS_FLOAT_LEFT
+                                                   : CMARKUP_CSS_FLOAT_RIGHT;
+  fl->cols = fl->side == CMARKUP_CSS_FLOAT_LEFT ? cols + 1 : cols;
   fl->text = full - cols - 1;
   fl->at = full - cols;
   fl->next = 0;
@@ -411,7 +408,7 @@ static int img_float(const MU_LAY *L, WRAP *w, int from, int to) {
  * above the line rising over it), else on lines of its own */
 static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   const MU_SPAN *sp = &L->m->spans[from];
-  const CTUI_WM_MARKUP_IMAGE *im = &L->m->images[sp->img];
+  const CMARKUP_IMAGE *im = &L->m->images[sp->img];
   /* the alt text without its brackets */
   const char *alt = L->m->text.s + sp->off;
   size_t altn = L->m->spans[to - 1].off + L->m->spans[to - 1].len - sp->off;
@@ -428,7 +425,7 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   if (!known) {
     /* the icon, the alt text: a line */
     rows = 1;
-    cols = 3 + ctui_wm_markup_text_width(alt, altn) + (altn > 0);
+    cols = 3 + cmarkup_text_width(alt, altn) + (altn > 0);
     cols = cols > ww(w) ? ww(w) : cols;
   }
   MU_OUT *o = w->o;
@@ -440,9 +437,9 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   if (rows > 1 && !inline_rows && w->col > 0) {
     wrap_line(w);
   } else if (w->col > 0 && w->space && w->col + 1 + cols <= ww(w)) {
-    ctui_wm_markup_run_span(o, " ", 1, w->space->role, w->space->attr,
-                            w->space->hue, w->space->link,
-                            (int32_t)(w->space - w->spans), w->space->bg << 16);
+    cmarkup_run_span(o, " ", 1, w->space->role, w->space->attr, w->space->hue,
+                     w->space->link, (int32_t)(w->space - w->spans),
+                     w->space->bg << 16);
     w->col++;
   } else if (w->col > 0 && w->col + cols > ww(w)) {
     wrap_line(w);
@@ -455,8 +452,8 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
      * it hanging (sink_flush()) -- its bottom row on the line unless the
      * page says otherwise */
     int va = im->valign;
-    int above = va == CTUI_WM_CSS_VALIGN_TOP      ? 0
-                : va == CTUI_WM_CSS_VALIGN_MIDDLE ? rows / 2
+    int above = va == CMARKUP_CSS_VALIGN_TOP      ? 0
+                : va == CMARKUP_CSS_VALIGN_MIDDLE ? rows / 2
                                                   : rows - 1;
     if (above < rows - 1 &&
         w->nsink == (int)(sizeof w->sink / sizeof *w->sink)) {
@@ -467,7 +464,7 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
     int base = o->nlines - 1;
     if (w->rise_line == base && w->rise >= above) {
       for (int r = 0; r < above; r++) {
-        ctui_wm_markup_line_new(o, 0);
+        cmarkup_line_new(o, 0);
         if (o->nlines != base + 2) {
           break;
         }
@@ -485,9 +482,8 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
         w->sink[w->nsink++].rows = below;
       }
       int nf = o->nframes;
-      ctui_wm_markup_frame(
-          o, first, base + below, col, cols, CTUI_WM_MARKUP_FRAME_IMAGE, 0xf, 1,
-          CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
+      cmarkup_frame(o, first, base + below, col, cols, CMARKUP_FRAME_IMAGE, 0xf,
+                    1, CMARKUP_FLUSH_ROWS | CMARKUP_FLUSH_COLS);
       if (o->nframes > nf) {
         o->frames[nf].img = sp->img;
       }
@@ -499,14 +495,13 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
   }
   for (int r = 0; r < rows; r++) {
     if (r) {
-      ctui_wm_markup_line_new(o, 0);
+      cmarkup_line_new(o, 0);
     }
     img_row(o, sp, span, r == 0 ? alt : NULL, altn, cols);
   }
   int nf = o->nframes;
-  ctui_wm_markup_frame(o, first, first + rows - 1, col, cols,
-                       CTUI_WM_MARKUP_FRAME_IMAGE, 0xf, 1,
-                       CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS);
+  cmarkup_frame(o, first, first + rows - 1, col, cols, CMARKUP_FRAME_IMAGE, 0xf,
+                1, CMARKUP_FLUSH_ROWS | CMARKUP_FLUSH_COLS);
   if (o->nframes > nf) {
     o->frames[nf].img = sp->img;
   }
@@ -521,8 +516,8 @@ static void img_emit(const MU_LAY *L, WRAP *w, int from, int to) {
 /* breaks at a leaf's start and end draw nothing, and more than two in a
  * row one empty line (as in a browser: HTML mail and READMEs pile up
  * <br>s around their blocks) */
-void ctui_wm_markup_wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                                int width, int narrow, int wide, MU_FLOAT *fl) {
+void cmarkup_wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                         int width, int narrow, int wide, MU_FLOAT *fl) {
   WRAP w = {.spans = L->m->spans,
             .o = o,
             .width = width,
@@ -530,7 +525,7 @@ void ctui_wm_markup_wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
             .narrow = narrow,
             .wide = wide,
             .fl = fl};
-  ctui_wm_markup_line_new(o, 0);
+  cmarkup_line_new(o, 0);
   if (o->nlines == 0) {
     return; /* without memory */
   }
@@ -538,11 +533,11 @@ void ctui_wm_markup_wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
   w.first = first;
   for (int i = n->sp; i < n->sp + n->nsp; i++) {
     const MU_SPAN *sp = &L->m->spans[i];
-    if (ctui_wm_markup_quiet(L, sp)) {
+    if (cmarkup_quiet(L, sp)) {
       continue;
     }
     if (sp->img >= 0 && L->frames && sp->img < L->m->nimages &&
-        L->m->images[sp->img].iframe != CTUI_WM_MARKUP_IFRAME_TEXT) {
+        L->m->images[sp->img].iframe != CMARKUP_IFRAME_TEXT) {
       /* a picture: its spans as one box */
       int to = i + 1;
       while (to < n->sp + n->nsp && L->m->spans[to].img == sp->img) {
@@ -568,8 +563,8 @@ void ctui_wm_markup_wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       w.space = NULL;
       continue;
     }
-    if ((sp->ctl & (CTUI_WM_MARKUP_CTL_KIND | CTUI_WM_MARKUP_CTL_EDGE)) ==
-        (CTUI_WM_MARKUP_CTL_CHIP | CTUI_WM_MARKUP_CTL_EDGE)) {
+    if ((sp->ctl & (CMARKUP_CTL_KIND | CMARKUP_CTL_EDGE)) ==
+        (CMARKUP_CTL_CHIP | CMARKUP_CTL_EDGE)) {
       /* an inline chip's edge: only round a drawn frame, which a word
        * glued to it would touch -- a space between them there */
       if (!L->chips) {
@@ -599,7 +594,7 @@ void ctui_wm_markup_wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
         break;
       }
       /* a code span's spaces are its own, a control's: no break there */
-      if (s[k] == ' ' && sp->role != CTUI_WM_MARKUP_CODE && !sp->ctl) {
+      if (s[k] == ' ' && sp->role != CMARKUP_CODE && !sp->ctl) {
         word_flush(&w);
         if (w.col > 0) {
           w.space = sp;

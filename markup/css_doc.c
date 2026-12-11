@@ -1,5 +1,5 @@
 /* @-moz-document (and @document): which of a user's sheet's blocks hold
- * for the page it's shown on (css.h, ctui_wm_css_document_match()) --
+ * for the page it's shown on (css.h, cmarkup_css_document_match()) --
  * url(), url-prefix(), domain() and regexp(), the functions Firefox's
  * userContent.css and Stylus's exported styles use. A regexp() is a
  * JavaScript one: what POSIX's extended syntax can say is translated
@@ -7,9 +7,8 @@
  * backreferences -- leaves its block out. */
 #define _GNU_SOURCE
 
-#include "css.h"
-
-#include "ctui.h"
+#include "markup/css.h"
+#include "markup/log.h"
 
 #include <regex.h>
 #include <stdlib.h>
@@ -265,10 +264,10 @@ static int regexp_match(const char *url, const char *re) {
   regex_t rx;
   if (js_to_ere(re, ere, sizeof ere) != 0 ||
       regcomp(&rx, ere, REG_EXTENDED | REG_NOSUB) != 0) {
-    ctui_logf(E_INF,
-              "[CTUI_WM:MARKUP] - css: @-moz-document regexp(\"%.200s\") "
-              "not understood: its block left out\n",
-              re);
+    cmarkup_logf(CMARKUP_LOG_INFO,
+                 "css: @-moz-document regexp(\"%.200s\") "
+                 "not understood: its block left out",
+                 re);
     return 0;
   }
   int ok = regexec(&rx, url, 0, NULL, 0) == 0;
@@ -276,7 +275,7 @@ static int regexp_match(const char *url, const char *re) {
   return ok;
 }
 
-int ctui_wm_css_document_match(const char *s, size_t n, const char *url) {
+int cmarkup_css_document_match(const char *s, size_t n, const char *url) {
   if (!url) {
     return 0;
   }

@@ -1,9 +1,10 @@
 /* strncasecmp is POSIX, not C11 */
 #define _POSIX_C_SOURCE 200809L
 
+#include "markup/log.h"
 #include "markup/markup_internal.h"
 
-#include "ctui.h"
+#include "json/buf.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -15,7 +16,7 @@
  * URLs linked, and what follows a "-- " line (a signature) dimmed. */
 
 typedef struct {
-  CTUI_WM_MARKUP *m;
+  CMARKUP_MARKUP *m;
   MU_NODE *quote[MU_MAX_DEPTH]; /* the open quote per level; [0] the doc */
   int depth;                    /* levels open */
   MU_NODE *para;                /* the paragraph taking lines, or NULL */
@@ -45,7 +46,7 @@ static void quote_to(T *t, int depth) {
     return;
   }
   while (t->depth < depth) {
-    MU_NODE *q = ctui_wm_markup_node(t->quote[t->depth], MU_QUOTE);
+    MU_NODE *q = cmarkup_node(t->quote[t->depth], MU_QUOTE);
     if (q == NULL) {
       return;
     }
@@ -106,25 +107,24 @@ static void line_text(T *t, const char *s, size_t n) {
       continue;
     }
     for (size_t k = plain; k < i; k++) {
-      ctui_wm_markup_span(t->m, s[k] == '\t' ? " " : s + k, 1, t->role, 0, -1);
+      cmarkup_span(t->m, s[k] == '\t' ? " " : s + k, 1, t->role, 0, -1);
     }
     int link;
     if (www) {
       CTUI_BUF b = {0};
       ctui_buf_add(&b, "https://", 8);
       ctui_buf_add(&b, s + i, u);
-      link = b.s ? ctui_wm_markup_link(t->m, b.s, b.len) : -1;
+      link = b.s ? cmarkup_link(t->m, b.s, b.len) : -1;
       free(b.s);
     } else {
-      link = ctui_wm_markup_link(t->m, s + i, u);
+      link = cmarkup_link(t->m, s + i, u);
     }
-    ctui_wm_markup_span(t->m, s + i, u,
-                        link >= 0 ? CTUI_WM_MARKUP_LINK : t->role, 0, link);
+    cmarkup_span(t->m, s + i, u, link >= 0 ? CMARKUP_LINK : t->role, 0, link);
     i += u;
     plain = i;
   }
   for (size_t k = plain; k < n; k++) {
-    ctui_wm_markup_span(t->m, s[k] == '\t' ? " " : s + k, 1, t->role, 0, -1);
+    cmarkup_span(t->m, s[k] == '\t' ? " " : s + k, 1, t->role, 0, -1);
   }
 }
 
@@ -155,27 +155,27 @@ static void line(T *t, const char *s, size_t n) {
     para_close(t);
     return;
   }
-  int role = depth    ? CTUI_WM_MARKUP_QUOTE1 + (depth - 1) % 3
-             : t->sig ? CTUI_WM_MARKUP_DIM
-                      : CTUI_WM_MARKUP_TEXT;
+  int role = depth    ? CMARKUP_QUOTE1 + (depth - 1) % 3
+             : t->sig ? CMARKUP_DIM
+                      : CMARKUP_TEXT;
   if (t->para && role != t->role) {
     para_close(t);
   }
   if (t->para) {
-    ctui_wm_markup_break(t->m);
+    cmarkup_break(t->m);
   } else {
-    t->para = ctui_wm_markup_node(t->quote[t->depth], MU_PARA);
+    t->para = cmarkup_node(t->quote[t->depth], MU_PARA);
     if (t->para == NULL) {
       return;
     }
-    t->para->sp = ctui_wm_markup_leaf(t->m);
+    t->para->sp = cmarkup_leaf(t->m);
     t->role = role;
   }
   line_text(t, s, n);
 }
 
-CTUI_WM_MARKUP *ctui_wm_markup_text(const char *text, size_t len) {
-  CTUI_WM_MARKUP *m = ctui_wm_markup_new();
+CMARKUP_MARKUP *cmarkup_text(const char *text, size_t len) {
+  CMARKUP_MARKUP *m = cmarkup_new();
   if (m == NULL) {
     return NULL;
   }
@@ -194,9 +194,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_text(const char *text, size_t len) {
   }
   para_close(&t);
   m->root->open = 0;
-  ctui_logf(E_DBG,
-            "[CTUI_WM:MARKUP] - text: %zu bytes, %d spans, %d links @ tick "
-            "%d\n",
-            len, m->nspans, m->nlinks, ctui_tick_advance());
+  cmarkup_logf(CMARKUP_LOG_DEBUG, "text: %zu bytes, %d spans, %d links", len,
+               m->nspans, m->nlinks);
   return m;
 }

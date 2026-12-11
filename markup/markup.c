@@ -3,7 +3,9 @@
 
 #include "markup/markup_internal.h"
 
-#include "ctui.h"
+#include "core/cell.h"
+#include "core/utf8.h"
+#include "json/buf.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -11,9 +13,9 @@
 #include <string.h>
 #include <strings.h>
 
-CTUI_WM_MARKUP *ctui_wm_markup_new(void) {
-  CTUI_WM_MARKUP *m = calloc(1, sizeof *m);
-  if (m == NULL || (m->root = ctui_wm_markup_node(NULL, MU_DOC)) == NULL) {
+CMARKUP_MARKUP *cmarkup_new(void) {
+  CMARKUP_MARKUP *m = calloc(1, sizeof *m);
+  if (m == NULL || (m->root = cmarkup_node(NULL, MU_DOC)) == NULL) {
     free(m);
     return NULL;
   }
@@ -22,7 +24,7 @@ CTUI_WM_MARKUP *ctui_wm_markup_new(void) {
   return m;
 }
 
-MU_NODE *ctui_wm_markup_node(MU_NODE *parent, int type) {
+MU_NODE *cmarkup_node(MU_NODE *parent, int type) {
   MU_NODE *n = calloc(1, sizeof *n);
   if (n == NULL) {
     return NULL;
@@ -48,9 +50,9 @@ MU_NODE *ctui_wm_markup_node(MU_NODE *parent, int type) {
   return n;
 }
 
-void ctui_wm_markup_node_free(MU_NODE *n) {
+void cmarkup_node_free(MU_NODE *n) {
   for (int i = 0; i < n->nkids; i++) {
-    ctui_wm_markup_node_free(n->kids[i]);
+    cmarkup_node_free(n->kids[i]);
   }
   free(n->kids);
   free(n->text.s);
@@ -60,7 +62,7 @@ void ctui_wm_markup_node_free(MU_NODE *n) {
   free(n);
 }
 
-int ctui_wm_markup_depth(const MU_NODE *n) {
+int cmarkup_depth(const MU_NODE *n) {
   int d = 0;
   for (; n; n = n->parent) {
     d++;
@@ -68,11 +70,11 @@ int ctui_wm_markup_depth(const MU_NODE *n) {
   return d;
 }
 
-void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
+void cmarkup_free(CMARKUP_MARKUP *m) {
   if (m == NULL) {
     return;
   }
-  ctui_wm_markup_node_free(m->root);
+  cmarkup_node_free(m->root);
   free(m->text.s);
   free(m->spans);
   for (int i = 0; i < m->nlinks; i++) {
@@ -94,7 +96,7 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
   free(m->anchors);
   free(m->anchor_span);
   free(m->anchor_set);
-  ctui_wm_dom_free(m->dom);
+  cmarkup_dom_free(m->dom);
   free(m->dom_span);
   free(m->span_el);
   free(m->grids);
@@ -117,7 +119,7 @@ void ctui_wm_markup_free(CTUI_WM_MARKUP *m) {
 
 static char *decoded(const char *s, size_t n);
 
-int ctui_wm_markup_px_attr(const char *s, size_t n, int *pct) {
+int cmarkup_px_attr(const char *s, size_t n, int *pct) {
   *pct = 0;
   long v = 0;
   size_t i = 0;
@@ -134,13 +136,13 @@ int ctui_wm_markup_px_attr(const char *s, size_t n, int *pct) {
   return (int)(*pct && v > 100 ? 100 : v);
 }
 
-int ctui_wm_markup_image(CTUI_WM_MARKUP *m, const char *src, size_t n) {
+int cmarkup_image(CMARKUP_MARKUP *m, const char *src, size_t n) {
   if (m->nimages >= INT16_MAX) {
     return -1;
   }
   if (m->nimages == m->images_cap) {
     int cap = m->images_cap ? m->images_cap * 2 : 8;
-    CTUI_WM_MARKUP_IMAGE *im = realloc(m->images, (size_t)cap * sizeof *im);
+    CMARKUP_IMAGE *im = realloc(m->images, (size_t)cap * sizeof *im);
     if (im == NULL) {
       return -1;
     }
@@ -151,18 +153,16 @@ int ctui_wm_markup_image(CTUI_WM_MARKUP *m, const char *src, size_t n) {
   if (s == NULL) {
     return -1;
   }
-  m->images[m->nimages] = (CTUI_WM_MARKUP_IMAGE){.src = s};
+  m->images[m->nimages] = (CMARKUP_IMAGE){.src = s};
   return m->nimages++;
 }
 
-int ctui_wm_markup_menus(const CTUI_WM_MARKUP *m,
-                         const CTUI_WM_MARKUP_MENU **out) {
+int cmarkup_menus(const CMARKUP_MARKUP *m, const CMARKUP_MENU **out) {
   *out = m->menus;
   return m->nmenus;
 }
 
-const CTUI_WM_MARKUP_MENU *ctui_wm_markup_menu_of(const CTUI_WM_MARKUP *m,
-                                                  int link) {
+const CMARKUP_MENU *cmarkup_menu_of(const CMARKUP_MARKUP *m, int link) {
   for (int i = 0; link >= 0 && i < m->nmenus; i++) {
     if (m->menus[i].link == link) {
       return &m->menus[i];
@@ -171,25 +171,24 @@ const CTUI_WM_MARKUP_MENU *ctui_wm_markup_menu_of(const CTUI_WM_MARKUP *m,
   return NULL;
 }
 
-int ctui_wm_markup_images(const CTUI_WM_MARKUP *m,
-                          const CTUI_WM_MARKUP_IMAGE **out) {
+int cmarkup_images(const CMARKUP_MARKUP *m, const CMARKUP_IMAGE **out) {
   *out = m->images;
   return m->nimages;
 }
 
-void ctui_wm_markup_iframe_text(CTUI_WM_MARKUP *m, int i) {
+void cmarkup_iframe_text(CMARKUP_MARKUP *m, int i) {
   if (i >= 0 && i < m->nimages && m->images[i].iframe) {
-    m->images[i].iframe = CTUI_WM_MARKUP_IFRAME_TEXT;
+    m->images[i].iframe = CMARKUP_IFRAME_TEXT;
   }
 }
 
-void ctui_wm_markup_iframe_rows(CTUI_WM_MARKUP *m, int i, int rows) {
+void cmarkup_iframe_rows(CMARKUP_MARKUP *m, int i, int rows) {
   if (i >= 0 && i < m->nimages && m->images[i].iframe) {
     m->images[i].rows = rows > 0 ? rows : 0;
   }
 }
 
-void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h) {
+void cmarkup_image_size(CMARKUP_MARKUP *m, int i, int w, int h) {
   if (i >= 0 && i < m->nimages) {
     m->images[i].nw = w > 0 ? w : 0;
     m->images[i].nh = h > 0 ? h : 0;
@@ -197,7 +196,7 @@ void ctui_wm_markup_image_size(CTUI_WM_MARKUP *m, int i, int w, int h) {
   }
 }
 
-static MU_SPAN *span_new(CTUI_WM_MARKUP *m) {
+static MU_SPAN *span_new(CMARKUP_MARKUP *m) {
   if (m->nspans == m->spans_cap) {
     int cap = m->spans_cap ? m->spans_cap * 2 : 64;
     MU_SPAN *s = realloc(m->spans, (size_t)cap * sizeof *s);
@@ -210,18 +209,18 @@ static MU_SPAN *span_new(CTUI_WM_MARKUP *m) {
   return &m->spans[m->nspans++];
 }
 
-int ctui_wm_markup_leaf(CTUI_WM_MARKUP *m) {
+int cmarkup_leaf(CMARKUP_MARKUP *m) {
   m->leaf = m->nspans;
   return m->nspans;
 }
 
-void ctui_wm_markup_span(CTUI_WM_MARKUP *m, const char *s, size_t n, int role,
-                         int attr, int link) {
-  ctui_wm_markup_span_hue(m, s, n, role, attr, link, 0);
+void cmarkup_span(CMARKUP_MARKUP *m, const char *s, size_t n, int role,
+                  int attr, int link) {
+  cmarkup_span_hue(m, s, n, role, attr, link, 0);
 }
 
-void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
-                             int role, int attr, int link, int hue) {
+void cmarkup_span_hue(CMARKUP_MARKUP *m, const char *s, size_t n, int role,
+                      int attr, int link, int hue) {
   if (n == 0) {
     return;
   }
@@ -252,7 +251,7 @@ void ctui_wm_markup_span_hue(CTUI_WM_MARKUP *m, const char *s, size_t n,
   }
 }
 
-void ctui_wm_markup_break(CTUI_WM_MARKUP *m) {
+void cmarkup_break(CMARKUP_MARKUP *m) {
   MU_SPAN *sp = span_new(m);
   if (sp) {
     *sp = (MU_SPAN){
@@ -260,7 +259,7 @@ void ctui_wm_markup_break(CTUI_WM_MARKUP *m) {
   }
 }
 
-int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n) {
+int cmarkup_link(CMARKUP_MARKUP *m, const char *s, size_t n) {
   if (m->nlinks >= INT16_MAX) {
     return -1;
   }
@@ -293,16 +292,14 @@ int ctui_wm_markup_link(CTUI_WM_MARKUP *m, const char *s, size_t n) {
   return m->nlinks++;
 }
 
-void ctui_wm_markup_link_target(CTUI_WM_MARKUP *m, int link, const char *s,
-                                size_t n) {
+void cmarkup_link_target(CMARKUP_MARKUP *m, int link, const char *s, size_t n) {
   if (link < 0 || link >= m->nlinks || m->link_targets[link] || !n) {
     return;
   }
   m->link_targets[link] = decoded(s, n);
 }
 
-void ctui_wm_markup_link_title(CTUI_WM_MARKUP *m, int link, const char *s,
-                               size_t n) {
+void cmarkup_link_title(CMARKUP_MARKUP *m, int link, const char *s, size_t n) {
   if (link < 0 || link >= m->nlinks || m->link_titles[link]) {
     return;
   }
@@ -337,7 +334,7 @@ static char *decoded(const char *s, size_t n) {
   ctui_buf_add(&b, "", 0);
   for (size_t i = 0; i < n;) {
     char ent[8];
-    size_t k = s[i] == '&' ? ctui_wm_markup_entity(s + i, n - i, ent) : 0;
+    size_t k = s[i] == '&' ? cmarkup_entity(s + i, n - i, ent) : 0;
     if (k) {
       ctui_buf_add(&b, ent, strlen(ent));
       i += k;
@@ -358,7 +355,7 @@ static uint32_t id_hash(const char *s) {
 }
 
 /* id's slot in the set: where it is, or the free one it would go in */
-static int anchor_slot(const CTUI_WM_MARKUP *m, const char *id) {
+static int anchor_slot(const CMARKUP_MARKUP *m, const char *id) {
   uint32_t mask = (uint32_t)m->anchor_set_cap - 1;
   for (uint32_t i = id_hash(id) & mask;; i = (i + 1) & mask) {
     int a = m->anchor_set[i];
@@ -368,12 +365,12 @@ static int anchor_slot(const CTUI_WM_MARKUP *m, const char *id) {
   }
 }
 
-static int anchor_has(const CTUI_WM_MARKUP *m, const char *id) {
+static int anchor_has(const CMARKUP_MARKUP *m, const char *id) {
   return m->anchor_set_cap && m->anchor_set[anchor_slot(m, id)] != 0;
 }
 
 /* the set grown to hold one more: 0, or -1 without memory */
-static int anchor_set_grow(CTUI_WM_MARKUP *m) {
+static int anchor_set_grow(CMARKUP_MARKUP *m) {
   if ((m->nanchors + 1) * 2 <= m->anchor_set_cap) {
     return 0;
   }
@@ -391,7 +388,7 @@ static int anchor_set_grow(CTUI_WM_MARKUP *m) {
   return 0;
 }
 
-static void anchor_add(CTUI_WM_MARKUP *m, char *id, int span) {
+static void anchor_add(CMARKUP_MARKUP *m, char *id, int span) {
   if (!id || !id[0] || anchor_has(m, id) || anchor_set_grow(m) != 0) {
     free(id);
     return;
@@ -415,7 +412,7 @@ static void anchor_add(CTUI_WM_MARKUP *m, char *id, int span) {
   m->anchor_span[m->nanchors++] = span;
 }
 
-void ctui_wm_markup_anchor(CTUI_WM_MARKUP *m, const char *s, size_t n) {
+void cmarkup_anchor(CMARKUP_MARKUP *m, const char *s, size_t n) {
   while (n > 0 && (*s == ' ' || *s == '\t' || *s == '\n')) {
     s++;
     n--;
@@ -430,7 +427,7 @@ void ctui_wm_markup_anchor(CTUI_WM_MARKUP *m, const char *s, size_t n) {
   m->nojoin = 1;
 }
 
-void ctui_wm_markup_slug(CTUI_WM_MARKUP *m, int sp) {
+void cmarkup_slug(CMARKUP_MARKUP *m, int sp) {
   CTUI_BUF b = {0};
   ctui_buf_add(&b, "", 0);
   for (int i = sp; i < m->nspans && b.len < 400; i++) {
@@ -494,7 +491,7 @@ static const struct {
     {"iexcl", 0xa1},    {"iquest", 0xbf},   {"check", 0x2713},
 };
 
-size_t ctui_wm_markup_entity(const char *s, size_t n, char out[8]) {
+size_t cmarkup_entity(const char *s, size_t n, char out[8]) {
   if (n < 3 || s[0] != '&') {
     return 0;
   }
@@ -545,7 +542,7 @@ static int name_char(char c) {
   return isalnum((unsigned char)c) || c == '-' || c == ':' || c == '_';
 }
 
-size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
+size_t cmarkup_tag(const char *s, size_t n, MU_TAG *t) {
   memset(t, 0, sizeof *t);
   if (n < 3 || s[0] != '<') {
     return 0;
@@ -663,7 +660,7 @@ size_t ctui_wm_markup_tag(const char *s, size_t n, MU_TAG *t) {
   return 0;
 }
 
-int ctui_wm_markup_tag_style(const char *name, int *role) {
+int cmarkup_tag_style(const char *name, int *role) {
   static const struct {
     const char *name;
     int attr;
@@ -683,7 +680,7 @@ int ctui_wm_markup_tag_style(const char *name, int *role) {
   }
   if (strcmp(name, "code") == 0 || strcmp(name, "kbd") == 0 ||
       strcmp(name, "tt") == 0 || strcmp(name, "samp") == 0) {
-    *role = CTUI_WM_MARKUP_CODE;
+    *role = CMARKUP_CODE;
   }
   return 0;
 }

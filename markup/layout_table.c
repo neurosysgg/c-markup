@@ -1,8 +1,6 @@
 #include "markup/css.h"
 #include "markup/layout_internal.h"
 
-#include "ctui.h"
-
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,7 +11,7 @@
  * as their cells, and their lines zipped between the bars. */
 
 /* a frame's edges along its cells' outer side, all four */
-#define BOTH (CTUI_WM_MARKUP_FLUSH_ROWS | CTUI_WM_MARKUP_FLUSH_COLS)
+#define BOTH (CMARKUP_FLUSH_ROWS | CMARKUP_FLUSH_COLS)
 
 static int has_table(const MU_NODE *n) {
   for (int i = 0; i < n->nkids; i++) {
@@ -33,20 +31,20 @@ static void table_flat(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     const MU_NODE *row = n->kids[r];
     for (int c = 0; c < row->nkids; c++) {
       const MU_NODE *cell = row->kids[c];
-      if (ctui_wm_markup_empty(L, cell)) {
+      if (cmarkup_empty(L, cell)) {
         continue;
       }
       if (!first) {
-        ctui_wm_markup_line_new(o, 0);
+        cmarkup_line_new(o, 0);
       }
       first = 0;
       int from = o->nlines, mark = o->nframes;
-      ctui_wm_markup_blocks(L, o, cell, width, 0);
+      cmarkup_blocks(L, o, cell, width, 0);
       if (L->frames && cell->panel && !MEASURING(width) && o->nlines > from) {
         /* its background as a panel across the width (HN's bar) */
-        ctui_wm_markup_frames_in(o, mark);
-        ctui_wm_markup_frame(o, from, o->nlines - 1, 0, width,
-                             CTUI_WM_CSS_BORDER_SOLID, 0, 1, BOTH);
+        cmarkup_frames_in(o, mark);
+        cmarkup_frame(o, from, o->nlines - 1, 0, width,
+                      CMARKUP_CSS_BORDER_SOLID, 0, 1, BOTH);
         if (o->nframes > mark) {
           o->frames[o->nframes - 1].fill = cell->panel;
         }
@@ -169,7 +167,7 @@ static int grid_place(const MU_NODE *n, GRID *g) {
 
 static void grid_free(GRID *g) {
   for (int i = 0; g->cell && i < g->ncells; i++) {
-    ctui_wm_markup_out_free(&g->cell[i].out);
+    cmarkup_out_free(&g->cell[i].out);
   }
   free(g->cell);
   free(g->at);
@@ -178,33 +176,32 @@ static void grid_free(GRID *g) {
 /* a rule across the table above row r (r == nrows: below the last; the
  * rows on either side decide its joins) */
 static void border(const MU_LAY *L, MU_OUT *o, const GRID *g, int r) {
-  ctui_wm_markup_line_new(o, 0);
+  cmarkup_line_new(o, 0);
   int tw = 1;
   for (int c = 0; c < g->ncols; c++) {
     tw += g->w[c] + 3;
   }
   if (L->frames) {
     /* the table's frame runs through it: blank */
-    ctui_wm_markup_repeat(o, " ", tw, CTUI_WM_MARKUP_TEXT);
+    cmarkup_repeat(o, " ", tw, CMARKUP_TEXT);
     return;
   }
   int top = r == 0, bottom = r == g->nrows;
   const char *l = top ? "┌" : bottom ? "└" : "├";
   const char *e = top ? "┐" : bottom ? "┘" : "┤";
-  ctui_wm_markup_run_add(o, l, strlen(l), CTUI_WM_MARKUP_MARK, 0, -1);
+  cmarkup_run_add(o, l, strlen(l), CMARKUP_MARK, 0, -1);
   for (int c = 0; c < g->ncols; c++) {
-    ctui_wm_markup_repeat(o, "─", g->w[c] + 2, CTUI_WM_MARKUP_MARK);
+    cmarkup_repeat(o, "─", g->w[c] + 2, CMARKUP_MARK);
     const char *j = e;
     if (c + 1 < g->ncols) {
       int up = !top && splits(g, r - 1, c), dn = !bottom && splits(g, r, c);
       j = up && dn ? "┼" : up ? "┴" : dn ? "┬" : "─";
     }
-    ctui_wm_markup_run_add(o, j, strlen(j), CTUI_WM_MARKUP_MARK, 0, -1);
+    cmarkup_run_add(o, j, strlen(j), CMARKUP_MARK, 0, -1);
   }
 }
 
-void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                          int width) {
+void cmarkup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width) {
   GRID g;
   if (grid_place(n, &g) != 0) {
     grid_free(&g);
@@ -231,7 +228,7 @@ void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       if ((cl->cs > 1) != pass) {
         continue;
       }
-      int cw = ctui_wm_markup_natural(L, cl->n) - 3 * (cl->cs - 1);
+      int cw = cmarkup_natural(L, cl->n) - 3 * (cl->cs - 1);
       for (int c = cl->c0; c < cl->c0 + cl->cs; c++) {
         cw -= nat[c];
       }
@@ -240,7 +237,7 @@ void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       }
     }
   }
-  ctui_wm_markup_share(nat, ncols, avail, w);
+  cmarkup_share(nat, ncols, avail, w);
   /* each cell laid out at its columns' width; each row as tall as its
    * cells, one spanning rows making its last one taller if it has to */
   int *h = calloc((size_t)g.nrows + 1, sizeof *h);
@@ -267,7 +264,7 @@ void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
       for (int c = cl->c0; c < cl->c0 + cl->cs; c++) {
         cl->w += w[c];
       }
-      ctui_wm_markup_blocks(L, &cl->out, cl->n, cl->w, 0);
+      cmarkup_blocks(L, &cl->out, cl->n, cl->w, 0);
       int room = 0;
       for (int r = cl->r0; r <= cl->r1; r++) {
         room += h[r];
@@ -284,15 +281,15 @@ void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     CELL *cl = &g.cell[i];
     int va = cl->n->valign;
     int room = top_of[cl->r1 + 1] - top_of[cl->r0] - cl->out.nlines;
-    cl->down = va == CTUI_WM_CSS_VALIGN_MIDDLE   ? room / 2
-               : va == CTUI_WM_CSS_VALIGN_BOTTOM ? room
+    cl->down = va == CMARKUP_CSS_VALIGN_MIDDLE   ? room / 2
+               : va == CMARKUP_CSS_VALIGN_BOTTOM ? room
                                                  : 0;
   }
   /* drawn (frames): the table raised round its cells, each sunken
    * (Netscape's); collapsed borders a flat line each */
   int framed = L->frames && !MEASURING(width);
   const char *bar = framed ? " " : "│";
-  int bar_role = framed ? CTUI_WM_MARKUP_TEXT : CTUI_WM_MARKUP_MARK;
+  int bar_role = framed ? CMARKUP_TEXT : CMARKUP_MARK;
   int top = o->nlines, mark = o->nframes;
   /* collapsed and drawn: the cells' own lines are its edges, flush on
    * their rows -- no rows above and below for them */
@@ -304,33 +301,33 @@ void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     int row_mark = o->nframes;
     first[r] = o->nlines;
     for (int row_li = 0; row_li < h[r]; row_li++) {
-      ctui_wm_markup_line_new(o, 0);
-      ctui_wm_markup_run_add(o, bar, strlen(bar), bar_role, 0, -1);
+      cmarkup_line_new(o, 0);
+      cmarkup_run_add(o, bar, strlen(bar), bar_role, 0, -1);
       for (int c = 0; c < ncols;) {
         int k = grid_at(&g, r, c);
         CELL *cl = k >= 0 ? &g.cell[k] : NULL;
         int cw = cl ? cl->w : w[c];
         int li = cl ? top_of[r] - top_of[cl->r0] + row_li - cl->down : -1;
         int has = cl && li >= 0 && li < cl->out.nlines;
-        int lw = has ? ctui_wm_markup_line_width(&cl->out, li) : 0;
+        int lw = has ? cmarkup_line_width(&cl->out, li) : 0;
         int gap = cw - lw > 0 ? cw - lw : 0;
         int align = n->align[c];
         int before = align == MU_ALIGN_RIGHT    ? gap
                      : align == MU_ALIGN_CENTER ? gap / 2
                                                 : 0;
-        ctui_wm_markup_repeat(o, " ", 1 + before, CTUI_WM_MARKUP_TEXT);
+        cmarkup_repeat(o, " ", 1 + before, CMARKUP_TEXT);
         if (has) {
-          ctui_wm_markup_copy_line(o, &cl->out, li);
+          cmarkup_copy_line(o, &cl->out, li);
           o->lines[o->nlines - 1].fill = 0;
         }
-        ctui_wm_markup_repeat(o, " ", gap - before + 1, CTUI_WM_MARKUP_TEXT);
-        ctui_wm_markup_run_add(o, bar, strlen(bar), bar_role, 0, -1);
+        cmarkup_repeat(o, " ", gap - before + 1, CMARKUP_TEXT);
+        cmarkup_run_add(o, bar, strlen(bar), bar_role, 0, -1);
         c += cl ? cl->cs : 1;
       }
     }
     if (framed) {
       /* the cells ending on this row, sunken round their rows */
-      ctui_wm_markup_frames_in(o, row_mark);
+      cmarkup_frames_in(o, row_mark);
       for (int i = 0; i < g.ncells; i++) {
         const CELL *cl = &g.cell[i];
         if (cl->r1 != r) {
@@ -344,13 +341,13 @@ void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
         if (n->box.collapse) {
           /* a line between cells, shared: through the bars' columns,
            * the row above's bottom its top */
-          ctui_wm_markup_frame(o, first[cl->r0], o->nlines - 1, at - 1,
-                               cl->w + 4, CTUI_WM_CSS_BORDER_SOLID,
-                               cl->r0 ? 0xf & ~(1 << CTUI_WM_CSS_TOP) : 0xf, 1,
-                               CTUI_WM_MARKUP_FLUSH_ROWS);
+          cmarkup_frame(o, first[cl->r0], o->nlines - 1, at - 1, cl->w + 4,
+                        CMARKUP_CSS_BORDER_SOLID,
+                        cl->r0 ? 0xf & ~(1 << CMARKUP_CSS_TOP) : 0xf, 1,
+                        CMARKUP_FLUSH_ROWS);
         } else {
-          ctui_wm_markup_frame(o, first[cl->r0], o->nlines - 1, at, cl->w + 2,
-                               CTUI_WM_CSS_BORDER_INSET, 0xf, 1, BOTH);
+          cmarkup_frame(o, first[cl->r0], o->nlines - 1, at, cl->w + 2,
+                        CMARKUP_CSS_BORDER_INSET, 0xf, 1, BOTH);
         }
         if (o->nframes > was) {
           o->frames[o->nframes - 1].fill = cl->n->panel;
@@ -368,9 +365,9 @@ void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
     for (int c = 0; c < ncols; c++) {
       tw += w[c] + 3;
     }
-    ctui_wm_markup_frames_in(o, mark);
-    ctui_wm_markup_frame(o, top, o->nlines - 1, 0, tw,
-                         CTUI_WM_CSS_BORDER_OUTSET, 0xf, 2, 0);
+    cmarkup_frames_in(o, mark);
+    cmarkup_frame(o, top, o->nlines - 1, 0, tw, CMARKUP_CSS_BORDER_OUTSET, 0xf,
+                  2, 0);
   }
   free(first);
   free(h);

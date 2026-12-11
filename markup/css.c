@@ -2,10 +2,13 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "markup/css_internal.h"
+#include "markup/log.h"
 
-#include "ctui.h"
+#include "core/utf8.h"
+#include "json/buf.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -201,7 +204,7 @@ static void url(CSS_LEX *lx, CSS_TOK *t) {
   t->type = CSS_URL;
 }
 
-int ctui_wm_css_lex(CSS_LEX *lx, CSS_TOK *t) {
+int cmarkup_css_lex(CSS_LEX *lx, CSS_TOK *t) {
   for (;;) {
     if (at(lx, 0) == '/' && at(lx, 1) == '*') {
       const char *e = NULL;
@@ -283,27 +286,27 @@ int ctui_wm_css_lex(CSS_LEX *lx, CSS_TOK *t) {
   return t->type;
 }
 
-int ctui_wm_css_peek(CSS_LEX *lx, CSS_TOK *t) {
+int cmarkup_css_peek(CSS_LEX *lx, CSS_TOK *t) {
   size_t keep = lx->at;
-  int type = ctui_wm_css_lex(lx, t);
+  int type = cmarkup_css_lex(lx, t);
   lx->at = keep;
   return type;
 }
 
-void ctui_wm_css_skip_ws(CSS_LEX *lx) {
+void cmarkup_css_skip_ws(CSS_LEX *lx) {
   CSS_TOK t;
-  while (ctui_wm_css_peek(lx, &t) == CSS_WS) {
-    ctui_wm_css_lex(lx, &t);
+  while (cmarkup_css_peek(lx, &t) == CSS_WS) {
+    cmarkup_css_lex(lx, &t);
   }
 }
 
-void ctui_wm_css_skip_block(CSS_LEX *lx, int close) {
+void cmarkup_css_skip_block(CSS_LEX *lx, int close) {
   int want[64];
   int depth = 0;
   want[depth++] = close;
   CSS_TOK t;
   while (depth > 0) {
-    int type = ctui_wm_css_lex(lx, &t);
+    int type = cmarkup_css_lex(lx, &t);
     if (type == CSS_EOF) {
       return;
     }
@@ -329,7 +332,7 @@ void ctui_wm_css_skip_block(CSS_LEX *lx, int close) {
 
 static const char *const props[P_COUNT];
 
-const char *ctui_wm_css_prop_name(int prop) {
+const char *cmarkup_css_prop_name(int prop) {
   return prop >= 0 && prop < P_COUNT && props[prop] ? props[prop] : "?";
 }
 
@@ -439,7 +442,7 @@ static const char *const props[P_COUNT] = {
 #define SHEET_MAX_DEPTH 16
 
 typedef struct {
-  CTUI_WM_CSS_SHEET *sh;
+  CMARKUP_CSS_SHEET *sh;
   const char *s;
   size_t n;
   uint32_t order;
@@ -448,7 +451,7 @@ typedef struct {
   const char *doc; /* a user's sheet's page: @-moz-document judged on it */
 } SP;
 
-static uint32_t sheet_str(CTUI_WM_CSS_SHEET *sh, const char *s, size_t n) {
+static uint32_t sheet_str(CMARKUP_CSS_SHEET *sh, const char *s, size_t n) {
   size_t at = sh->pool.len;
   ctui_buf_add(&sh->pool, s, n);
   ctui_buf_add(&sh->pool, "", 1);
@@ -617,7 +620,7 @@ static int display_ok(const char *v, size_t n) {
   CSS_LEX lx = {.s = v, .n = n};
   CSS_TOK t;
   int type, any = 0;
-  while ((type = ctui_wm_css_lex(&lx, &t)) != CSS_EOF) {
+  while ((type = cmarkup_css_lex(&lx, &t)) != CSS_EOF) {
     if (type == CSS_FUNCTION) {
       return 1; /* var(): known only when it's used */
     }
@@ -637,7 +640,7 @@ static int display_ok(const char *v, size_t n) {
 }
 
 /* one declaration, s[a..b) */
-static void decl(CTUI_WM_CSS_SHEET *sh, const char *s, size_t a, size_t b) {
+static void decl(CMARKUP_CSS_SHEET *sh, const char *s, size_t a, size_t b) {
   size_t colon = find_top(s, b, a, ":");
   if (colon >= b) {
     return;
@@ -694,7 +697,7 @@ static void decl(CTUI_WM_CSS_SHEET *sh, const char *s, size_t a, size_t b) {
                  .value = sheet_str(sh, s + va, vb - va)};
 }
 
-uint32_t ctui_wm_css_decls(CTUI_WM_CSS_SHEET *sh, const char *s, size_t len,
+uint32_t cmarkup_css_decls(CMARKUP_CSS_SHEET *sh, const char *s, size_t len,
                            uint32_t *n) {
   uint32_t first = (uint32_t)sh->ndecls;
   for (size_t i = 0; i < len;) {
@@ -710,18 +713,18 @@ uint32_t ctui_wm_css_decls(CTUI_WM_CSS_SHEET *sh, const char *s, size_t len,
 
 typedef struct {
   CSS_LEX lx;
-  const CTUI_WM_CSS_MEDIA *m;
+  const CMARKUP_CSS_MEDIA *m;
   int bad;
 } MQ;
 
 static int mq_tok(MQ *q, CSS_TOK *t) {
-  ctui_wm_css_skip_ws(&q->lx);
-  return ctui_wm_css_lex(&q->lx, t);
+  cmarkup_css_skip_ws(&q->lx);
+  return cmarkup_css_lex(&q->lx, t);
 }
 
 static int mq_peek(MQ *q, CSS_TOK *t) {
-  ctui_wm_css_skip_ws(&q->lx);
-  return ctui_wm_css_peek(&q->lx, t);
+  cmarkup_css_skip_ws(&q->lx);
+  return cmarkup_css_peek(&q->lx, t);
 }
 
 /* a length in px: 1 if it is one we know */
@@ -813,7 +816,7 @@ static int mq_feature(MQ *q) {
           ops[nop][l + 1] = '\0';
         }
         CSS_TOK y;
-        if (!(ctui_wm_css_peek(&q->lx, &y) == CSS_DELIM && y.delim == '=')) {
+        if (!(cmarkup_css_peek(&q->lx, &y) == CSS_DELIM && y.delim == '=')) {
           nop++;
         }
       }
@@ -825,7 +828,7 @@ static int mq_feature(MQ *q) {
       snprintf(name, sizeof name, "%s", x.v);
       size_t at = q->lx.at;
       CSS_CALC cv;
-      if (ctui_wm_css_calc(&q->lx, name, 16, q->m, &cv) && cv.pct == 0) {
+      if (cmarkup_css_calc(&q->lx, name, 16, q->m, &cv) && cv.pct == 0) {
         x = (CSS_TOK){.type = CSS_DIMENSION, .num = cv.px};
         snprintf(x.unit, sizeof x.unit, "px");
         if (n < 6) {
@@ -836,7 +839,7 @@ static int mq_feature(MQ *q) {
       q->lx.at = at;
     }
     if (type == CSS_LPAREN || type == CSS_FUNCTION) {
-      ctui_wm_css_skip_block(&q->lx, CSS_RPAREN);
+      cmarkup_css_skip_block(&q->lx, CSS_RPAREN);
       q->bad = 1;
       continue;
     }
@@ -901,8 +904,8 @@ static int mq_in_parens(MQ *q, int depth) {
   size_t keep = q->lx.at;
   int nested = a.type == CSS_LPAREN;
   if (a.type == CSS_IDENT && !strcasecmp(a.v, "not")) {
-    ctui_wm_css_skip_ws(&q->lx);
-    ctui_wm_css_lex(&q->lx, &b);
+    cmarkup_css_skip_ws(&q->lx);
+    cmarkup_css_lex(&q->lx, &b);
     nested = mq_peek(q, &b) == CSS_LPAREN;
     q->lx.at = keep;
   }
@@ -967,8 +970,8 @@ static int mq_query(MQ *q) {
   return neg ? !v : v;
 }
 
-int ctui_wm_css_media_match(const char *s, size_t n,
-                            const CTUI_WM_CSS_MEDIA *m) {
+int cmarkup_css_media_match(const char *s, size_t n,
+                            const CMARKUP_CSS_MEDIA *m) {
   MQ q = {.lx = {.s = s, .n = n}, .m = m};
   CSS_TOK t;
   if (mq_peek(&q, &t) == CSS_EOF) {
@@ -984,7 +987,7 @@ int ctui_wm_css_media_match(const char *s, size_t n,
     while (mq_peek(&q, &t) != CSS_COMMA && t.type != CSS_EOF) {
       mq_tok(&q, &t);
       if (t.type == CSS_LPAREN || t.type == CSS_FUNCTION) {
-        ctui_wm_css_skip_block(&q.lx, CSS_RPAREN);
+        cmarkup_css_skip_block(&q.lx, CSS_RPAREN);
       }
     }
     if (mq_tok(&q, &t) != CSS_COMMA) {
@@ -1008,7 +1011,7 @@ static int sup_in_parens(MQ *q, int depth) {
   }
   if (type == CSS_FUNCTION && !strcasecmp(t.v, "selector")) {
     size_t a = q->lx.at;
-    ctui_wm_css_skip_block(&q->lx, CSS_RPAREN);
+    cmarkup_css_skip_block(&q->lx, CSS_RPAREN);
     size_t b = q->lx.at > a ? q->lx.at - 1 : a;
     char buf[512];
     if (b - a >= sizeof buf) {
@@ -1016,12 +1019,12 @@ static int sup_in_parens(MQ *q, int depth) {
     }
     memcpy(buf, q->lx.s + a, b - a);
     buf[b - a] = '\0';
-    CTUI_WM_CSS_SEL *sel = ctui_wm_css_sel_parse(buf, NULL, 0);
-    ctui_wm_css_sel_free(sel);
+    CMARKUP_CSS_SEL *sel = cmarkup_css_sel_parse(buf, NULL, 0);
+    cmarkup_css_sel_free(sel);
     return sel != NULL;
   }
   if (type == CSS_FUNCTION) {
-    ctui_wm_css_skip_block(&q->lx, CSS_RPAREN);
+    cmarkup_css_skip_block(&q->lx, CSS_RPAREN);
     return 0;
   }
   if (type != CSS_LPAREN) {
@@ -1036,7 +1039,7 @@ static int sup_in_parens(MQ *q, int depth) {
     mq_tok(q, &t);
     return v;
   }
-  ctui_wm_css_skip_block(&q->lx, CSS_RPAREN);
+  cmarkup_css_skip_block(&q->lx, CSS_RPAREN);
   return a.type == CSS_IDENT;
 }
 
@@ -1055,7 +1058,7 @@ static int sup_cond(MQ *q, int depth) {
 
 /* --- rules --- */
 
-static int rule_add(CTUI_WM_CSS_SHEET *sh, const SEL_COMPLEX *x, uint32_t order,
+static int rule_add(CMARKUP_CSS_SHEET *sh, const SEL_COMPLEX *x, uint32_t order,
                     uint32_t decl0, uint32_t ndecl) {
   if (sh->nrules == sh->rcap) {
     int cap = sh->rcap ? sh->rcap * 2 : 64;
@@ -1071,10 +1074,10 @@ static int rule_add(CTUI_WM_CSS_SHEET *sh, const SEL_COMPLEX *x, uint32_t order,
   return 0;
 }
 
-static int sel_keep(CTUI_WM_CSS_SHEET *sh, CTUI_WM_CSS_SEL *sel) {
+static int sel_keep(CMARKUP_CSS_SHEET *sh, CMARKUP_CSS_SEL *sel) {
   if (sh->nsels == sh->scap) {
     int cap = sh->scap ? sh->scap * 2 : 64;
-    CTUI_WM_CSS_SEL **s = realloc(sh->sels, (size_t)cap * sizeof *s);
+    CMARKUP_CSS_SEL **s = realloc(sh->sels, (size_t)cap * sizeof *s);
     if (!s) {
       return -1;
     }
@@ -1138,13 +1141,13 @@ static void rules(SP *p, size_t from, size_t to, const char *parent, int depth);
  * declarations, then its nested rules and conditions */
 static void style_block(SP *p, size_t from, size_t to, const char *sel_text,
                         int depth) {
-  CTUI_WM_CSS_SHEET *sh = p->sh;
-  CTUI_WM_CSS_SEL *sel = ctui_wm_css_sel_parse(sel_text, NULL, 0);
+  CMARKUP_CSS_SHEET *sh = p->sh;
+  CMARKUP_CSS_SEL *sel = cmarkup_css_sel_parse(sel_text, NULL, 0);
   if (!sel) {
     return;
   }
   if (sel_keep(sh, sel) != 0) {
-    ctui_wm_css_sel_free(sel);
+    cmarkup_css_sel_free(sel);
     p->failed = 1;
     return;
   }
@@ -1221,10 +1224,10 @@ static int at_is(const char *s, size_t a, size_t b, const char *name) {
 static int import_supports(MQ *q) {
   CSS_LEX ahead = q->lx;
   CSS_TOK t;
-  ctui_wm_css_skip_ws(&ahead);
-  if (ctui_wm_css_lex(&ahead, &t) == CSS_IDENT) {
-    ctui_wm_css_skip_ws(&ahead);
-    if (ctui_wm_css_peek(&ahead, &t) == CSS_COLON) {
+  cmarkup_css_skip_ws(&ahead);
+  if (cmarkup_css_lex(&ahead, &t) == CSS_IDENT) {
+    cmarkup_css_skip_ws(&ahead);
+    if (cmarkup_css_peek(&ahead, &t) == CSS_COLON) {
       return 1;
     }
   }
@@ -1234,7 +1237,7 @@ static int import_supports(MQ *q) {
 /* "@import" s[a..b): url("x") / "x", then layer / layer(name),
  * supports(...) and a media query list; kept when they hold */
 static void import_rule(SP *p, size_t a, size_t b) {
-  CTUI_WM_CSS_SHEET *sh = p->sh;
+  CMARKUP_CSS_SHEET *sh = p->sh;
   MQ q = {.lx = {.s = p->s, .n = b, .at = a}, .m = &sh->media};
   CSS_TOK t;
   int type = mq_tok(&q, &t);
@@ -1259,20 +1262,20 @@ static void import_rule(SP *p, size_t a, size_t b) {
     mq_tok(&q, &t);
   } else if (t.type == CSS_FUNCTION && !strcasecmp(t.v, "layer")) {
     mq_tok(&q, &t);
-    ctui_wm_css_skip_block(&q.lx, CSS_RPAREN);
+    cmarkup_css_skip_block(&q.lx, CSS_RPAREN);
   }
   if (mq_peek(&q, &t) == CSS_FUNCTION && !strcasecmp(t.v, "supports")) {
     mq_tok(&q, &t);
     size_t in = q.lx.at;
-    ctui_wm_css_skip_block(&q.lx, CSS_RPAREN);
+    cmarkup_css_skip_block(&q.lx, CSS_RPAREN);
     MQ sq = {.lx = {.s = p->s, .n = q.lx.at > in ? q.lx.at - 1 : in, .at = in},
              .m = &sh->media};
     if (!import_supports(&sq)) {
       return;
     }
   }
-  ctui_wm_css_skip_ws(&q.lx);
-  if (!ctui_wm_css_media_match(p->s + q.lx.at, b - q.lx.at, &sh->media)) {
+  cmarkup_css_skip_ws(&q.lx);
+  if (!cmarkup_css_media_match(p->s + q.lx.at, b - q.lx.at, &sh->media)) {
     return;
   }
   if (sh->nimports == sh->icap) {
@@ -1348,7 +1351,7 @@ static void rules(SP *p, size_t from, size_t to, const char *parent,
       if (depth >= SHEET_MAX_DEPTH) {
         ok = 0;
       } else if (at_is(s, i, na, "media")) {
-        ok = ctui_wm_css_media_match(s + na, e - na, &p->sh->media);
+        ok = cmarkup_css_media_match(s + na, e - na, &p->sh->media);
       } else if (at_is(s, i, na, "supports")) {
         MQ q = {.lx = {.s = s + na, .n = e - na}, .m = &p->sh->media};
         ok = sup_cond(&q, 0);
@@ -1356,7 +1359,7 @@ static void rules(SP *p, size_t from, size_t to, const char *parent,
         ok = 1;
       } else if (at_is(s, i, na, "-moz-document") ||
                  at_is(s, i, na, "document")) {
-        ok = ctui_wm_css_document_match(s + na, e - na, p->doc);
+        ok = cmarkup_css_document_match(s + na, e - na, p->doc);
       }
       if (ok && parent) {
         /* inside a style rule: declarations for it, and nested rules */
@@ -1384,12 +1387,12 @@ static void rules(SP *p, size_t from, size_t to, const char *parent,
   }
 }
 
-void ctui_wm_css_sheet_free(CTUI_WM_CSS_SHEET *sh) {
+void cmarkup_css_sheet_free(CMARKUP_CSS_SHEET *sh) {
   if (!sh) {
     return;
   }
   for (int i = 0; i < sh->nsels; i++) {
-    ctui_wm_css_sel_free(sh->sels[i]);
+    cmarkup_css_sel_free(sh->sels[i]);
   }
   free(sh->sels);
   free(sh->rules);
@@ -1400,33 +1403,31 @@ void ctui_wm_css_sheet_free(CTUI_WM_CSS_SHEET *sh) {
   free(sh);
 }
 
-int ctui_wm_css_sheet_rules(const CTUI_WM_CSS_SHEET *sh) {
+int cmarkup_css_sheet_rules(const CMARKUP_CSS_SHEET *sh) {
   return sh ? sh->nrules : 0;
 }
 
-CTUI_WM_CSS_SHEET *ctui_wm_css_sheet_parse(const char *s, size_t n,
-                                           const CTUI_WM_CSS_MEDIA *media) {
-  return ctui_wm_css_sheet_parse_doc(s, n, media, NULL);
+CMARKUP_CSS_SHEET *cmarkup_css_sheet_parse(const char *s, size_t n,
+                                           const CMARKUP_CSS_MEDIA *media) {
+  return cmarkup_css_sheet_parse_doc(s, n, media, NULL);
 }
 
-CTUI_WM_CSS_SHEET *ctui_wm_css_sheet_parse_doc(const char *s, size_t n,
-                                               const CTUI_WM_CSS_MEDIA *media,
+CMARKUP_CSS_SHEET *cmarkup_css_sheet_parse_doc(const char *s, size_t n,
+                                               const CMARKUP_CSS_MEDIA *media,
                                                const char *url) {
-  CTUI_WM_CSS_SHEET *sh = calloc(1, sizeof *sh);
+  CMARKUP_CSS_SHEET *sh = calloc(1, sizeof *sh);
   if (!sh) {
     return NULL;
   }
-  sh->media = media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
+  sh->media = media ? *media : (CMARKUP_CSS_MEDIA){.width = 640, .height = 400};
   sheet_str(sh, "", 0);
   SP p = {.sh = sh, .s = s, .n = n, .doc = url};
   rules(&p, 0, n, NULL, 0);
   if (p.failed || !sh->pool.s) {
-    ctui_wm_css_sheet_free(sh);
+    cmarkup_css_sheet_free(sh);
     return NULL;
   }
-  ctui_logf(E_DBG,
-            "[CTUI_WM:MARKUP] - css: %zu bytes, %d rules, %d declarations @ "
-            "tick %d\n",
-            n, sh->nrules, sh->ndecls, ctui_tick_advance());
+  cmarkup_logf(CMARKUP_LOG_DEBUG, "css: %zu bytes, %d rules, %d declarations",
+               n, sh->nrules, sh->ndecls);
   return sh;
 }

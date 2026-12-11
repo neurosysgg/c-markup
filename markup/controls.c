@@ -3,7 +3,9 @@
 
 #include "markup/html_internal.h"
 
-#include "ctui.h"
+#include "core/utf8.h"
+#include "core/util.h"
+#include "json/buf.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -13,14 +15,14 @@
  * controls as what they show -- [ text… ], ☑, (•), [ choice ▾ ], [ Go ] --
  * video, audio and frames as a link line, an svg as its <title>. */
 
-void ctui_wm_markup_html_word(MU_HTML *h, const char *s, size_t n, int role) {
+void cmarkup_html_word(MU_HTML *h, const char *s, size_t n, int role) {
   int keep = h->role;
   h->role = role;
-  ctui_wm_markup_html_text(h, s, n);
+  cmarkup_html_text(h, s, n);
   h->role = keep;
 }
 
-void ctui_wm_markup_html_ctl(MU_HTML *h, int ctl) {
+void cmarkup_html_ctl(MU_HTML *h, int ctl) {
   if (ctl) {
     h->m->ctl_id = (h->m->ctl_id + 1) & 0xff;
   }
@@ -31,9 +33,9 @@ void ctui_wm_markup_html_ctl(MU_HTML *h, int ctl) {
  * area's cols): browsers' 20 without one, at most 60 -- a width its sheet
  * gives it first, as browsers have it (a share of its box: the 20; Codex's
  * search box is size=1 and 100% wide) */
-static int field_cols(const MU_HTML *h, const CTUI_WM_DOM *d, int e,
+static int field_cols(const MU_HTML *h, const CMARKUP_DOM *d, int e,
                       const char *attr) {
-  const char *v = ctui_wm_dom_attr(d, e, attr);
+  const char *v = cmarkup_dom_attr(d, e, attr);
   long n = v ? strtol(v, NULL, 10) : 0;
   if (h->st && h->st->box[e].width.v >= 0) {
     n = h->st->box[e].width.pct ? 20 : h->st->box[e].width.v;
@@ -65,19 +67,19 @@ static int fit(CTUI_BUF *b, int cols) {
 /* a control's own text (role) between its edges, which stand for what
  * the drawn one has (a field's sunken border, a select's arrow); a
  * field's (cols > 0) cut or padded to cols cells */
-static void control(MU_HTML *h, const CTUI_WM_DOM *d, int e, int kind,
+static void control(MU_HTML *h, const CMARKUP_DOM *d, int e, int kind,
                     const char *open, const char *s, size_t n, int role,
                     const char *close, int cols) {
-  if (ctui_wm_dom_attr(d, e, "disabled")) {
-    kind |= CTUI_WM_MARKUP_CTL_OFF;
+  if (cmarkup_dom_attr(d, e, "disabled")) {
+    kind |= CMARKUP_CTL_OFF;
   }
   /* a link to work it by (in a label for it: the label's), unless it's
    * off or does nothing without the page's scripts */
-  const char *type = ctui_wm_dom_attr(d, e, "type");
+  const char *type = cmarkup_dom_attr(d, e, "type");
   int was_link = h->link;
-  if (h->link < 0 && h->m->forms && !(kind & CTUI_WM_MARKUP_CTL_OFF) &&
+  if (h->link < 0 && h->m->forms && !(kind & CMARKUP_CTL_OFF) &&
       !(type && !strcasecmp(type, "button") && !h->m->scripted)) {
-    h->link = ctui_wm_markup_control_link(h->m, e);
+    h->link = cmarkup_control_link(h->m, e);
   }
   CTUI_BUF b = {0};
   if (cols > 0) {
@@ -87,31 +89,31 @@ static void control(MU_HTML *h, const CTUI_WM_DOM *d, int e, int kind,
     n = b.len;
     cols -= w; /* the padding */
   }
-  ctui_wm_markup_html_ctl(h, kind | CTUI_WM_MARKUP_CTL_EDGE);
-  ctui_wm_markup_html_word(h, open, strlen(open), CTUI_WM_MARKUP_MARK);
+  cmarkup_html_ctl(h, kind | CMARKUP_CTL_EDGE);
+  cmarkup_html_word(h, open, strlen(open), CMARKUP_MARK);
   h->m->ctl = kind;
-  ctui_wm_markup_html_word(h, s, n, role);
+  cmarkup_html_word(h, s, n, role);
   if (cols > 0) {
     /* as text, white space collapsing not: the space the close edge
      * starts with is one of them */
     int keep = h->role;
     h->role = role;
     for (int i = 0; i <= cols; i++) {
-      ctui_wm_markup_html_add(h, " ", 1);
+      cmarkup_html_add(h, " ", 1);
     }
     h->role = keep;
   }
   free(b.s);
-  h->m->ctl = kind | CTUI_WM_MARKUP_CTL_EDGE;
-  ctui_wm_markup_html_word(h, close, strlen(close), CTUI_WM_MARKUP_MARK);
+  h->m->ctl = kind | CMARKUP_CTL_EDGE;
+  cmarkup_html_word(h, close, strlen(close), CMARKUP_MARK);
   h->m->ctl = 0;
   h->link = was_link;
 }
 
 /* an attribute as written (entities and all), NULL if it has none */
-static const char *raw_attr(const CTUI_WM_DOM *d, int e, const char *name,
+static const char *raw_attr(const CMARKUP_DOM *d, int e, const char *name,
                             size_t *len) {
-  const CTUI_WM_DOM_NODE *n = &d->nodes[e];
+  const CMARKUP_DOM_NODE *n = &d->nodes[e];
   for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
     if (!strcmp(d->pool.s + d->attrs[a].name, name)) {
       *len = d->attrs[a].raw_len;
@@ -122,9 +124,9 @@ static const char *raw_attr(const CTUI_WM_DOM *d, int e, const char *name,
 }
 
 /* the first child element named name, -1 if none */
-static int child_named(const CTUI_WM_DOM *d, int e, const char *name) {
+static int child_named(const CMARKUP_DOM *d, int e, const char *name) {
   for (int c = d->nodes[e].first; c >= 0; c = d->nodes[c].next) {
-    if (!strcmp(ctui_wm_dom_name(d, c), name)) {
+    if (!strcmp(cmarkup_dom_name(d, c), name)) {
       return c;
     }
   }
@@ -137,13 +139,12 @@ static void media_link(MU_HTML *h, const char *label, const char *url,
                        size_t len) {
   int keep = h->link;
   if (!h->space && h->leaf) {
-    ctui_wm_markup_html_add(h, " ", 1);
+    cmarkup_html_add(h, " ", 1);
   }
   if (url && len) {
-    h->link = ctui_wm_markup_link(h->m, url, len);
+    h->link = cmarkup_link(h->m, url, len);
   }
-  ctui_wm_markup_html_word(h, label, strlen(label),
-                           h->link >= 0 ? -1 : CTUI_WM_MARKUP_DIM);
+  cmarkup_html_word(h, label, strlen(label), h->link >= 0 ? -1 : CMARKUP_DIM);
   h->link = keep;
 }
 
@@ -153,19 +154,19 @@ static void media_link(MU_HTML *h, const char *label, const char *url,
 /* inline <svg> e as a picture: its source, an XML namespace given if it
  * has none, as a base64 data: URI; its size from width / height (CSS's
  * over them): its index in the model's images, -1 none */
-static int svg_picture(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
-  const CTUI_WM_DOM_NODE *x = &d->nodes[e];
+static int svg_picture(MU_HTML *h, const CMARKUP_DOM *d, int e) {
+  const CMARKUP_DOM_NODE *x = &d->nodes[e];
   if (x->len < 5 || x->len > SVG_MAX || x->off + x->len > d->len) {
     return -1;
   }
   /* GitHub's alert title: its pictogram is the look's own */
   if (x->parent > 0 &&
-      ctui_wm_dom_has_class(d, x->parent, "markdown-alert-title")) {
+      cmarkup_dom_has_class(d, x->parent, "markdown-alert-title")) {
     return -1;
   }
   const char *src = d->src + x->off;
   CTUI_BUF svg = {0};
-  if (!ctui_wm_dom_attr(d, e, "xmlns")) {
+  if (!cmarkup_dom_attr(d, e, "xmlns")) {
     /* librsvg wants the namespace HTML lets pages leave out */
     ctui_buf_add(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\"", 39);
     ctui_buf_add(&svg, src + 4, x->len - 4);
@@ -187,21 +188,21 @@ static int svg_picture(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       ctui_util_base64_encode((const unsigned char *)svg.s, svg.len,
                               uri + sizeof head - 1, n - (sizeof head - 1));
   free(svg.s);
-  int img = ctui_wm_markup_image(h->m, uri, sizeof head - 1 + k);
+  int img = cmarkup_image(h->m, uri, sizeof head - 1 + k);
   free(uri);
   if (img < 0) {
     return -1;
   }
-  CTUI_WM_MARKUP_IMAGE *im = &h->m->images[img];
+  CMARKUP_IMAGE *im = &h->m->images[img];
   size_t wl = 0, hl = 0;
   const char *w = raw_attr(d, e, "width", &wl);
   const char *ht = raw_attr(d, e, "height", &hl);
   int pct = 0;
-  im->w = w ? ctui_wm_markup_px_attr(w, wl, &im->pct) : 0;
-  im->h = ht ? ctui_wm_markup_px_attr(ht, hl, &pct) : 0;
+  im->w = w ? cmarkup_px_attr(w, wl, &im->pct) : 0;
+  im->h = ht ? cmarkup_px_attr(ht, hl, &pct) : 0;
   im->h = pct ? 0 : im->h;
   if (h->st) {
-    const CTUI_WM_CSS_BOX *bx = &h->st->box[e];
+    const CMARKUP_CSS_BOX *bx = &h->st->box[e];
     if (bx->width.v >= 0) {
       im->pct = bx->width.pct;
       im->w = bx->width.pct ? bx->width.v : bx->width.v * 8;
@@ -216,32 +217,32 @@ static int svg_picture(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
 
 /* select e's options as the menu of its link, the one shown (pick)
  * marked */
-static void options(CTUI_WM_MARKUP *m, const CTUI_WM_DOM *d, int e, int link,
+static void options(CMARKUP_MARKUP *m, const CMARKUP_DOM *d, int e, int link,
                     int pick) {
-  int opts[CTUI_WM_MARKUP_MENU_ITEMS];
-  int n = ctui_wm_markup_select_options(d, e, opts, CTUI_WM_MARKUP_MENU_ITEMS);
-  int multi = ctui_wm_dom_attr(d, e, "multiple") != NULL;
-  CTUI_WM_MARKUP_MENU *g =
+  int opts[CMARKUP_MENU_ITEMS];
+  int n = cmarkup_select_options(d, e, opts, CMARKUP_MENU_ITEMS);
+  int multi = cmarkup_dom_attr(d, e, "multiple") != NULL;
+  CMARKUP_MENU *g =
       n ? realloc(m->menus, sizeof *g * (size_t)(m->nmenus + 1)) : NULL;
   if (!g) {
     return;
   }
   m->menus = g;
-  CTUI_WM_MARKUP_MENU menu = {.link = link,
-                              .items = calloc((size_t)n, sizeof *menu.items)};
+  CMARKUP_MENU menu = {.link = link,
+                       .items = calloc((size_t)n, sizeof *menu.items)};
   for (int i = 0; menu.items && i < n; i++) {
     CTUI_BUF b = {0};
-    int on = multi ? ctui_wm_dom_attr(d, opts[i], "selected") != NULL
+    int on = multi ? cmarkup_dom_attr(d, opts[i], "selected") != NULL
                    : opts[i] == pick;
     ctui_buf_add(&b, on ? "• " : "  ", strlen(on ? "• " : "  "));
-    ctui_wm_dom_text(d, opts[i], &b, 158);
+    cmarkup_dom_text(d, opts[i], &b, 158);
     char *href = strdup("");
     if (!b.s || !href) {
       free(b.s);
       free(href);
       break;
     }
-    menu.items[menu.nitems++] = (CTUI_WM_MARKUP_MENU_ITEM){b.s, href};
+    menu.items[menu.nitems++] = (CMARKUP_MENU_ITEM){b.s, href};
   }
   if (menu.nitems) {
     m->menus[m->nmenus++] = menu;
@@ -250,29 +251,29 @@ static void options(CTUI_WM_MARKUP *m, const CTUI_WM_DOM *d, int e, int link,
   }
 }
 
-int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
-  const char *nm = ctui_wm_dom_name(d, e);
+int cmarkup_html_replaced(MU_HTML *h, const CMARKUP_DOM *d, int e) {
+  const char *nm = cmarkup_dom_name(d, e);
   size_t n;
   const char *v;
   CTUI_BUF b = {0};
   if (!strcmp(nm, "input")) {
-    const char *type = ctui_wm_dom_attr(d, e, "type");
+    const char *type = cmarkup_dom_attr(d, e, "type");
     type = type ? type : "text";
-    const char *val = ctui_wm_dom_attr(d, e, "value");
+    const char *val = cmarkup_dom_attr(d, e, "value");
     if (!strcasecmp(type, "hidden")) {
       return 1;
     }
     if (!h->space && h->leaf) {
-      ctui_wm_markup_html_add(h, " ", 1);
+      cmarkup_html_add(h, " ", 1);
     }
-    int on = ctui_wm_dom_attr(d, e, "checked") ? CTUI_WM_MARKUP_CTL_ON : 0;
+    int on = cmarkup_dom_attr(d, e, "checked") ? CMARKUP_CTL_ON : 0;
     if (!strcasecmp(type, "checkbox")) {
       /* the space after it is its: a drawn box is two cells, about square */
-      control(h, d, e, CTUI_WM_MARKUP_CTL_CHECK | on, on ? "☑ " : "☐ ", "", 0,
-              CTUI_WM_MARKUP_MARK, "", 0);
+      control(h, d, e, CMARKUP_CTL_CHECK | on, on ? "☑ " : "☐ ", "", 0,
+              CMARKUP_MARK, "", 0);
     } else if (!strcasecmp(type, "radio")) {
-      control(h, d, e, CTUI_WM_MARKUP_CTL_RADIO | on, on ? "(•)" : "( )", "", 0,
-              CTUI_WM_MARKUP_MARK, "", 0);
+      control(h, d, e, CMARKUP_CTL_RADIO | on, on ? "(•)" : "( )", "", 0,
+              CMARKUP_MARK, "", 0);
     } else if (!strcasecmp(type, "submit") || !strcasecmp(type, "button") ||
                !strcasecmp(type, "reset") || !strcasecmp(type, "image") ||
                !strcasecmp(type, "file")) {
@@ -280,13 +281,13 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
           val && *val                  ? val
           : !strcasecmp(type, "reset") ? "Reset"
           : !strcasecmp(type, "file")  ? "Choose a file"
-          : !strcasecmp(type, "image") && ctui_wm_dom_attr(d, e, "alt")
-              ? ctui_wm_dom_attr(d, e, "alt")
+          : !strcasecmp(type, "image") && cmarkup_dom_attr(d, e, "alt")
+              ? cmarkup_dom_attr(d, e, "alt")
               : "Submit";
-      control(h, d, e, CTUI_WM_MARKUP_CTL_BUTTON, "[ ", label, strlen(label),
-              CTUI_WM_MARKUP_MARK, " ]", 0);
+      control(h, d, e, CMARKUP_CTL_BUTTON, "[ ", label, strlen(label),
+              CMARKUP_MARK, " ]", 0);
     } else {
-      const char *ph = ctui_wm_dom_attr(d, e, "placeholder");
+      const char *ph = cmarkup_dom_attr(d, e, "placeholder");
       int empty = !val || !*val;
       int secret = !strcasecmp(type, "password");
       ctui_buf_printf(&b, "%s%s",
@@ -294,17 +295,17 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
                       : secret ? "••••"
                                : val,
                       empty ? "…" : "");
-      control(h, d, e, CTUI_WM_MARKUP_CTL_FIELD, "[ ", b.s, b.len,
-              empty ? CTUI_WM_MARKUP_DIM : CTUI_WM_MARKUP_MARK, " ]",
+      control(h, d, e, CMARKUP_CTL_FIELD, "[ ", b.s, b.len,
+              empty ? CMARKUP_DIM : CMARKUP_MARK, " ]",
               field_cols(h, d, e, "size"));
     }
   } else if (!strcmp(nm, "select")) {
     /* the chosen option (the first without one) */
     int pick = -1;
-    for (int c = e; (c = ctui_wm_dom_next(d, c, e, 0)) >= 0;) {
-      if (!strcmp(ctui_wm_dom_name(d, c), "option") &&
-          (pick < 0 || ctui_wm_dom_attr(d, c, "selected"))) {
-        int sel = ctui_wm_dom_attr(d, c, "selected") != NULL;
+    for (int c = e; (c = cmarkup_dom_next(d, c, e, 0)) >= 0;) {
+      if (!strcmp(cmarkup_dom_name(d, c), "option") &&
+          (pick < 0 || cmarkup_dom_attr(d, c, "selected"))) {
+        int sel = cmarkup_dom_attr(d, c, "selected") != NULL;
         pick = c;
         if (sel) {
           break;
@@ -312,35 +313,35 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       }
     }
     if (!h->space && h->leaf) {
-      ctui_wm_markup_html_add(h, " ", 1);
+      cmarkup_html_add(h, " ", 1);
     }
     if (pick >= 0) {
-      ctui_wm_dom_text(d, pick, &b, 60);
+      cmarkup_dom_text(d, pick, &b, 60);
     }
     int links = h->m->nlinks;
-    control(h, d, e, CTUI_WM_MARKUP_CTL_SELECT, "[ ", b.s ? b.s : "", b.len,
-            CTUI_WM_MARKUP_MARK, " ▾ ]", 0);
-    if (h->m->nlinks > links && ctui_wm_markup_control(h->m, links) == e) {
+    control(h, d, e, CMARKUP_CTL_SELECT, "[ ", b.s ? b.s : "", b.len,
+            CMARKUP_MARK, " ▾ ]", 0);
+    if (h->m->nlinks > links && cmarkup_control(h->m, links) == e) {
       options(h->m, d, e, links, pick);
     }
   } else if (!strcmp(nm, "textarea")) {
-    const char *ph = ctui_wm_dom_attr(d, e, "placeholder");
-    const char *typed = ctui_wm_dom_attr(d, e, "value"); /* form.c's */
+    const char *ph = cmarkup_dom_attr(d, e, "placeholder");
+    const char *typed = cmarkup_dom_attr(d, e, "value"); /* form.c's */
     if (typed) {
       ctui_buf_add(&b, typed, strlen(typed));
       ctui_buf_add(&b, "", 0);
     } else {
-      ctui_wm_dom_text(d, e, &b, 60);
+      cmarkup_dom_text(d, e, &b, 60);
     }
     int empty = b.len == 0;
     if (empty && ph) {
       ctui_buf_printf(&b, "%s…", ph);
     }
     if (!h->space && h->leaf) {
-      ctui_wm_markup_html_add(h, " ", 1);
+      cmarkup_html_add(h, " ", 1);
     }
-    control(h, d, e, CTUI_WM_MARKUP_CTL_FIELD, "[ ", b.s ? b.s : "", b.len,
-            empty ? CTUI_WM_MARKUP_DIM : CTUI_WM_MARKUP_MARK, " ]",
+    control(h, d, e, CMARKUP_CTL_FIELD, "[ ", b.s ? b.s : "", b.len,
+            empty ? CMARKUP_DIM : CMARKUP_MARK, " ]",
             field_cols(h, d, e, "cols"));
   } else if (!strcmp(nm, "video") || !strcmp(nm, "audio")) {
     v = raw_attr(d, e, "src", &n);
@@ -348,7 +349,7 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     if (!v && src >= 0) {
       v = raw_attr(d, src, "src", &n);
     }
-    const char *title = ctui_wm_dom_attr(d, e, "title");
+    const char *title = cmarkup_dom_attr(d, e, "title");
     ctui_buf_printf(&b, "[▶ %s%s%s]", nm, title ? ": " : "",
                     title ? title : "");
     media_link(h, b.s, v, v ? n : 0);
@@ -359,7 +360,7 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       free(b.s);
       return 1;
     }
-    const char *title = ctui_wm_dom_attr(d, e, "title");
+    const char *title = cmarkup_dom_attr(d, e, "title");
     /* what it shows: its title, else the host it comes from */
     const char *host = v;
     size_t hl = n;
@@ -377,19 +378,19 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     }
     /* an <iframe>: a box its size where frames are drawn, the page in it
      * the app's to draw (its link line under it) */
-    int img = nm[0] == 'i' ? ctui_wm_markup_image(h->m, v, n) : -1;
+    int img = nm[0] == 'i' ? cmarkup_image(h->m, v, n) : -1;
     int saved = h->m->img;
     if (img >= 0) {
-      CTUI_WM_MARKUP_IMAGE *im = &h->m->images[img];
+      CMARKUP_IMAGE *im = &h->m->images[img];
       size_t wl = 0, hl2 = 0;
       const char *w = raw_attr(d, e, "width", &wl);
       const char *ht = raw_attr(d, e, "height", &hl2);
       int pct = 0;
-      im->w = w ? ctui_wm_markup_px_attr(w, wl, &im->pct) : 0;
-      im->h = ht ? ctui_wm_markup_px_attr(ht, hl2, &pct) : 0;
+      im->w = w ? cmarkup_px_attr(w, wl, &im->pct) : 0;
+      im->h = ht ? cmarkup_px_attr(ht, hl2, &pct) : 0;
       im->h = pct ? 0 : im->h;
       if (h->st) {
-        const CTUI_WM_CSS_BOX *bx = &h->st->box[e];
+        const CMARKUP_CSS_BOX *bx = &h->st->box[e];
         if (bx->width.v >= 0) {
           im->pct = bx->width.pct;
           im->w = bx->width.pct ? bx->width.v : bx->width.v * 8;
@@ -400,7 +401,7 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
       }
       im->w = im->w > 0 ? im->w : (im->pct = 0, 300);
       im->h = im->h > 0 ? im->h : 150;
-      im->iframe = CTUI_WM_MARKUP_IFRAME_BOX;
+      im->iframe = CMARKUP_IFRAME_BOX;
       h->m->img = img;
     }
     media_link(h, b.s, v, n);
@@ -409,10 +410,10 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
     /* an icon says what it is by its title, if it says anything; where
      * frames are drawn it's a picture (the plugin draws an <img>'s) */
     int t = child_named(d, e, "title");
-    const char *hid = ctui_wm_dom_attr(d, e, "aria-hidden");
+    const char *hid = cmarkup_dom_attr(d, e, "aria-hidden");
     if (t >= 0 && !(hid && !strcasecmp(hid, "true"))) {
       ctui_buf_add(&b, "[", 1);
-      ctui_wm_dom_text(d, t, &b, 60);
+      cmarkup_dom_text(d, t, &b, 60);
       ctui_buf_add(&b, "]", 1);
     }
     int img = svg_picture(h, d, e);
@@ -425,7 +426,7 @@ int ctui_wm_markup_html_replaced(MU_HTML *h, const CTUI_WM_DOM *d, int e) {
        * it was without it (the white space around it too) */
       int was = h->space;
       h->m->images[img].quiet = 1;
-      ctui_wm_markup_html_word(h, "[image]", 7, CTUI_WM_MARKUP_DIM);
+      cmarkup_html_word(h, "[image]", 7, CMARKUP_DIM);
       h->space = was;
     }
     h->m->img = saved;

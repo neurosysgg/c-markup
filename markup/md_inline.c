@@ -3,7 +3,8 @@
 
 #include "markup/markup_internal.h"
 
-#include "ctui.h"
+#include "core/cell.h"
+#include "json/buf.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -38,7 +39,7 @@ typedef struct {
 } PIECES;
 
 typedef struct {
-  CTUI_WM_MARKUP *m;
+  CMARKUP_MARKUP *m;
   int html_count[6]; /* open b/i/u/s/small/code tags, by kind */
   int html_link;
 } CTX;
@@ -83,7 +84,7 @@ static void text(CTX *c, PIECES *ps, const char *s, size_t n, int role,
   if (p) {
     p->s = s;
     p->n = n;
-    p->role = (uint8_t)(c->html_count[5] > 0 ? CTUI_WM_MARKUP_CODE : role);
+    p->role = (uint8_t)(c->html_count[5] > 0 ? CMARKUP_CODE : role);
     p->attr = (uint8_t)(attr | html_attr(c));
     p->link = (int16_t)(link >= 0 ? link : c->html_link);
   }
@@ -95,7 +96,7 @@ static void gen(CTX *c, PIECES *ps, const char *s, int role, int attr,
   if (p) {
     p->n = strlen(s) < sizeof p->small ? strlen(s) : sizeof p->small - 1;
     memcpy(p->small, s, p->n);
-    p->role = (uint8_t)(c->html_count[5] > 0 ? CTUI_WM_MARKUP_CODE : role);
+    p->role = (uint8_t)(c->html_count[5] > 0 ? CMARKUP_CODE : role);
     p->attr = (uint8_t)(attr | html_attr(c));
     p->link = (int16_t)(link >= 0 ? link : c->html_link);
   }
@@ -245,14 +246,14 @@ static size_t link_at(CTX *c, PIECES *ps, const char *s, size_t n, int role,
     if (after + 1 < tn && t[after] == '[') {
       size_t rc = bracket_end(t + after, tn - after);
       if (rc > 1) {
-        ref = ctui_wm_markup_ref(c->m, t + after + 1, rc - 1);
+        ref = cmarkup_ref(c->m, t + after + 1, rc - 1);
         after = ref ? after + rc + 1 : after;
       } else if (rc == 1) {
-        ref = ctui_wm_markup_ref(c->m, label, label_n);
+        ref = cmarkup_ref(c->m, label, label_n);
         after = ref ? after + 2 : after;
       }
     } else if (label_n > 0) {
-      ref = ctui_wm_markup_ref(c->m, label, label_n);
+      ref = cmarkup_ref(c->m, label, label_n);
     }
     if (ref == NULL) {
       return 0;
@@ -267,7 +268,7 @@ static size_t link_at(CTX *c, PIECES *ps, const char *s, size_t n, int role,
   if (img) {
     /* an image: its alt text, dimmed, in brackets (inside a link: the
      * link's colour and target) */
-    int r = link >= 0 ? role : CTUI_WM_MARKUP_DIM;
+    int r = link >= 0 ? role : CMARKUP_DIM;
     gen(c, &sub, "[", r, attr, link);
     if (label_n) {
       parse(c, &sub, label, label_n, r, attr, link, nest + 1);
@@ -276,13 +277,13 @@ static size_t link_at(CTX *c, PIECES *ps, const char *s, size_t n, int role,
     }
     gen(c, &sub, "]", r, attr, link);
     /* the picture where frames are drawn */
-    pictured(&sub, 0, ul ? ctui_wm_markup_image(c->m, u, ul) : -1);
+    pictured(&sub, 0, ul ? cmarkup_image(c->m, u, ul) : -1);
   } else {
-    int l = ctui_wm_markup_link(c->m, u, ul);
+    int l = cmarkup_link(c->m, u, ul);
     if (l >= 0 && tl) {
-      ctui_wm_markup_link_title(c->m, l, ti, tl);
+      cmarkup_link_title(c->m, l, ti, tl);
     }
-    parse(c, &sub, label, label_n, CTUI_WM_MARKUP_LINK, attr, l, nest + 1);
+    parse(c, &sub, label, label_n, CMARKUP_LINK, attr, l, nest + 1);
   }
   free(owned);
   splice(ps, &sub);
@@ -312,9 +313,9 @@ static size_t autolink(CTX *c, PIECES *ps, const char *s, size_t n, int attr) {
     ctui_buf_add(&url, "mailto:", 7);
   }
   ctui_buf_add(&url, s + 1, e - 1);
-  int l = url.s ? ctui_wm_markup_link(c->m, url.s, url.len) : -1;
+  int l = url.s ? cmarkup_link(c->m, url.s, url.len) : -1;
   free(url.s);
-  text(c, ps, s + 1, e - 1, CTUI_WM_MARKUP_LINK, attr, l);
+  text(c, ps, s + 1, e - 1, CMARKUP_LINK, attr, l);
   return e + 1;
 }
 
@@ -350,9 +351,9 @@ static size_t bare_url(CTX *c, PIECES *ps, const char *s, size_t n, int attr) {
     ctui_buf_add(&url, "http://", 7);
   }
   ctui_buf_add(&url, s, e);
-  int l = url.s ? ctui_wm_markup_link(c->m, url.s, url.len) : -1;
+  int l = url.s ? cmarkup_link(c->m, url.s, url.len) : -1;
   free(url.s);
-  text(c, ps, s, e, CTUI_WM_MARKUP_LINK, attr, l);
+  text(c, ps, s, e, CMARKUP_LINK, attr, l);
   return e;
 }
 
@@ -360,14 +361,14 @@ static size_t bare_url(CTX *c, PIECES *ps, const char *s, size_t n, int attr) {
 static size_t html_tag(CTX *c, PIECES *ps, const char *s, size_t n, int role,
                        int attr, int link) {
   MU_TAG t;
-  size_t len = ctui_wm_markup_tag(s, n, &t);
+  size_t len = cmarkup_tag(s, n, &t);
   if (len == 0) {
     return 0;
   }
   if (strcmp(t.name, "br") == 0) {
     hard_break(ps);
   } else if (strcmp(t.name, "img") == 0 && !t.close) {
-    int r = link >= 0 || c->html_link >= 0 ? role : CTUI_WM_MARKUP_DIM;
+    int r = link >= 0 || c->html_link >= 0 ? role : CMARKUP_DIM;
     int from = ps->n;
     gen(c, ps, "[", r, attr, link);
     if (t.alt_len) {
@@ -376,25 +377,25 @@ static size_t html_tag(CTX *c, PIECES *ps, const char *s, size_t n, int role,
       gen(c, ps, "image", r, attr, link);
     }
     gen(c, ps, "]", r, attr, link);
-    int img = t.src_len ? ctui_wm_markup_image(c->m, t.src, t.src_len) : -1;
+    int img = t.src_len ? cmarkup_image(c->m, t.src, t.src_len) : -1;
     if (img >= 0) {
-      CTUI_WM_MARKUP_IMAGE *im = &c->m->images[img];
+      CMARKUP_IMAGE *im = &c->m->images[img];
       int pct = 0;
-      im->w = ctui_wm_markup_px_attr(t.width, t.width_len, &im->pct);
-      im->h = ctui_wm_markup_px_attr(t.height, t.height_len, &pct);
+      im->w = cmarkup_px_attr(t.width, t.width_len, &im->pct);
+      im->h = cmarkup_px_attr(t.height, t.height_len, &pct);
       im->h = pct ? 0 : im->h;
     }
     pictured(ps, from, img);
   } else if (strcmp(t.name, "a") == 0) {
     c->html_link = !t.close && t.href && link < 0
-                       ? ctui_wm_markup_link(c->m, t.href, t.href_len)
+                       ? cmarkup_link(c->m, t.href, t.href_len)
                        : -1;
     if (c->html_link >= 0 && t.title_len) {
-      ctui_wm_markup_link_title(c->m, c->html_link, t.title, t.title_len);
+      cmarkup_link_title(c->m, c->html_link, t.title, t.title_len);
     }
   } else {
     int r = -1;
-    int a = ctui_wm_markup_tag_style(t.name, &r);
+    int a = cmarkup_tag_style(t.name, &r);
     int kind = r >= 0 ? 5 : -1;
     for (int i = 0; i < 5 && kind < 0; i++) {
       if (a == html_bits[i]) {
@@ -458,9 +459,9 @@ static void parse(CTX *c, PIECES *ps, const char *s, size_t n, int role,
       while (len > 0) {
         const char *nl = memchr(a, '\n', len);
         size_t seg = nl ? (size_t)(nl - a) : len;
-        text(c, ps, a, seg, CTUI_WM_MARKUP_CODE, attr, link);
+        text(c, ps, a, seg, CMARKUP_CODE, attr, link);
         if (nl) {
-          gen(c, ps, " ", CTUI_WM_MARKUP_CODE, attr, link);
+          gen(c, ps, " ", CMARKUP_CODE, attr, link);
           seg++;
         }
         a += seg;
@@ -517,7 +518,7 @@ static void parse(CTX *c, PIECES *ps, const char *s, size_t n, int role,
       i += len;
     } else if (ch == '&') {
       char ent[8];
-      size_t len = ctui_wm_markup_entity(s + i, n - i, ent);
+      size_t len = cmarkup_entity(s + i, n - i, ent);
       if (len) {
         gen(c, ps, ent, role, attr, link);
       } else {
@@ -624,28 +625,27 @@ static void process(PIECES *ps) {
   }
 }
 
-static void emit(CTUI_WM_MARKUP *m, PIECES *ps) {
+static void emit(CMARKUP_MARKUP *m, PIECES *ps) {
   for (int i = 0; i < ps->n; i++) {
     PIECE *p = &ps->p[i];
     m->img = p->img;
     if (p->brk) {
-      ctui_wm_markup_break(m);
+      cmarkup_break(m);
     } else if (p->dch) {
       /* what's left of a run is text: the chars nearest the text it
        * wraps were used, the outer ones stay */
       for (int k = 0; k < p->dcount; k++) {
-        ctui_wm_markup_span(m, &p->dch, 1, p->role, p->attr, p->link);
+        cmarkup_span(m, &p->dch, 1, p->role, p->attr, p->link);
       }
     } else {
-      ctui_wm_markup_span(m, p->s ? p->s : p->small, p->n, p->role, p->attr,
-                          p->link);
+      cmarkup_span(m, p->s ? p->s : p->small, p->n, p->role, p->attr, p->link);
     }
   }
   m->img = -1;
 }
 
-void ctui_wm_markup_md_inline(CTUI_WM_MARKUP *m, const char *s, size_t n,
-                              int role, int attr) {
+void cmarkup_md_inline(CMARKUP_MARKUP *m, const char *s, size_t n, int role,
+                       int attr) {
   CTX c = {.m = m, .html_link = -1};
   PIECES ps = {0};
   parse(&c, &ps, s, n, role, attr, -1, 0);

@@ -1,5 +1,5 @@
-#ifndef CTUI_WM_CSS_INTERNAL_H
-#define CTUI_WM_CSS_INTERNAL_H
+#ifndef CMARKUP_CSS_INTERNAL_H
+#define CMARKUP_CSS_INTERNAL_H
 
 /* What css.c (the tokenizer, stylesheets), select.c (selectors) and
  * cascade.c (computed styles) share: tokens and the compiled selector. */
@@ -54,14 +54,14 @@ typedef struct {
 } CSS_LEX;
 
 /* the next token from lx (comments skipped): its type */
-int ctui_wm_css_lex(CSS_LEX *lx, CSS_TOK *t);
+int cmarkup_css_lex(CSS_LEX *lx, CSS_TOK *t);
 /* the next token's type without taking it (t filled anyway) */
-int ctui_wm_css_peek(CSS_LEX *lx, CSS_TOK *t);
+int cmarkup_css_peek(CSS_LEX *lx, CSS_TOK *t);
 /* white space taken */
-void ctui_wm_css_skip_ws(CSS_LEX *lx);
+void cmarkup_css_skip_ws(CSS_LEX *lx);
 /* after an opening '(' / '[' / '{' (or a function's): everything up to
  * and with its closing one taken, nested blocks and all */
-void ctui_wm_css_skip_block(CSS_LEX *lx, int close);
+void cmarkup_css_skip_block(CSS_LEX *lx, int close);
 
 /* --- select.c: a compiled selector list --- */
 
@@ -94,7 +94,7 @@ typedef struct {
   char *name;           /* id, class, attribute name (lower case) */
   char *value;          /* attribute value; :contains / :lang's text */
   int a, b;             /* nth-*: an+b */
-  CTUI_WM_CSS_SEL *sub; /* :not/:is/:where/:has, nth-child's "of S" */
+  CMARKUP_CSS_SEL *sub; /* :not/:is/:where/:has, nth-child's "of S" */
 } SEL_SIMPLE;
 
 typedef struct {
@@ -112,39 +112,39 @@ typedef struct {
   uint8_t rel;   /* a relative selector's (:has) leading combinator */
 } SEL_COMPLEX;
 
-struct CTUI_WM_CSS_SEL {
+struct CMARKUP_CSS_SEL {
   SEL_COMPLEX *x;
   int n;
 };
 
 /* one complex selector of a list, matched on node: 1 if it does */
-int ctui_wm_css_complex_match(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+int cmarkup_css_complex_match(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
                               int node);
 /* the same with :hover / :focus / :focus-within matching everything
  * (otherwise never) */
-int ctui_wm_css_complex_match_hover(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+int cmarkup_css_complex_match_hover(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
                                     int node);
 /* the same with them matching nowhere (the DOM's hover and focus left
  * out) */
-int ctui_wm_css_complex_match_still(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+int cmarkup_css_complex_match_still(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
                                     int node);
 /* x needs one of them somewhere (in :is(), :not(), ... too) */
-int ctui_wm_css_complex_hover(const SEL_COMPLEX *x);
-/* which of x's compounds with :hover (CTUI_WM_CSS_LIVE_HOVER) or :focus /
+int cmarkup_css_complex_hover(const SEL_COMPLEX *x);
+/* which of x's compounds with :hover (CMARKUP_CSS_LIVE_HOVER) or :focus /
  * :focus-within (_FOCUS) node matches (inside :is(), :has(), ... too;
  * the simple selectors needing them left out): the elements whose hover
  * or focus coming or going can change what x matches (css.h's live) */
-int ctui_wm_css_complex_live(const SEL_COMPLEX *x, const CTUI_WM_DOM *d,
+int cmarkup_css_complex_live(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
                              int node);
 /* x needs :target or :target-within somewhere */
-int ctui_wm_css_complex_target(const SEL_COMPLEX *x);
+int cmarkup_css_complex_target(const SEL_COMPLEX *x);
 /* x written out as a selector ("ul.nav > li:nth-child(2n+1)"), appended
  * to b */
-void ctui_wm_css_complex_text(const SEL_COMPLEX *x, CTUI_BUF *b);
+void cmarkup_css_complex_text(const SEL_COMPLEX *x, CTUI_BUF *b);
 /* a selector list parsed from lx up to (not with) a token of type stop
  * (CSS_EOF, CSS_LBRACE, CSS_RPAREN); relative: :has()'s, each may start
  * with a combinator. NULL with err filled on a mistake */
-CTUI_WM_CSS_SEL *ctui_wm_css_sel_read(CSS_LEX *lx, int stop, int relative,
+CMARKUP_CSS_SEL *cmarkup_css_sel_read(CSS_LEX *lx, int stop, int relative,
                                       int depth, char *err, size_t cap);
 
 /* --- css.c: stylesheets --- */
@@ -268,36 +268,36 @@ typedef struct {
   uint32_t decl, ndecl;
 } CSS_RULE;
 
-struct CTUI_WM_CSS_SHEET {
+struct CMARKUP_CSS_SHEET {
   CSS_RULE *rules;
   int nrules, rcap;
   CSS_DECL *decls;
   int ndecls, dcap;
-  CTUI_WM_CSS_SEL **sels; /* the selector lists the rules point into */
+  CMARKUP_CSS_SEL **sels; /* the selector lists the rules point into */
   int nsels, scap;
   CTUI_BUF pool;     /* names and values, NUL after each */
   uint32_t *imports; /* the @imports that hold for media, their URLs as
                       * written (in the pool) */
   int nimports, icap;
-  CTUI_WM_CSS_MEDIA media;
+  CMARKUP_CSS_MEDIA media;
   char *where;  /* the URL it came from, NULL a page's <style>s */
-  uint8_t user; /* the user's (CTUI_WM_CSS_LINKED's hide): after the
+  uint8_t user; /* the user's (CMARKUP_CSS_LINKED's hide): after the
                    page's, its !important over the page's */
 };
 
 /* a property's name ("text-decoration"), "?" for none */
-const char *ctui_wm_css_prop_name(int prop);
+const char *cmarkup_css_prop_name(int prop);
 
 /* a declaration list (a block's inside, a style attribute) into sh's
  * decls: the first one's index (their count in *n) */
-uint32_t ctui_wm_css_decls(CTUI_WM_CSS_SHEET *sh, const char *s, size_t len,
+uint32_t cmarkup_css_decls(CMARKUP_CSS_SHEET *sh, const char *s, size_t len,
                            uint32_t *n);
 
 /* --- box.c: the box's values --- */
 
 /* a length token in px against the font size (em) and the viewport: 1 if
  * it's one we read */
-int ctui_wm_css_length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
+int cmarkup_css_length(const CSS_TOK *t, float font, const CMARKUP_CSS_MEDIA *m,
                        float *out);
 
 /* a calc()'s value: a length, px plus pct percent of what the property's
@@ -310,29 +310,29 @@ typedef struct {
 /* calc() / min() / max() / clamp() named name, lx just past its '(': 1
  * with *out, its ')' taken (a percentage in min() / max() is compared as
  * one of the viewport's width); 0 for any other name or what isn't read */
-int ctui_wm_css_calc(CSS_LEX *lx, const char *name, float font,
-                     const CTUI_WM_CSS_MEDIA *m, CSS_CALC *out);
+int cmarkup_css_calc(CSS_LEX *lx, const char *name, float font,
+                     const CMARKUP_CSS_MEDIA *m, CSS_CALC *out);
 /* a value's first word as a length in px, a calc() of px only too: 1 if
  * read */
-int ctui_wm_css_length_of(const char *s, float font, const CTUI_WM_CSS_MEDIA *m,
+int cmarkup_css_length_of(const char *s, float font, const CMARKUP_CSS_MEDIA *m,
                           float *out);
 /* the box from the words its properties won (v: P_COUNT values, NULL
  * unset; var() already substituted), font: the element's font size */
-void ctui_wm_css_box(const char *const *v, float font,
-                     const CTUI_WM_CSS_MEDIA *m, CTUI_WM_CSS_BOX *b);
+void cmarkup_css_box(const char *const *v, float font,
+                     const CMARKUP_CSS_MEDIA *m, CMARKUP_CSS_BOX *b);
 /* a grid container's columns from the same words: 1 with g filled
  * (display grid or inline-grid, its columns said, more than one or an
  * auto-fill / auto-fit repeat), else 0 */
-int ctui_wm_css_grid(const char *const *v, float font,
-                     const CTUI_WM_CSS_MEDIA *m, CTUI_WM_CSS_GRID *g);
+int cmarkup_css_grid(const char *const *v, float font,
+                     const CMARKUP_CSS_MEDIA *m, CMARKUP_CSS_GRID *g);
 /* a grid item's place from the same words (grid-column, -start, -end,
  * grid-area): b's col_start, col_end, col_span, col_name */
-void ctui_wm_css_grid_item(const char *const *v, CTUI_WM_CSS_BOX *b);
+void cmarkup_css_grid_item(const char *const *v, CMARKUP_CSS_BOX *b);
 /* rows of inline boxes (inline-block, ...) that hold blocks or have a
  * width -- cards, a gallery's pictures with their captions -- as a
  * wrapping flex row of their parent's: the row by its text-align, the
  * boxes by their vertical-align, each one a block in it */
-void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st);
+void cmarkup_css_inline_rows(const CMARKUP_DOM *d, CMARKUP_CSS_STYLES *st);
 
 /* --- content.c: generated content, CSS counters along the cascade's walk
  * --- */
@@ -349,21 +349,21 @@ typedef struct {
 } CSS_COUNTERS;
 
 /* element e reached in document order: the counters out of its scope gone */
-void ctui_wm_css_counters_enter(CSS_COUNTERS *k, const CTUI_WM_DOM *d, int e);
+void cmarkup_css_counters_enter(CSS_COUNTERS *k, const CMARKUP_DOM *d, int e);
 /* counter-reset, -increment, -set's values (NULL: not set) applied, new
  * instances covering scope's subtree */
-void ctui_wm_css_counters_apply(CSS_COUNTERS *k, int scope, const char *reset,
+void cmarkup_css_counters_apply(CSS_COUNTERS *k, int scope, const char *reset,
                                 const char *incr, const char *set);
 /* counter(name, style) (sep NULL) or counters(name, sep, style) as text,
  * appended to out; style NULL: decimal */
-void ctui_wm_css_counter_text(const CSS_COUNTERS *k, const char *name,
+void cmarkup_css_counter_text(const CSS_COUNTERS *k, const char *name,
                               const char *sep, const char *style,
                               CTUI_BUF *out);
 /* ::before / ::after's content value v as text into out (appended): 1 if
  * there is some. node: the element (attr()); quotes: its quotes value,
  * depth: quotes open around it; *opened: 1 if it opens a quote; k: the
  * counters in scope */
-int ctui_wm_css_content(const char *v, const CTUI_WM_DOM *d, int node,
+int cmarkup_css_content(const char *v, const CMARKUP_DOM *d, int node,
                         const char *quotes, int depth, int *opened,
                         const CSS_COUNTERS *k, CTUI_BUF *out);
 

@@ -1,7 +1,8 @@
 #include "markup/css.h"
 #include "markup/layout_internal.h"
+#include "markup/log.h"
 
-#include "ctui.h"
+#include "json/buf.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +11,7 @@
  * drawn), the lines links, anchors and elements fall on, and what finds
  * them later. */
 
-void ctui_wm_markup_lines_free(CTUI_WM_MARKUP_LINES *l) {
+void cmarkup_lines_free(CMARKUP_LINES *l) {
   free(l->text);
   free(l->runs);
   free(l->lines);
@@ -31,7 +32,7 @@ static int32_t *line_spans(const MU_OUT *o) {
   }
   int32_t hi = -1;
   for (int li = 0; li < o->nlines; li++) {
-    const CTUI_WM_MARKUP_LINE *l = &o->lines[li];
+    const CMARKUP_LINE *l = &o->lines[li];
     for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
       if (o->runs[r].span > hi) {
         hi = o->runs[r].span;
@@ -56,7 +57,7 @@ static int span_line(const int32_t *top, int nlines, int32_t span) {
   return lo < nlines ? lo : nlines - 1;
 }
 
-static int *anchor_lines(const CTUI_WM_MARKUP *m, const MU_OUT *o,
+static int *anchor_lines(const CMARKUP_MARKUP *m, const MU_OUT *o,
                          const int32_t *top) {
   int *al = malloc(sizeof(int) * (size_t)(m->nanchors ? m->nanchors : 1));
   if (!al) {
@@ -68,19 +69,18 @@ static int *anchor_lines(const CTUI_WM_MARKUP *m, const MU_OUT *o,
   return al;
 }
 
-int ctui_wm_markup_hue_role(int hue) {
-  return hue == CTUI_WM_CSS_HUE_DIM ? CTUI_WM_MARKUP_DIM
-         : hue >= CTUI_WM_CSS_HUE_RED && hue <= CTUI_WM_CSS_HUE_MAGENTA
-             ? CTUI_WM_MARKUP_RED + hue - CTUI_WM_CSS_HUE_RED
-             : CTUI_WM_MARKUP_TEXT;
+int cmarkup_hue_role(int hue) {
+  return hue == CMARKUP_CSS_HUE_DIM ? CMARKUP_DIM
+         : hue >= CMARKUP_CSS_HUE_RED && hue <= CMARKUP_CSS_HUE_MAGENTA
+             ? CMARKUP_RED + hue - CMARKUP_CSS_HUE_RED
+             : CMARKUP_TEXT;
 }
 
-const CTUI_WM_DOM *ctui_wm_markup_dom(const CTUI_WM_MARKUP *m) {
+const CMARKUP_DOM *cmarkup_dom(const CMARKUP_MARKUP *m) {
   return m ? m->dom : NULL;
 }
 
-int ctui_wm_markup_node_spans(const CTUI_WM_MARKUP *m, int node, int *from,
-                              int *to) {
+int cmarkup_node_spans(const CMARKUP_MARKUP *m, int node, int *from, int *to) {
   if (!m || !m->dom || !m->dom_span || node < 0 || node >= m->dom->nnodes) {
     return 0;
   }
@@ -89,11 +89,10 @@ int ctui_wm_markup_node_spans(const CTUI_WM_MARKUP *m, int node, int *from,
   return *from >= 0 && *to > *from;
 }
 
-int ctui_wm_markup_node_lines(const CTUI_WM_MARKUP *m,
-                              const CTUI_WM_MARKUP_LINES *l, int node,
-                              int *first, int *last) {
+int cmarkup_node_lines(const CMARKUP_MARKUP *m, const CMARKUP_LINES *l,
+                       int node, int *first, int *last) {
   int from, to;
-  if (!ctui_wm_markup_node_spans(m, node, &from, &to) || l->nlines == 0 ||
+  if (!cmarkup_node_spans(m, node, &from, &to) || l->nlines == 0 ||
       !l->line_span) {
     return 0;
   }
@@ -109,7 +108,7 @@ static int hexval(char c) {
                                 : -1;
 }
 
-int ctui_wm_markup_anchor_line(const CTUI_WM_MARKUP_LINES *l, const char *id) {
+int cmarkup_anchor_line(const CMARKUP_LINES *l, const char *id) {
   char want[600];
   size_t n = 0;
   for (size_t i = 0; id[i] && n + 1 < sizeof want; i++) {
@@ -140,26 +139,25 @@ int ctui_wm_markup_anchor_line(const CTUI_WM_MARKUP_LINES *l, const char *id) {
   return -1;
 }
 
-int ctui_wm_markup_layout(const CTUI_WM_MARKUP *m, int width,
-                          CTUI_WM_MARKUP_LINES *out) {
-  return ctui_wm_markup_layout_as(m, width, 0, out);
+int cmarkup_layout(const CMARKUP_MARKUP *m, int width, CMARKUP_LINES *out) {
+  return cmarkup_layout_as(m, width, 0, out);
 }
 
 /* run x shows a picture (its cells blank) */
-static int pictured(const CTUI_WM_MARKUP *m, const CTUI_WM_MARKUP_RUN *x) {
+static int pictured(const CMARKUP_MARKUP *m, const CMARKUP_RUN *x) {
   return x->span >= 0 && (size_t)x->span < (size_t)m->nspans &&
          m->spans[x->span].img >= 0;
 }
 
 /* a line of nothing but a button's edges (and blanks): what's left of a
  * button whose label sits in blocks of its own (GitHub's) */
-static int edges_only(const CTUI_WM_MARKUP *m, const MU_OUT *o, int li) {
-  const CTUI_WM_MARKUP_LINE *l = &o->lines[li];
+static int edges_only(const CMARKUP_MARKUP *m, const MU_OUT *o, int li) {
+  const CMARKUP_LINE *l = &o->lines[li];
   int edges = 0;
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
-    const CTUI_WM_MARKUP_RUN *x = &o->runs[r];
-    if (x->ctl & CTUI_WM_MARKUP_CTL_EDGE) {
-      if ((x->ctl & CTUI_WM_MARKUP_CTL_KIND) != CTUI_WM_MARKUP_CTL_BUTTON) {
+    const CMARKUP_RUN *x = &o->runs[r];
+    if (x->ctl & CMARKUP_CTL_EDGE) {
+      if ((x->ctl & CMARKUP_CTL_KIND) != CMARKUP_CTL_BUTTON) {
         return 0; /* a check box's, a field's: all edge by nature */
       }
       edges = 1;
@@ -179,19 +177,18 @@ static int edges_only(const CTUI_WM_MARKUP *m, const MU_OUT *o, int li) {
 
 /* a button's edges on line li with none of its text there (nor a picture
  * of it): blanks (its label elsewhere) */
-static void orphan_edges(const CTUI_WM_MARKUP *m, MU_OUT *o, int li) {
-  const CTUI_WM_MARKUP_LINE *l = &o->lines[li];
+static void orphan_edges(const CMARKUP_MARKUP *m, MU_OUT *o, int li) {
+  const CMARKUP_LINE *l = &o->lines[li];
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
-    CTUI_WM_MARKUP_RUN *x = &o->runs[r];
-    if (!(x->ctl & CTUI_WM_MARKUP_CTL_EDGE) ||
-        (x->ctl & CTUI_WM_MARKUP_CTL_KIND) != CTUI_WM_MARKUP_CTL_BUTTON) {
+    CMARKUP_RUN *x = &o->runs[r];
+    if (!(x->ctl & CMARKUP_CTL_EDGE) ||
+        (x->ctl & CMARKUP_CTL_KIND) != CMARKUP_CTL_BUTTON) {
       continue;
     }
     int text = 0;
     for (uint32_t k = l->run; k < l->run + l->nrun && !text; k++) {
-      const CTUI_WM_MARKUP_RUN *y = &o->runs[k];
-      if (y->ctl_id != x->ctl_id || !y->ctl ||
-          (y->ctl & CTUI_WM_MARKUP_CTL_EDGE)) {
+      const CMARKUP_RUN *y = &o->runs[k];
+      if (y->ctl_id != x->ctl_id || !y->ctl || (y->ctl & CMARKUP_CTL_EDGE)) {
         continue;
       }
       text = pictured(m, y);
@@ -201,7 +198,7 @@ static void orphan_edges(const CTUI_WM_MARKUP *m, MU_OUT *o, int li) {
     }
     if (!text) {
       /* the edge's columns kept, as blanks */
-      int w = ctui_wm_markup_text_width(o->text.s + x->off, x->len);
+      int w = cmarkup_text_width(o->text.s + x->off, x->len);
       size_t at = o->text.len;
       for (int c = 0; c < w; c++) {
         ctui_buf_add(&o->text, " ", 1);
@@ -227,9 +224,9 @@ static int frame_held(const MU_OUT *o, int li) {
 
 /* line li empty: no runs, or blanks without a link or background */
 static int blank_line(const MU_OUT *o, int li) {
-  const CTUI_WM_MARKUP_LINE *l = &o->lines[li];
+  const CMARKUP_LINE *l = &o->lines[li];
   for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
-    const CTUI_WM_MARKUP_RUN *x = &o->runs[r];
+    const CMARKUP_RUN *x = &o->runs[r];
     if (x->link >= 0 || x->bg || x->ctl) {
       return 0;
     }
@@ -244,7 +241,7 @@ static int blank_line(const MU_OUT *o, int li) {
 
 /* line li taken out, its runs too, the frames below moved up */
 static void line_drop(MU_OUT *o, int li) {
-  CTUI_WM_MARKUP_LINE gone = o->lines[li];
+  CMARKUP_LINE gone = o->lines[li];
   memmove(o->runs + gone.run, o->runs + gone.run + gone.nrun,
           (o->nruns - gone.run - gone.nrun) * sizeof *o->runs);
   o->nruns -= gone.nrun;
@@ -255,14 +252,14 @@ static void line_drop(MU_OUT *o, int li) {
     o->lines[k].run -= gone.nrun;
   }
   for (int f = 0; f < o->nframes; f++) {
-    CTUI_WM_MARKUP_FRAME *x = &o->frames[f];
+    CMARKUP_FRAME *x = &o->frames[f];
     x->first -= x->first > li;
     x->last -= x->last >= li;
   }
 }
 
 /* run x is blanks of no control, link or background */
-static int bare_blank(const MU_OUT *o, const CTUI_WM_MARKUP_RUN *x) {
+static int bare_blank(const MU_OUT *o, const CMARKUP_RUN *x) {
   if (x->ctl || x->link >= 0 || x->bg) {
     return 0;
   }
@@ -278,11 +275,11 @@ static int bare_blank(const MU_OUT *o, const CTUI_WM_MARKUP_RUN *x) {
  * its icon, its edge: a flex row's padding between them) become the
  * button's, so it's drawn as one */
 static void bridge_controls(MU_OUT *o, int li) {
-  const CTUI_WM_MARKUP_LINE *l = &o->lines[li];
+  const CMARKUP_LINE *l = &o->lines[li];
   uint32_t end = l->run + l->nrun;
   for (uint32_t a = l->run; a < end; a++) {
-    const CTUI_WM_MARKUP_RUN *x = &o->runs[a];
-    if ((x->ctl & CTUI_WM_MARKUP_CTL_KIND) != CTUI_WM_MARKUP_CTL_BUTTON) {
+    const CMARKUP_RUN *x = &o->runs[a];
+    if ((x->ctl & CMARKUP_CTL_KIND) != CMARKUP_CTL_BUTTON) {
       continue;
     }
     /* the next run of the same button past blanks only */
@@ -291,12 +288,11 @@ static void bridge_controls(MU_OUT *o, int li) {
       b++;
     }
     if (b == a + 1 || b >= end || o->runs[b].ctl_id != x->ctl_id ||
-        (o->runs[b].ctl & CTUI_WM_MARKUP_CTL_KIND) !=
-            CTUI_WM_MARKUP_CTL_BUTTON) {
+        (o->runs[b].ctl & CMARKUP_CTL_KIND) != CMARKUP_CTL_BUTTON) {
       continue;
     }
     for (uint32_t k = a + 1; k < b; k++) {
-      o->runs[k].ctl = (uint8_t)(x->ctl & ~CTUI_WM_MARKUP_CTL_EDGE);
+      o->runs[k].ctl = (uint8_t)(x->ctl & ~CMARKUP_CTL_EDGE);
       o->runs[k].ctl_id = x->ctl_id;
     }
     a = b - 1;
@@ -307,7 +303,7 @@ static void bridge_controls(MU_OUT *o, int li) {
  * ending on one keeps it) -- and one of the blank lines that meet there
  * -- the frames below moved up; edges left without their button's text
  * blank, the gaps inside a button bridged */
-static void drop_edge_lines(const CTUI_WM_MARKUP *m, MU_OUT *o) {
+static void drop_edge_lines(const CMARKUP_MARKUP *m, MU_OUT *o) {
   for (int li = o->nlines - 1; li >= 0; li--) {
     if (li >= o->nlines || !edges_only(m, o, li) || frame_held(o, li)) {
       continue;
@@ -324,19 +320,19 @@ static void drop_edge_lines(const CTUI_WM_MARKUP *m, MU_OUT *o) {
   }
 }
 
-int ctui_wm_markup_layout_as(const CTUI_WM_MARKUP *m, int width, int flags,
-                             CTUI_WM_MARKUP_LINES *out) {
-  ctui_wm_markup_lines_free(out);
+int cmarkup_layout_as(const CMARKUP_MARKUP *m, int width, int flags,
+                      CMARKUP_LINES *out) {
+  cmarkup_lines_free(out);
   MU_MEMO memo = {0};
   int chip_id = 0;
   MU_LAY L = {.m = m,
               .memo = &memo,
-              .chips = flags & CTUI_WM_MARKUP_LAYOUT_CHIPS,
+              .chips = flags & CMARKUP_LAYOUT_CHIPS,
               .chip_id = &chip_id,
-              .frames = (flags & CTUI_WM_MARKUP_LAYOUT_FRAMES) != 0};
+              .frames = (flags & CMARKUP_LAYOUT_FRAMES) != 0};
   MU_OUT o = {0};
   ctui_buf_add(&o.text, "", 0);
-  ctui_wm_markup_blocks(&L, &o, m->root, width, 0);
+  cmarkup_blocks(&L, &o, m->root, width, 0);
   free(memo.t);
   if (L.frames) {
     drop_edge_lines(m, &o);
@@ -348,21 +344,21 @@ int ctui_wm_markup_layout_as(const CTUI_WM_MARKUP *m, int width, int flags,
     free(link_line);
     free(anchor_line);
     free(line_span);
-    ctui_wm_markup_out_free(&o);
+    cmarkup_out_free(&o);
     return -1;
   }
   for (int i = 0; i < m->nlinks; i++) {
     link_line[i] = -1;
   }
   for (int li = o.nlines - 1; li >= 0; li--) {
-    const CTUI_WM_MARKUP_LINE *l = &o.lines[li];
+    const CMARKUP_LINE *l = &o.lines[li];
     for (uint32_t r = l->run; r < l->run + l->nrun; r++) {
       if (o.runs[r].link >= 0) {
         link_line[o.runs[r].link] = li;
       }
     }
   }
-  *out = (CTUI_WM_MARKUP_LINES){
+  *out = (CMARKUP_LINES){
       .text = o.text.s,
       .runs = o.runs,
       .nruns = o.nruns,
@@ -383,10 +379,9 @@ int ctui_wm_markup_layout_as(const CTUI_WM_MARKUP *m, int width, int flags,
   };
   if (out->nframes) {
     qsort(out->frames, (size_t)out->nframes, sizeof *out->frames,
-          ctui_wm_markup_frame_cmp);
+          cmarkup_frame_cmp);
   }
-  ctui_logf(E_DBG,
-            "[CTUI_WM:MARKUP] - laid out at %d: %d lines, %zu runs @ tick %d\n",
-            width, o.nlines, o.nruns, ctui_tick_advance());
+  cmarkup_logf(CMARKUP_LOG_DEBUG, "laid out at %d: %d lines, %zu runs", width,
+               o.nlines, o.nruns);
   return 0;
 }

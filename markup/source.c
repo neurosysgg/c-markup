@@ -2,9 +2,10 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "markup/css_internal.h"
+#include "markup/log.h"
 #include "markup/markup_internal.h"
 
-#include "ctui.h"
+#include "json/buf.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -29,14 +30,14 @@ static int is_blank(char c) {
 }
 
 enum {
-  TAG = CTUI_WM_CSS_HUE_MAGENTA,
-  NAME = CTUI_WM_CSS_HUE_YELLOW,
-  VALUE = CTUI_WM_CSS_HUE_BLUE,
-  COMMENT = CTUI_WM_CSS_HUE_GREEN,
-  DECL = CTUI_WM_CSS_HUE_DIM,
-  ENTITY = CTUI_WM_CSS_HUE_RED,
-  AT = CTUI_WM_CSS_HUE_RED,
-  NUMBER = CTUI_WM_CSS_HUE_CYAN,
+  TAG = CMARKUP_CSS_HUE_MAGENTA,
+  NAME = CMARKUP_CSS_HUE_YELLOW,
+  VALUE = CMARKUP_CSS_HUE_BLUE,
+  COMMENT = CMARKUP_CSS_HUE_GREEN,
+  DECL = CMARKUP_CSS_HUE_DIM,
+  ENTITY = CMARKUP_CSS_HUE_RED,
+  AT = CMARKUP_CSS_HUE_RED,
+  NUMBER = CMARKUP_CSS_HUE_CYAN,
 };
 
 static void paint(unsigned char *hue, size_t from, size_t to, int h) {
@@ -49,7 +50,7 @@ typedef struct {
   const char *s;
   unsigned char *hue;
   int32_t *link;
-  CTUI_WM_MARKUP *m;
+  CMARKUP_MARKUP *m;
 } SRC;
 
 /* s[from..to) a link to url[0..n) */
@@ -66,7 +67,7 @@ static void link_to(const SRC *x, size_t from, size_t to, const char *url,
   if (!x->link || !n || from >= to || memchr(url, '\0', n)) {
     return;
   }
-  int l = ctui_wm_markup_link(x->m, url, n);
+  int l = cmarkup_link(x->m, url, n);
   for (size_t i = from; l >= 0 && i < to; i++) {
     x->link[i] = l;
   }
@@ -110,7 +111,7 @@ static void css_hues(const SRC *x, size_t from, size_t to, int decls) {
   int value = 0;    /* in a declaration, past its ':' */
   int url_fn = 0;   /* the last token was "url(" */
   size_t last = 0;  /* where the last token ended (lx's offsets) */
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     css_gap(s, hue, from + last, from + t.start);
     last = t.end;
     size_t a = from + t.start, b = from + t.end;
@@ -294,7 +295,7 @@ static void text_hues(const SRC *x, size_t from, size_t to) {
   const char *s = x->s;
   for (size_t i = from; i < to; i++) {
     char ent[8];
-    size_t k = s[i] == '&' ? ctui_wm_markup_entity(s + i, to - i, ent) : 0;
+    size_t k = s[i] == '&' ? cmarkup_entity(s + i, to - i, ent) : 0;
     if (k) {
       paint(x->hue, i, i + k, ENTITY);
       i += k - 1;
@@ -397,8 +398,8 @@ static void markup_hues(const SRC *x, size_t from, size_t to) {
 }
 
 /* a <script>'s type= is JavaScript or JSON (none is) */
-static int script_js(const CTUI_WM_DOM *d, int e) {
-  const char *t = ctui_wm_dom_attr(d, e, "type");
+static int script_js(const CMARKUP_DOM *d, int e) {
+  const char *t = cmarkup_dom_attr(d, e, "type");
   return !t || !t[0] || strstr(t, "javascript") || strstr(t, "ecmascript") ||
          strstr(t, "json") || !strcasecmp(t, "module");
 }
@@ -406,18 +407,18 @@ static int script_js(const CTUI_WM_DOM *d, int e) {
 /* the source's bytes' hues as HTML; -1 without memory */
 static int html_hues(const SRC *x, size_t n) {
   const char *s = x->s;
-  CTUI_WM_DOM *d = ctui_wm_dom_parse(s, n);
+  CMARKUP_DOM *d = cmarkup_dom_parse(s, n);
   if (d == NULL) {
     return -1;
   }
   size_t at = 0; /* the markup not coloured yet starts here */
   for (int i = 1; i < d->nnodes; i++) {
-    const CTUI_WM_DOM_NODE *t = &d->nodes[i];
-    if (t->type != CTUI_WM_DOM_TEXT || t->off < at) {
+    const CMARKUP_DOM_NODE *t = &d->nodes[i];
+    if (t->type != CMARKUP_DOM_TEXT || t->off < at) {
       continue;
     }
     markup_hues(x, at, t->off);
-    const char *in = t->parent > 0 ? ctui_wm_dom_name(d, t->parent) : "";
+    const char *in = t->parent > 0 ? cmarkup_dom_name(d, t->parent) : "";
     if (!strcmp(in, "style")) {
       css_hues(x, t->off, t->off + t->len, 0);
     } else if (!strcmp(in, "script") && script_js(d, t->parent)) {
@@ -428,7 +429,7 @@ static int html_hues(const SRC *x, size_t n) {
     at = t->off + t->len;
   }
   markup_hues(x, at, n);
-  ctui_wm_dom_free(d);
+  cmarkup_dom_free(d);
   return 0;
 }
 
@@ -440,28 +441,28 @@ static void range_add(MU_NODE *code, uint32_t from, uint32_t to, int32_t l) {
   ctui_buf_add(&code->linked, (const char *)&r, sizeof r);
 }
 
-CTUI_WM_MARKUP *ctui_wm_markup_source(const char *text, size_t len, int lang) {
-  CTUI_WM_MARKUP *m = ctui_wm_markup_new();
-  MU_NODE *code = m ? ctui_wm_markup_node(m->root, MU_CODE) : NULL;
+CMARKUP_MARKUP *cmarkup_source(const char *text, size_t len, int lang) {
+  CMARKUP_MARKUP *m = cmarkup_new();
+  MU_NODE *code = m ? cmarkup_node(m->root, MU_CODE) : NULL;
   unsigned char *hue = lang ? calloc(len + 1, 1) : NULL;
   int32_t *link = lang ? malloc((len + 1) * sizeof *link) : NULL;
   SRC x = {.s = text, .hue = hue, .link = link, .m = m};
   if (code == NULL || (lang && (hue == NULL || link == NULL))) {
     free(hue);
     free(link);
-    ctui_wm_markup_free(m);
+    cmarkup_free(m);
     return NULL;
   }
   for (size_t i = 0; link && i <= len; i++) {
     link[i] = -1;
   }
-  if (lang == CTUI_WM_MARKUP_SOURCE_HTML && html_hues(&x, len) != 0) {
+  if (lang == CMARKUP_SOURCE_HTML && html_hues(&x, len) != 0) {
     free(hue);
     free(link);
-    ctui_wm_markup_free(m);
+    cmarkup_free(m);
     return NULL;
   }
-  if (lang == CTUI_WM_MARKUP_SOURCE_CSS) {
+  if (lang == CMARKUP_SOURCE_CSS) {
     css_hues(&x, 0, len, 0);
   }
   code->bare = 1;
@@ -508,10 +509,9 @@ CTUI_WM_MARKUP *ctui_wm_markup_source(const char *text, size_t len, int lang) {
   free(link);
   code->open = 0;
   m->root->open = 0;
-  ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - source: %zu bytes (%s) @ tick %d\n", len,
-            lang == CTUI_WM_MARKUP_SOURCE_HTML  ? "html"
-            : lang == CTUI_WM_MARKUP_SOURCE_CSS ? "css"
-                                                : "text",
-            ctui_tick_advance());
+  cmarkup_logf(CMARKUP_LOG_DEBUG, "source: %zu bytes (%s)", len,
+               lang == CMARKUP_SOURCE_HTML  ? "html"
+               : lang == CMARKUP_SOURCE_CSS ? "css"
+                                            : "text");
   return m;
 }

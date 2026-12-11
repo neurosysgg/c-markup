@@ -8,13 +8,13 @@
 #include <string.h>
 #include <strings.h>
 
-/* The box's values (css.h, CTUI_WM_CSS_BOX): padding, margins, borders,
+/* The box's values (css.h, CMARKUP_CSS_BOX): padding, margins, borders,
  * widths and flex from the words the cascade kept, in cells. A column is
  * 8 px and a line 16 px (the viewport @media is told about); what comes
  * to under 3/4 of one is nothing, so the 4 px paddings of buttons and
  * badges don't cost a column each. */
 
-int ctui_wm_css_length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
+int cmarkup_css_length(const CSS_TOK *t, float font, const CMARKUP_CSS_MEDIA *m,
                        float *out) {
   if (t->type == CSS_NUMBER && t->num == 0) {
     *out = 0;
@@ -51,17 +51,17 @@ int ctui_wm_css_length(const CSS_TOK *t, float font, const CTUI_WM_CSS_MEDIA *m,
 typedef struct {
   CSS_LEX *lx;
   float font;
-  const CTUI_WM_CSS_MEDIA *m;
+  const CMARKUP_CSS_MEDIA *m;
 } CALC;
 
 static int calc_tok(CALC *q, CSS_TOK *t) {
-  ctui_wm_css_skip_ws(q->lx);
-  return ctui_wm_css_lex(q->lx, t);
+  cmarkup_css_skip_ws(q->lx);
+  return cmarkup_css_lex(q->lx, t);
 }
 
 static int calc_peek(CALC *q, CSS_TOK *t) {
-  ctui_wm_css_skip_ws(q->lx);
-  return ctui_wm_css_peek(q->lx, t);
+  cmarkup_css_skip_ws(q->lx);
+  return cmarkup_css_peek(q->lx, t);
 }
 
 static int calc_sum(CALC *q, CSS_CALC *v, int depth);
@@ -136,7 +136,7 @@ static int calc_one(CALC *q, CSS_CALC *v, int depth) {
     snprintf(name, sizeof name, "%s", t.v);
     return calc_fn(q, name, v, depth + 1);
   }
-  if (type == CSS_DIMENSION && ctui_wm_css_length(&t, q->font, q->m, &px)) {
+  if (type == CSS_DIMENSION && cmarkup_css_length(&t, q->font, q->m, &px)) {
     v->px = px;
     return 1;
   }
@@ -192,8 +192,8 @@ static int calc_sum(CALC *q, CSS_CALC *v, int depth) {
   return 1;
 }
 
-int ctui_wm_css_calc(CSS_LEX *lx, const char *name, float font,
-                     const CTUI_WM_CSS_MEDIA *m, CSS_CALC *out) {
+int cmarkup_css_calc(CSS_LEX *lx, const char *name, float font,
+                     const CMARKUP_CSS_MEDIA *m, CSS_CALC *out) {
   CALC q = {.lx = lx, .font = font, .m = m};
   if (strcasecmp(name, "calc") && strcasecmp(name, "min") &&
       strcasecmp(name, "max") && strcasecmp(name, "clamp")) {
@@ -202,18 +202,18 @@ int ctui_wm_css_calc(CSS_LEX *lx, const char *name, float font,
   return calc_fn(&q, name, out, 0) && isfinite(out->px) && isfinite(out->pct);
 }
 
-int ctui_wm_css_length_of(const char *s, float font, const CTUI_WM_CSS_MEDIA *m,
+int cmarkup_css_length_of(const char *s, float font, const CMARKUP_CSS_MEDIA *m,
                           float *out) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
-  ctui_wm_css_skip_ws(&lx);
-  if (ctui_wm_css_lex(&lx, &t) != CSS_FUNCTION) {
-    return ctui_wm_css_length(&t, font, m, out);
+  cmarkup_css_skip_ws(&lx);
+  if (cmarkup_css_lex(&lx, &t) != CSS_FUNCTION) {
+    return cmarkup_css_length(&t, font, m, out);
   }
   char name[16];
   snprintf(name, sizeof name, "%s", t.v);
   CSS_CALC v;
-  if (!ctui_wm_css_calc(&lx, name, font, m, &v) || v.num || v.pct != 0) {
+  if (!cmarkup_css_calc(&lx, name, font, m, &v) || v.num || v.pct != 0) {
     return 0;
   }
   *out = (float)v.px;
@@ -230,7 +230,7 @@ static int16_t cells(float px, int h) {
 
 typedef struct {
   float font;
-  const CTUI_WM_CSS_MEDIA *m;
+  const CMARKUP_CSS_MEDIA *m;
 } CX;
 
 /* a percentage kept to 0-1000 */
@@ -262,7 +262,7 @@ static int one(const CX *c, CSS_LEX *lx, const CSS_TOK *t, float *px, int *pct,
     char name[16];
     snprintf(name, sizeof name, "%s", t->v);
     CSS_CALC v;
-    if (!ctui_wm_css_calc(lx, name, c->font, c->m, &v) ||
+    if (!cmarkup_css_calc(lx, name, c->font, c->m, &v) ||
         (v.num && v.px != 0)) {
       return 0;
     }
@@ -277,12 +277,12 @@ static int one(const CX *c, CSS_LEX *lx, const CSS_TOK *t, float *px, int *pct,
     }
     return 1;
   }
-  return ctui_wm_css_length(t, c->font, c->m, px);
+  return cmarkup_css_length(t, c->font, c->m, px);
 }
 
 /* the side's px as columns (left, right) or lines */
 static int16_t side_cells(float px, int side) {
-  return cells(px, side == CTUI_WM_CSS_LEFT || side == CTUI_WM_CSS_RIGHT);
+  return cells(px, side == CMARKUP_CSS_LEFT || side == CMARKUP_CSS_RIGHT);
 }
 
 /* padding / margin's 1-4 values into out[4] (percentages: nothing; auto
@@ -292,7 +292,7 @@ static void sides(const CX *c, const char *s, int16_t *out, uint8_t *autos) {
   CSS_TOK t;
   float v[4];
   int a[4], n = 0;
-  while (n < 4 && ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (n < 4 && cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type == CSS_WS) {
       continue;
     }
@@ -323,8 +323,8 @@ static void side(const CX *c, const char *s, int i, int16_t *out,
                  uint8_t *autos) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
-  ctui_wm_css_skip_ws(&lx);
-  ctui_wm_css_lex(&lx, &t);
+  cmarkup_css_skip_ws(&lx);
+  cmarkup_css_lex(&lx, &t);
   float px;
   int pct, is_auto;
   if (!one(c, &lx, &t, &px, &pct, &is_auto, NULL)) {
@@ -343,7 +343,7 @@ static int vsides(const CX *c, const char *s, int16_t *px) {
   CSS_TOK t;
   float v[4];
   int n = 0;
-  while (n < 4 && ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (n < 4 && cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type == CSS_WS) {
       continue;
     }
@@ -369,15 +369,15 @@ static int shadow_of(const CX *c, const char *s) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
   int n = 0, inset = 0, shows = 0;
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     float px;
     if (t.type == CSS_COMMA) {
       n = 0; /* the next shadow: any one that shows will do */
     } else if (t.type == CSS_IDENT && !strcasecmp(t.v, "inset")) {
       inset = 1;
     } else if (t.type == CSS_FUNCTION) {
-      ctui_wm_css_skip_block(&lx, CSS_RPAREN);
-    } else if (n < 3 && ctui_wm_css_length(&t, c->font, c->m, &px)) {
+      cmarkup_css_skip_block(&lx, CSS_RPAREN);
+    } else if (n < 3 && cmarkup_css_length(&t, c->font, c->m, &px)) {
       shows |= px >= 2 || px <= -2 ? 1 + inset : 0;
       n++;
     }
@@ -391,7 +391,7 @@ static void inline_sides(const CX *c, const char *s, int16_t *out,
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
   int n = 0;
-  while (n < 2 && ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (n < 2 && cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type == CSS_WS) {
       continue;
     }
@@ -400,14 +400,14 @@ static void inline_sides(const CX *c, const char *s, int16_t *out,
     if (!one(c, &lx, &t, &px, &pct, &is_auto, NULL)) {
       return;
     }
-    int i = n++ ? CTUI_WM_CSS_RIGHT : CTUI_WM_CSS_LEFT;
+    int i = n++ ? CMARKUP_CSS_RIGHT : CMARKUP_CSS_LEFT;
     int16_t v = pct ? 0 : cells(px, 1);
     out[i] = v;
     if (n == 1) {
-      out[CTUI_WM_CSS_RIGHT] = v;
+      out[CMARKUP_CSS_RIGHT] = v;
     }
     if (autos) {
-      unsigned bits = (1u << i) | (n == 1 ? 1u << CTUI_WM_CSS_RIGHT : 0);
+      unsigned bits = (1u << i) | (n == 1 ? 1u << CMARKUP_CSS_RIGHT : 0);
       *autos = (uint8_t)(is_auto ? *autos | bits : *autos & ~bits);
     }
   }
@@ -417,7 +417,7 @@ static const char *const styles[] = {"solid",  "double", "dashed",
                                      "dotted", "groove", "ridge",
                                      "inset",  "outset", NULL};
 
-/* w a border style: 1, *drawn its CTUI_WM_CSS_BORDER_* (0: none) */
+/* w a border style: 1, *drawn its CMARKUP_CSS_BORDER_* (0: none) */
 static int is_style(const char *w, int *drawn) {
   for (const char *const *k = styles; *k; k++) {
     if (!strcasecmp(w, *k)) {
@@ -440,11 +440,11 @@ static int is_width(const CX *c, const CSS_TOK *t, float *px) {
                                         : -1;
     return *px >= 0;
   }
-  return ctui_wm_css_length(t, c->font, c->m, px);
+  return cmarkup_css_length(t, c->font, c->m, px);
 }
 
 typedef struct {
-  int drawn[4]; /* a style that draws: its CTUI_WM_CSS_BORDER_* */
+  int drawn[4]; /* a style that draws: its CMARKUP_CSS_BORDER_* */
   float px[4];  /* its width */
 } BORDER;
 
@@ -455,7 +455,7 @@ static void border_of(const CX *c, const char *s, unsigned mask, BORDER *b) {
   CSS_TOK t;
   int drawn = 0;
   float px = 3;
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     float w;
     if (t.type == CSS_IDENT && is_style(t.v, &drawn)) {
       continue;
@@ -463,7 +463,7 @@ static void border_of(const CX *c, const char *s, unsigned mask, BORDER *b) {
     if (is_width(c, &t, &w)) {
       px = w;
     } else if (t.type == CSS_FUNCTION) {
-      ctui_wm_css_skip_block(&lx, CSS_RPAREN);
+      cmarkup_css_skip_block(&lx, CSS_RPAREN);
     }
   }
   for (int i = 0; i < 4; i++) {
@@ -480,7 +480,7 @@ static void border_sides(const CX *c, const char *s, int width, BORDER *b) {
   CSS_TOK t;
   float v[4];
   int n = 0;
-  while (n < 4 && ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (n < 4 && cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     int drawn;
     if (t.type == CSS_WS) {
       continue;
@@ -504,26 +504,26 @@ static void border_sides(const CX *c, const char *s, int width, BORDER *b) {
 }
 
 /* width, min-width, max-width, flex-basis */
-static void size_of(const CX *c, const char *s, CTUI_WM_CSS_SIZE *z) {
+static void size_of(const CX *c, const char *s, CMARKUP_CSS_SIZE *z) {
   CSS_TOK t;
   CSS_LEX lx = {.s = s, .n = strlen(s)};
-  ctui_wm_css_skip_ws(&lx);
-  ctui_wm_css_lex(&lx, &t);
+  cmarkup_css_skip_ws(&lx);
+  cmarkup_css_lex(&lx, &t);
   float px, off;
   int pct, is_auto;
   if (one(c, &lx, &t, &px, &pct, &is_auto, &off) && !is_auto && px >= 0) {
-    *z = (CTUI_WM_CSS_SIZE){.v = pct ? (int16_t)px : cells(px, 1),
+    *z = (CMARKUP_CSS_SIZE){.v = pct ? (int16_t)px : cells(px, 1),
                             .pct = (uint8_t)pct,
                             .off = cells(off, 1)};
   } else if (t.type == CSS_IDENT) {
-    *z = (CTUI_WM_CSS_SIZE){.v = -1}; /* auto, none, fit-content, ... */
+    *z = (CMARKUP_CSS_SIZE){.v = -1}; /* auto, none, fit-content, ... */
   }
 }
 
 static int has_word(const char *s, const char *w) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type == CSS_IDENT && !strcasecmp(t.v, w)) {
       return 1;
     }
@@ -531,31 +531,31 @@ static int has_word(const char *s, const char *w) {
   return 0;
 }
 
-/* float's or clear's side in s (NULL: none): CTUI_WM_CSS_FLOAT_*, 0 */
+/* float's or clear's side in s (NULL: none): CMARKUP_CSS_FLOAT_*, 0 */
 static int side_word(const char *s) {
   return !s ? 0
          : has_word(s, "left") || has_word(s, "inline-start")
-             ? CTUI_WM_CSS_FLOAT_LEFT
+             ? CMARKUP_CSS_FLOAT_LEFT
          : has_word(s, "right") || has_word(s, "inline-end")
-             ? CTUI_WM_CSS_FLOAT_RIGHT
+             ? CMARKUP_CSS_FLOAT_RIGHT
              : 0;
 }
 
 /* vertical-align's word s (NULL: none; HTML's align= on a picture
- * too: absmiddle, texttop, absbottom): CTUI_WM_CSS_VALIGN_*, 0 unset */
+ * too: absmiddle, texttop, absbottom): CMARKUP_CSS_VALIGN_*, 0 unset */
 static int valign_of(const char *s) {
   static const struct {
     const char *w;
     int v;
-  } words[] = {{"top", CTUI_WM_CSS_VALIGN_TOP},
-               {"text-top", CTUI_WM_CSS_VALIGN_TOP},
-               {"texttop", CTUI_WM_CSS_VALIGN_TOP},
-               {"middle", CTUI_WM_CSS_VALIGN_MIDDLE},
-               {"absmiddle", CTUI_WM_CSS_VALIGN_MIDDLE},
-               {"center", CTUI_WM_CSS_VALIGN_MIDDLE},
-               {"bottom", CTUI_WM_CSS_VALIGN_BOTTOM},
-               {"text-bottom", CTUI_WM_CSS_VALIGN_BOTTOM},
-               {"absbottom", CTUI_WM_CSS_VALIGN_BOTTOM}};
+  } words[] = {{"top", CMARKUP_CSS_VALIGN_TOP},
+               {"text-top", CMARKUP_CSS_VALIGN_TOP},
+               {"texttop", CMARKUP_CSS_VALIGN_TOP},
+               {"middle", CMARKUP_CSS_VALIGN_MIDDLE},
+               {"absmiddle", CMARKUP_CSS_VALIGN_MIDDLE},
+               {"center", CMARKUP_CSS_VALIGN_MIDDLE},
+               {"bottom", CMARKUP_CSS_VALIGN_BOTTOM},
+               {"text-bottom", CMARKUP_CSS_VALIGN_BOTTOM},
+               {"absbottom", CMARKUP_CSS_VALIGN_BOTTOM}};
   if (!s || has_word(s, "inherit") || has_word(s, "unset") ||
       has_word(s, "initial") || has_word(s, "revert")) {
     return 0;
@@ -565,11 +565,11 @@ static int valign_of(const char *s) {
       return words[i].v;
     }
   }
-  return CTUI_WM_CSS_VALIGN_BASELINE;
+  return CMARKUP_CSS_VALIGN_BASELINE;
 }
 
 /* flex: none | auto | <grow> [<shrink>] [<basis>] */
-static void flex_of(const CX *c, const char *s, CTUI_WM_CSS_BOX *b) {
+static void flex_of(const CX *c, const char *s, CMARKUP_CSS_BOX *b) {
   if (has_word(s, "none")) {
     b->grow = 0;
     b->shrink = 0;
@@ -582,8 +582,8 @@ static void flex_of(const CX *c, const char *s, CTUI_WM_CSS_BOX *b) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
   int nums = 0;
-  b->basis = (CTUI_WM_CSS_SIZE){.v = 0, .pct = 1}; /* flex: 1 = 1 1 0% */
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  b->basis = (CMARKUP_CSS_SIZE){.v = 0, .pct = 1}; /* flex: 1 = 1 1 0% */
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type == CSS_NUMBER && nums < 2) {
       if (nums++ == 0) {
         b->grow = (float)t.num;
@@ -605,19 +605,19 @@ static void flex_of(const CX *c, const char *s, CTUI_WM_CSS_BOX *b) {
 static int number(const char *s, double *num) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
-  ctui_wm_css_skip_ws(&lx);
-  if (ctui_wm_css_lex(&lx, &t) != CSS_NUMBER) {
+  cmarkup_css_skip_ws(&lx);
+  if (cmarkup_css_lex(&lx, &t) != CSS_NUMBER) {
     return 0;
   }
   *num = t.num;
   return 1;
 }
 
-void ctui_wm_css_box(const char *const *v, float font,
-                     const CTUI_WM_CSS_MEDIA *m, CTUI_WM_CSS_BOX *b) {
+void cmarkup_css_box(const char *const *v, float font,
+                     const CMARKUP_CSS_MEDIA *m, CMARKUP_CSS_BOX *b) {
   CX c = {.font = font, .m = m};
   CSS_TOK t;
-  *b = (CTUI_WM_CSS_BOX){
+  *b = (CMARKUP_CSS_BOX){
       .width = {.v = -1},
       .min_width = {.v = -1},
       .max_width = {.v = -1},
@@ -641,10 +641,10 @@ void ctui_wm_css_box(const char *const *v, float font,
     }
   }
   if (v[P_PADDING_INLINE_START]) {
-    side(&c, v[P_PADDING_INLINE_START], CTUI_WM_CSS_LEFT, b->pad, NULL);
+    side(&c, v[P_PADDING_INLINE_START], CMARKUP_CSS_LEFT, b->pad, NULL);
   }
   if (v[P_PADDING_INLINE_END]) {
-    side(&c, v[P_PADDING_INLINE_END], CTUI_WM_CSS_RIGHT, b->pad, NULL);
+    side(&c, v[P_PADDING_INLINE_END], CMARKUP_CSS_RIGHT, b->pad, NULL);
   }
   if (v[P_MARGIN]) {
     int16_t keep[4];
@@ -664,11 +664,11 @@ void ctui_wm_css_box(const char *const *v, float font,
     inline_sides(&c, v[P_MARGIN_INLINE], b->margin, &b->auto_margin);
   }
   if (v[P_MARGIN_INLINE_START]) {
-    side(&c, v[P_MARGIN_INLINE_START], CTUI_WM_CSS_LEFT, b->margin,
+    side(&c, v[P_MARGIN_INLINE_START], CMARKUP_CSS_LEFT, b->margin,
          &b->auto_margin);
   }
   if (v[P_MARGIN_INLINE_END]) {
-    side(&c, v[P_MARGIN_INLINE_END], CTUI_WM_CSS_RIGHT, b->margin,
+    side(&c, v[P_MARGIN_INLINE_END], CMARKUP_CSS_RIGHT, b->margin,
          &b->auto_margin);
   }
   /* the vertical sides in px: the shorthand, its longhands over it */
@@ -698,15 +698,15 @@ void ctui_wm_css_box(const char *const *v, float font,
       (uint8_t)((v[P_OVERFLOW] && !has_word(v[P_OVERFLOW], "visible")) ||
                 (v[P_DISPLAY] && has_word(v[P_DISPLAY], "flow-root")));
   b->clear = (uint8_t)(v[P_CLEAR] && has_word(v[P_CLEAR], "both")
-                           ? CTUI_WM_CSS_FLOAT_LEFT | CTUI_WM_CSS_FLOAT_RIGHT
+                           ? CMARKUP_CSS_FLOAT_LEFT | CMARKUP_CSS_FLOAT_RIGHT
                            : side_word(v[P_CLEAR]));
-  b->fit = !v[P_OBJECT_FIT]                       ? CTUI_WM_CSS_FIT_FILL
-           : has_word(v[P_OBJECT_FIT], "contain") ? CTUI_WM_CSS_FIT_CONTAIN
-           : has_word(v[P_OBJECT_FIT], "cover")   ? CTUI_WM_CSS_FIT_COVER
+  b->fit = !v[P_OBJECT_FIT]                       ? CMARKUP_CSS_FIT_FILL
+           : has_word(v[P_OBJECT_FIT], "contain") ? CMARKUP_CSS_FIT_CONTAIN
+           : has_word(v[P_OBJECT_FIT], "cover")   ? CMARKUP_CSS_FIT_COVER
            : has_word(v[P_OBJECT_FIT], "scale-down")
-               ? CTUI_WM_CSS_FIT_SCALE_DOWN
-           : has_word(v[P_OBJECT_FIT], "none") ? CTUI_WM_CSS_FIT_NONE
-                                               : CTUI_WM_CSS_FIT_FILL;
+               ? CMARKUP_CSS_FIT_SCALE_DOWN
+           : has_word(v[P_OBJECT_FIT], "none") ? CMARKUP_CSS_FIT_NONE
+                                               : CMARKUP_CSS_FIT_FILL;
   const char *img =
       v[P_BACKGROUND_IMAGE] ? v[P_BACKGROUND_IMAGE] : v[P_BACKGROUND];
   b->icon = img && strstr(img, "url(") != NULL;
@@ -749,8 +749,8 @@ void ctui_wm_css_box(const char *const *v, float font,
     float w = 3;
     if (v[P_OUTLINE_WIDTH]) {
       CSS_LEX lx = {.s = v[P_OUTLINE_WIDTH], .n = strlen(v[P_OUTLINE_WIDTH])};
-      ctui_wm_css_skip_ws(&lx);
-      ctui_wm_css_lex(&lx, &t);
+      cmarkup_css_skip_ws(&lx);
+      cmarkup_css_lex(&lx, &t);
       if (is_width(&c, &t, &w)) {
         for (int i = 0; i < 4; i++) {
           ol.px[i] = w;
@@ -773,18 +773,18 @@ void ctui_wm_css_box(const char *const *v, float font,
   if (v[P_BORDER_RADIUS]) {
     CSS_LEX lx = {.s = v[P_BORDER_RADIUS], .n = strlen(v[P_BORDER_RADIUS])};
     float px;
-    ctui_wm_css_skip_ws(&lx);
-    ctui_wm_css_lex(&lx, &t);
+    cmarkup_css_skip_ws(&lx);
+    cmarkup_css_lex(&lx, &t);
     b->round = (t.type == CSS_PERCENT && t.num > 0) ||
-               (ctui_wm_css_length(&t, font, m, &px) && px >= 2);
+               (cmarkup_css_length(&t, font, m, &px) && px >= 2);
   }
   if (v[P_WIDTH]) {
     size_of(&c, v[P_WIDTH], &b->width);
   }
   if (v[P_HEIGHT]) {
     CSS_LEX lx = {.s = v[P_HEIGHT], .n = strlen(v[P_HEIGHT])};
-    ctui_wm_css_skip_ws(&lx);
-    ctui_wm_css_lex(&lx, &t);
+    cmarkup_css_skip_ws(&lx);
+    cmarkup_css_lex(&lx, &t);
     float px;
     int pct, is_auto;
     if (one(&c, &lx, &t, &px, &pct, &is_auto, NULL) && !is_auto && !pct &&
@@ -801,15 +801,15 @@ void ctui_wm_css_box(const char *const *v, float font,
   /* flex: a row unless it says column; grid stacks its items (w3) */
   if (v[P_DISPLAY]) {
     if (has_word(v[P_DISPLAY], "flex")) {
-      b->flow = CTUI_WM_CSS_FLEX_ROW;
+      b->flow = CMARKUP_CSS_FLEX_ROW;
     } else if (has_word(v[P_DISPLAY], "grid")) {
-      b->flow = CTUI_WM_CSS_FLEX_COLUMN;
+      b->flow = CMARKUP_CSS_FLEX_COLUMN;
     }
   }
   const char *dir = v[P_FLEX_DIRECTION] ? v[P_FLEX_DIRECTION] : v[P_FLEX_FLOW];
-  if (dir && b->flow == CTUI_WM_CSS_FLEX_ROW) {
+  if (dir && b->flow == CMARKUP_CSS_FLEX_ROW) {
     if (has_word(dir, "column") || has_word(dir, "column-reverse")) {
-      b->flow = CTUI_WM_CSS_FLEX_COLUMN;
+      b->flow = CMARKUP_CSS_FLEX_COLUMN;
     }
     b->reverse =
         has_word(dir, "row-reverse") || has_word(dir, "column-reverse");
@@ -821,36 +821,36 @@ void ctui_wm_css_box(const char *const *v, float font,
   if (v[P_GAP]) {
     int16_t g[4] = {0};
     sides(&c, v[P_GAP], g, NULL); /* row [column]: as top and right */
-    b->gap[0] = g[CTUI_WM_CSS_TOP];
-    b->gap[1] = g[CTUI_WM_CSS_RIGHT];
+    b->gap[0] = g[CMARKUP_CSS_TOP];
+    b->gap[1] = g[CMARKUP_CSS_RIGHT];
   }
   if (v[P_ROW_GAP]) {
     int16_t g[4] = {0};
-    side(&c, v[P_ROW_GAP], CTUI_WM_CSS_TOP, g, NULL);
-    b->gap[0] = g[CTUI_WM_CSS_TOP];
+    side(&c, v[P_ROW_GAP], CMARKUP_CSS_TOP, g, NULL);
+    b->gap[0] = g[CMARKUP_CSS_TOP];
   }
   if (v[P_COLUMN_GAP]) {
     int16_t g[4] = {0};
-    side(&c, v[P_COLUMN_GAP], CTUI_WM_CSS_LEFT, g, NULL);
-    b->gap[1] = g[CTUI_WM_CSS_LEFT];
+    side(&c, v[P_COLUMN_GAP], CMARKUP_CSS_LEFT, g, NULL);
+    b->gap[1] = g[CMARKUP_CSS_LEFT];
   }
   if (v[P_JUSTIFY_CONTENT]) {
     const char *j = v[P_JUSTIFY_CONTENT];
     b->justify =
-        has_word(j, "center") ? CTUI_WM_CSS_JUSTIFY_CENTER
+        has_word(j, "center") ? CMARKUP_CSS_JUSTIFY_CENTER
         : has_word(j, "flex-end") || has_word(j, "end") || has_word(j, "right")
-            ? CTUI_WM_CSS_JUSTIFY_END
-        : has_word(j, "space-between") ? CTUI_WM_CSS_JUSTIFY_BETWEEN
+            ? CMARKUP_CSS_JUSTIFY_END
+        : has_word(j, "space-between") ? CMARKUP_CSS_JUSTIFY_BETWEEN
         : has_word(j, "space-around") || has_word(j, "space-evenly")
-            ? CTUI_WM_CSS_JUSTIFY_AROUND
-            : CTUI_WM_CSS_JUSTIFY_START;
+            ? CMARKUP_CSS_JUSTIFY_AROUND
+            : CMARKUP_CSS_JUSTIFY_START;
   }
   if (v[P_ALIGN_ITEMS]) {
     const char *a = v[P_ALIGN_ITEMS];
-    b->align = has_word(a, "center") ? CTUI_WM_CSS_ITEMS_CENTER
+    b->align = has_word(a, "center") ? CMARKUP_CSS_ITEMS_CENTER
                : has_word(a, "flex-end") || has_word(a, "end")
-                   ? CTUI_WM_CSS_ITEMS_END
-                   : CTUI_WM_CSS_ITEMS_START;
+                   ? CMARKUP_CSS_ITEMS_END
+                   : CMARKUP_CSS_ITEMS_START;
   }
   if (v[P_FLEX]) {
     flex_of(&c, v[P_FLEX], b);
@@ -868,7 +868,7 @@ void ctui_wm_css_box(const char *const *v, float font,
   if (v[P_ORDER] && number(v[P_ORDER], &num)) {
     b->order = (int16_t)(num > 999 ? 999 : num < -999 ? -999 : num);
   }
-  ctui_wm_css_grid_item(v, b);
+  cmarkup_css_grid_item(v, b);
 }
 
 /* --- rows of inline boxes --- */
@@ -876,16 +876,16 @@ void ctui_wm_css_box(const char *const *v, float font,
 /* 1 if inline box e is a box beside the others rather than text in its
  * line: it holds a block, or is given a width (one with text alone -- a
  * nav's links, a badge -- stays in its line) */
-static int box_like(const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st, int e) {
+static int box_like(const CMARKUP_DOM *d, const CMARKUP_CSS_STYLES *st, int e) {
   if (st->box[e].width.v >= 0) {
     return 1;
   }
-  for (int k = ctui_wm_dom_next(d, e, e, 0); k >= 0;
-       k = ctui_wm_dom_next(d, k, e, st->el[k].gone)) {
+  for (int k = cmarkup_dom_next(d, e, e, 0); k >= 0;
+       k = cmarkup_dom_next(d, k, e, st->el[k].gone)) {
     int dp = st->el[k].display;
-    if (d->nodes[k].type == CTUI_WM_DOM_ELEM && !st->el[k].gone &&
-        (dp == CTUI_WM_CSS_BLOCK || dp == CTUI_WM_CSS_LIST_ITEM ||
-         dp == CTUI_WM_CSS_TABLE_PART)) {
+    if (d->nodes[k].type == CMARKUP_DOM_ELEM && !st->el[k].gone &&
+        (dp == CMARKUP_CSS_BLOCK || dp == CMARKUP_CSS_LIST_ITEM ||
+         dp == CMARKUP_CSS_TABLE_PART)) {
       return 1;
     }
   }
@@ -904,19 +904,19 @@ static int blank(const char *s, size_t n) {
 
 /* 1 if all p shows are floats to the left, at least two of them, only
  * white space between them */
-static int left_floats(const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
+static int left_floats(const CMARKUP_DOM *d, const CMARKUP_CSS_STYLES *st,
                        int p) {
   int n = 0;
   for (int k = d->nodes[p].first; k >= 0; k = d->nodes[k].next) {
-    const CTUI_WM_DOM_NODE *x = &d->nodes[k];
-    if (x->type == CTUI_WM_DOM_TEXT) {
+    const CMARKUP_DOM_NODE *x = &d->nodes[k];
+    if (x->type == CMARKUP_DOM_TEXT) {
       size_t tn;
-      const char *tx = ctui_wm_dom_chars(d, k, &tn);
+      const char *tx = cmarkup_dom_chars(d, k, &tn);
       if (!blank(tx, tn)) {
         return 0;
       }
-    } else if (x->type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
-      if (st->box[k].floated != CTUI_WM_CSS_FLOAT_LEFT) {
+    } else if (x->type == CMARKUP_DOM_ELEM && !st->el[k].gone) {
+      if (st->box[k].floated != CMARKUP_CSS_FLOAT_LEFT) {
         return 0;
       }
       n++;
@@ -931,49 +931,49 @@ static int left_floats(const CTUI_WM_DOM *d, const CTUI_WM_CSS_STYLES *st,
  * on beside what follows. Not to the right: those go from the right,
  * the first outermost, but stack in order once each is a line (PunBB's
  * post and its footer, both 100% wide). */
-static void float_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
+static void float_rows(const CMARKUP_DOM *d, CMARKUP_CSS_STYLES *st) {
   for (int p = 0; p < d->nnodes; p++) {
-    const CTUI_WM_CSS_STYLE *ps = &st->el[p];
-    if (d->nodes[p].type != CTUI_WM_DOM_ELEM || ps->gone ||
-        (ps->display != CTUI_WM_CSS_BLOCK &&
-         ps->display != CTUI_WM_CSS_LIST_ITEM) ||
-        st->box[p].flow != CTUI_WM_CSS_FLOW) {
+    const CMARKUP_CSS_STYLE *ps = &st->el[p];
+    if (d->nodes[p].type != CMARKUP_DOM_ELEM || ps->gone ||
+        (ps->display != CMARKUP_CSS_BLOCK &&
+         ps->display != CMARKUP_CSS_LIST_ITEM) ||
+        st->box[p].flow != CMARKUP_CSS_FLOW) {
       continue;
     }
     if (!left_floats(d, st, p)) {
       continue;
     }
-    CTUI_WM_CSS_BOX *b = &st->box[p];
-    b->flow = CTUI_WM_CSS_FLEX_ROW;
+    CMARKUP_CSS_BOX *b = &st->box[p];
+    b->flow = CMARKUP_CSS_FLEX_ROW;
     b->wrap = 1;
     b->reverse = 0;
-    b->justify = CTUI_WM_CSS_JUSTIFY_START;
-    b->align = CTUI_WM_CSS_ITEMS_START;
+    b->justify = CMARKUP_CSS_JUSTIFY_START;
+    b->align = CMARKUP_CSS_ITEMS_START;
     /* wider than its parent: the parent is a window scrolled along it
      * (XenForo's pager, 20000em in 132px); the whole row shows instead */
     int up = d->nodes[p].parent;
-    CTUI_WM_CSS_SIZE *uw = up > 0 ? &st->box[up].width : NULL;
+    CMARKUP_CSS_SIZE *uw = up > 0 ? &st->box[up].width : NULL;
     if (uw && uw->v >= 0 && !uw->pct && b->width.v > uw->v && !b->width.pct) {
-      *uw = (CTUI_WM_CSS_SIZE){.v = -1};
-      b->width = (CTUI_WM_CSS_SIZE){.v = -1};
+      *uw = (CMARKUP_CSS_SIZE){.v = -1};
+      b->width = (CMARKUP_CSS_SIZE){.v = -1};
     }
     for (int k = d->nodes[p].first; k >= 0; k = d->nodes[k].next) {
-      if (d->nodes[k].type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
+      if (d->nodes[k].type == CMARKUP_DOM_ELEM && !st->el[k].gone) {
         st->box[k].floated = 0;
-        st->el[k].display = CTUI_WM_CSS_BLOCK;
+        st->el[k].display = CMARKUP_CSS_BLOCK;
       }
     }
   }
 }
 
-void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
+void cmarkup_css_inline_rows(const CMARKUP_DOM *d, CMARKUP_CSS_STYLES *st) {
   float_rows(d, st);
   for (int p = 0; p < d->nnodes; p++) {
-    const CTUI_WM_CSS_STYLE *ps = &st->el[p];
-    if (d->nodes[p].type != CTUI_WM_DOM_ELEM || ps->gone ||
-        (ps->display != CTUI_WM_CSS_BLOCK &&
-         ps->display != CTUI_WM_CSS_LIST_ITEM) ||
-        st->box[p].flow != CTUI_WM_CSS_FLOW) {
+    const CMARKUP_CSS_STYLE *ps = &st->el[p];
+    if (d->nodes[p].type != CMARKUP_DOM_ELEM || ps->gone ||
+        (ps->display != CMARKUP_CSS_BLOCK &&
+         ps->display != CMARKUP_CSS_LIST_ITEM) ||
+        st->box[p].flow != CMARKUP_CSS_FLOW) {
       continue;
     }
     /* all it shows inline boxes, at least two, one of them a box: only
@@ -981,13 +981,13 @@ void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
      * a line they're part of) */
     int n = 0, boxes = 0, first = -1;
     for (int k = d->nodes[p].first; k >= 0 && n >= 0; k = d->nodes[k].next) {
-      const CTUI_WM_DOM_NODE *x = &d->nodes[k];
-      if (x->type == CTUI_WM_DOM_TEXT) {
+      const CMARKUP_DOM_NODE *x = &d->nodes[k];
+      if (x->type == CMARKUP_DOM_TEXT) {
         size_t tn;
-        const char *tx = ctui_wm_dom_chars(d, k, &tn);
+        const char *tx = cmarkup_dom_chars(d, k, &tn);
         n = blank(tx, tn) ? n : -1;
-      } else if (x->type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
-        if (!st->el[k].atomic || st->el[k].display != CTUI_WM_CSS_INLINE ||
+      } else if (x->type == CMARKUP_DOM_ELEM && !st->el[k].gone) {
+        if (!st->el[k].atomic || st->el[k].display != CMARKUP_CSS_INLINE ||
             st->box[k].floated) {
           n = -1;
           break;
@@ -1000,22 +1000,22 @@ void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
     if (n < 2 || !boxes) {
       continue;
     }
-    CTUI_WM_CSS_BOX *b = &st->box[p];
-    b->flow = CTUI_WM_CSS_FLEX_ROW;
+    CMARKUP_CSS_BOX *b = &st->box[p];
+    b->flow = CMARKUP_CSS_FLEX_ROW;
     b->wrap = 1;
     b->reverse = 0;
     b->justify =
-        ps->align == CTUI_WM_CSS_ALIGN_CENTER ? CTUI_WM_CSS_JUSTIFY_CENTER
-        : ps->align == CTUI_WM_CSS_ALIGN_END  ? CTUI_WM_CSS_JUSTIFY_END
-                                              : CTUI_WM_CSS_JUSTIFY_START;
+        ps->align == CMARKUP_CSS_ALIGN_CENTER ? CMARKUP_CSS_JUSTIFY_CENTER
+        : ps->align == CMARKUP_CSS_ALIGN_END  ? CMARKUP_CSS_JUSTIFY_END
+                                              : CMARKUP_CSS_JUSTIFY_START;
     /* on their baselines, a box's being its last line's: their bottoms */
     int va = st->box[first].valign;
-    b->align = va == CTUI_WM_CSS_VALIGN_TOP      ? CTUI_WM_CSS_ITEMS_START
-               : va == CTUI_WM_CSS_VALIGN_MIDDLE ? CTUI_WM_CSS_ITEMS_CENTER
-                                                 : CTUI_WM_CSS_ITEMS_END;
+    b->align = va == CMARKUP_CSS_VALIGN_TOP      ? CMARKUP_CSS_ITEMS_START
+               : va == CMARKUP_CSS_VALIGN_MIDDLE ? CMARKUP_CSS_ITEMS_CENTER
+                                                 : CMARKUP_CSS_ITEMS_END;
     for (int k = d->nodes[p].first; k >= 0; k = d->nodes[k].next) {
-      if (d->nodes[k].type == CTUI_WM_DOM_ELEM && !st->el[k].gone) {
-        st->el[k].display = CTUI_WM_CSS_BLOCK;
+      if (d->nodes[k].type == CMARKUP_DOM_ELEM && !st->el[k].gone) {
+        st->el[k].display = CMARKUP_CSS_BLOCK;
       }
     }
   }
@@ -1023,7 +1023,7 @@ void ctui_wm_css_inline_rows(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *st) {
 
 /* --- grids (w3) --- */
 
-uint32_t ctui_wm_css_name_hash(const char *s) {
+uint32_t cmarkup_css_name_hash(const char *s) {
   uint32_t h = 2166136261u;
   for (; *s; s++) {
     h = (h ^ (unsigned char)*s) * 16777619u;
@@ -1033,28 +1033,28 @@ uint32_t ctui_wm_css_name_hash(const char *s) {
 
 /* a line name n at line (1 the first) kept in g, as itself and, ending in
  * -start / -end, as the start / end of what it names */
-static void line_name(CTUI_WM_CSS_GRID *g, const char *n, int line) {
+static void line_name(CMARKUP_CSS_GRID *g, const char *n, int line) {
   size_t len = strlen(n);
-  for (int k = 0; k < 2 && g->nlines < CTUI_WM_CSS_GRID_LINES; k++) {
+  for (int k = 0; k < 2 && g->nlines < CMARKUP_CSS_GRID_LINES; k++) {
     const char *suf = k ? "-end" : "-start";
     size_t sl = strlen(suf);
     if (len > sl && !strcasecmp(n + len - sl, suf)) {
       char base[128];
       snprintf(base, sizeof base, "%.*s", (int)(len - sl), n);
-      g->lines[g->nlines].name = ctui_wm_css_name_hash(base);
+      g->lines[g->nlines].name = cmarkup_css_name_hash(base);
       g->lines[g->nlines].line = (uint8_t)line;
       g->lines[g->nlines++].kind = (uint8_t)(k + 1);
     }
   }
-  if (g->nlines < CTUI_WM_CSS_GRID_LINES) {
-    g->lines[g->nlines].name = ctui_wm_css_name_hash(n);
+  if (g->nlines < CMARKUP_CSS_GRID_LINES) {
+    g->lines[g->nlines].name = cmarkup_css_name_hash(n);
     g->lines[g->nlines].line = (uint8_t)line;
     g->lines[g->nlines++].kind = 0;
   }
 }
 
 /* one track size at t (lx after it): *v, *off and *kind
- * (CTUI_WM_CSS_TRACK_*): 1 if read */
+ * (CMARKUP_CSS_TRACK_*): 1 if read */
 static int track_size(const CX *c, CSS_LEX *lx, const CSS_TOK *t, int16_t *v,
                       int16_t *off, uint8_t *kind) {
   float px, o;
@@ -1067,24 +1067,24 @@ static int track_size(const CX *c, CSS_LEX *lx, const CSS_TOK *t, int16_t *v,
     }
     *v = pct ? (int16_t)(px > 100 ? 100 : px) : cells(px, 1);
     *off = pct ? cells(o, 1) : 0;
-    *kind = pct ? CTUI_WM_CSS_TRACK_PCT : CTUI_WM_CSS_TRACK_CELLS;
+    *kind = pct ? CMARKUP_CSS_TRACK_PCT : CMARKUP_CSS_TRACK_CELLS;
   } else if (t->type == CSS_DIMENSION && !strcasecmp(t->unit, "fr")) {
     double f = t->num < 0 ? 0 : t->num > 300 ? 300 : t->num;
     *v = (int16_t)(f * 100 + 0.5);
-    *kind = CTUI_WM_CSS_TRACK_FR;
+    *kind = CMARKUP_CSS_TRACK_FR;
   } else if (t->type == CSS_IDENT &&
              (!strcasecmp(t->v, "auto") || !strcasecmp(t->v, "max-content"))) {
     *v = 0;
-    *kind = CTUI_WM_CSS_TRACK_AUTO;
+    *kind = CMARKUP_CSS_TRACK_AUTO;
   } else if (t->type == CSS_IDENT && !strcasecmp(t->v, "min-content")) {
     *v = 0;
-    *kind = CTUI_WM_CSS_TRACK_MIN;
+    *kind = CMARKUP_CSS_TRACK_MIN;
   } else if (t->type == CSS_PERCENT) {
     *v = (int16_t)(t->num < 0 ? 0 : t->num > 100 ? 100 : t->num);
-    *kind = CTUI_WM_CSS_TRACK_PCT;
-  } else if (ctui_wm_css_length(t, c->font, c->m, &px) && px >= 0) {
+    *kind = CMARKUP_CSS_TRACK_PCT;
+  } else if (cmarkup_css_length(t, c->font, c->m, &px) && px >= 0) {
     *v = cells(px, 1);
-    *kind = CTUI_WM_CSS_TRACK_CELLS;
+    *kind = CMARKUP_CSS_TRACK_CELLS;
   } else {
     return 0;
   }
@@ -1093,16 +1093,16 @@ static int track_size(const CX *c, CSS_LEX *lx, const CSS_TOK *t, int16_t *v,
 
 /* a track from a size: an fr's least is its content's, a min-content's
  * most its widest word */
-static CTUI_WM_CSS_TRACK track_of(int16_t v, int16_t off, uint8_t kind) {
-  CTUI_WM_CSS_TRACK k = {.lo = v,
+static CMARKUP_CSS_TRACK track_of(int16_t v, int16_t off, uint8_t kind) {
+  CMARKUP_CSS_TRACK k = {.lo = v,
                          .hi = v,
                          .lo_off = off,
                          .hi_off = off,
                          .lo_kind = kind,
                          .hi_kind = kind};
-  if (kind == CTUI_WM_CSS_TRACK_FR || kind == CTUI_WM_CSS_TRACK_MIN) {
+  if (kind == CMARKUP_CSS_TRACK_FR || kind == CMARKUP_CSS_TRACK_MIN) {
     k.lo = k.lo_off = 0;
-    k.lo_kind = CTUI_WM_CSS_TRACK_AUTO;
+    k.lo_kind = CMARKUP_CSS_TRACK_AUTO;
   }
   return k;
 }
@@ -1110,7 +1110,7 @@ static CTUI_WM_CSS_TRACK track_of(int16_t v, int16_t off, uint8_t kind) {
 /* the next token that isn't white space */
 static int next_tok(CSS_LEX *lx, CSS_TOK *t) {
   int ty;
-  while ((ty = ctui_wm_css_lex(lx, t)) == CSS_WS) {
+  while ((ty = cmarkup_css_lex(lx, t)) == CSS_WS) {
   }
   return ty;
 }
@@ -1119,7 +1119,7 @@ static int next_tok(CSS_LEX *lx, CSS_TOK *t) {
 static void skip_args(CSS_LEX *lx) {
   CSS_TOK t;
   for (int depth = 1, ty;
-       depth > 0 && (ty = ctui_wm_css_lex(lx, &t)) != CSS_EOF;) {
+       depth > 0 && (ty = cmarkup_css_lex(lx, &t)) != CSS_EOF;) {
     depth += ty == CSS_FUNCTION || ty == CSS_LPAREN ? 1
              : ty == CSS_RPAREN                     ? -1
                                                     : 0;
@@ -1128,7 +1128,7 @@ static void skip_args(CSS_LEX *lx) {
 
 /* tracks from lx into g up to its end or a ')' (inside repeat()): 0, or
  * -1 for what isn't read (subgrid, masonry) */
-static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
+static int tracks(const CX *c, CSS_LEX *lx, CMARKUP_CSS_GRID *g, int depth) {
   CSS_TOK t;
   for (int ty; (ty = next_tok(lx, &t)) != CSS_EOF;) {
     if (ty == CSS_RPAREN) {
@@ -1143,7 +1143,7 @@ static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
       }
       continue;
     }
-    CTUI_WM_CSS_TRACK k;
+    CMARKUP_CSS_TRACK k;
     if (ty == CSS_FUNCTION && !strcasecmp(t.v, "minmax")) {
       CSS_TOK a, b;
       int16_t lv, hv, lo, ho;
@@ -1155,28 +1155,28 @@ static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
         return -1;
       }
       /* a share as the least is its content's */
-      k = (CTUI_WM_CSS_TRACK){.lo = lk == CTUI_WM_CSS_TRACK_FR ? 0 : lv,
+      k = (CMARKUP_CSS_TRACK){.lo = lk == CMARKUP_CSS_TRACK_FR ? 0 : lv,
                               .hi = hv,
                               .lo_off = lo,
                               .hi_off = ho,
-                              .lo_kind = lk == CTUI_WM_CSS_TRACK_FR ||
-                                                 lk == CTUI_WM_CSS_TRACK_MIN
-                                             ? CTUI_WM_CSS_TRACK_AUTO
+                              .lo_kind = lk == CMARKUP_CSS_TRACK_FR ||
+                                                 lk == CMARKUP_CSS_TRACK_MIN
+                                             ? CMARKUP_CSS_TRACK_AUTO
                                              : lk,
                               .hi_kind = hk};
     } else if (ty == CSS_FUNCTION && !strcasecmp(t.v, "fit-content")) {
       skip_args(lx);
-      k = track_of(0, 0, CTUI_WM_CSS_TRACK_AUTO);
+      k = track_of(0, 0, CMARKUP_CSS_TRACK_AUTO);
     } else if (ty == CSS_FUNCTION && !strcasecmp(t.v, "repeat") && depth == 0) {
       int times = 0, fill = 0;
       if (next_tok(lx, &t) == CSS_NUMBER && t.num >= 1) {
-        times = t.num > CTUI_WM_CSS_TRACKS ? CTUI_WM_CSS_TRACKS : (int)t.num;
+        times = t.num > CMARKUP_CSS_TRACKS ? CMARKUP_CSS_TRACKS : (int)t.num;
       } else if (t.type == CSS_IDENT && !strcasecmp(t.v, "auto-fill")) {
         fill = 1;
       } else if (t.type == CSS_IDENT && !strcasecmp(t.v, "auto-fit")) {
         fill = 2;
       }
-      CTUI_WM_CSS_GRID in = {0};
+      CMARKUP_CSS_GRID in = {0};
       if ((!times && !fill) || next_tok(lx, &t) != CSS_COMMA ||
           tracks(c, lx, &in, 1) != 0 || in.n == 0) {
         return -1;
@@ -1188,8 +1188,8 @@ static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
         g->nlines = 0;
         continue;
       }
-      for (int r = 0; r < times && g->n < CTUI_WM_CSS_TRACKS; r++) {
-        for (int i = 0; i < in.n && g->n < CTUI_WM_CSS_TRACKS; i++) {
+      for (int r = 0; r < times && g->n < CMARKUP_CSS_TRACKS; r++) {
+        for (int i = 0; i < in.n && g->n < CMARKUP_CSS_TRACKS; i++) {
           g->t[g->n++] = in.t[i];
         }
       }
@@ -1202,7 +1202,7 @@ static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
       }
       k = track_of(v, off, kind);
     }
-    if (g->n < CTUI_WM_CSS_TRACKS && !g->fill) {
+    if (g->n < CMARKUP_CSS_TRACKS && !g->fill) {
       g->t[g->n++] = k;
     }
   }
@@ -1214,7 +1214,7 @@ static int tracks(const CX *c, CSS_LEX *lx, CTUI_WM_CSS_GRID *g, int depth) {
 static const char *after_slash(const char *s) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
-  for (int depth = 0, ty; (ty = ctui_wm_css_lex(&lx, &t)) != CSS_EOF;) {
+  for (int depth = 0, ty; (ty = cmarkup_css_lex(&lx, &t)) != CSS_EOF;) {
     depth += ty == CSS_FUNCTION || ty == CSS_LPAREN ? 1
              : ty == CSS_RPAREN                     ? -1
                                                     : 0;
@@ -1227,7 +1227,7 @@ static const char *after_slash(const char *s) {
 
 /* the line of g's that name's kind of line is on (row: between rows),
  * NULL if none */
-static CTUI_WM_CSS_GRID_LINE *line_of(CTUI_WM_CSS_GRID *g, uint32_t name,
+static CMARKUP_CSS_GRID_LINE *line_of(CMARKUP_CSS_GRID *g, uint32_t name,
                                       int kind, int row) {
   for (int i = 0; i < g->nlines; i++) {
     if (g->lines[i].name == name && g->lines[i].kind == kind &&
@@ -1241,12 +1241,12 @@ static CTUI_WM_CSS_GRID_LINE *line_of(CTUI_WM_CSS_GRID *g, uint32_t name,
 /* grid-template-areas' strings ("head head" "side main"): its columns
  * (the first row's), each area's start and end lines named in g, those
  * between columns and those between rows; *rows how many strings */
-static int areas(const char *s, CTUI_WM_CSS_GRID *g, int *rows) {
+static int areas(const char *s, CMARKUP_CSS_GRID *g, int *rows) {
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   CSS_TOK t;
   int cols = 0;
   *rows = 0;
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type != CSS_STRING) {
       continue;
     }
@@ -1258,8 +1258,8 @@ static int areas(const char *s, CTUI_WM_CSS_GRID *g, int *rows) {
       col++;
       const char *nm = w.type == CSS_IDENT ? w.v : "";
       if (!nm[0] || !strcmp(nm, prev)) {
-        CTUI_WM_CSS_GRID_LINE *end =
-            nm[0] ? line_of(g, ctui_wm_css_name_hash(nm), 2, 0) : NULL;
+        CMARKUP_CSS_GRID_LINE *end =
+            nm[0] ? line_of(g, cmarkup_css_name_hash(nm), 2, 0) : NULL;
         if (end && end->line == col) {
           end->line = (uint8_t)(col + 1); /* the area goes on: its end moves */
         }
@@ -1267,22 +1267,22 @@ static int areas(const char *s, CTUI_WM_CSS_GRID *g, int *rows) {
         continue;
       }
       snprintf(prev, sizeof prev, "%s", nm);
-      uint32_t h = ctui_wm_css_name_hash(nm);
-      CTUI_WM_CSS_GRID_LINE *below = line_of(g, h, 2, 1);
+      uint32_t h = cmarkup_css_name_hash(nm);
+      CMARKUP_CSS_GRID_LINE *below = line_of(g, h, 2, 1);
       if (below) {
         /* an area seen in a row above: it goes on down */
         below->line = (uint8_t)(row + 1);
         continue;
       }
-      if (g->nlines + 4 > CTUI_WM_CSS_GRID_LINES) {
+      if (g->nlines + 4 > CMARKUP_CSS_GRID_LINES) {
         continue;
       }
-      g->lines[g->nlines++] = (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)col, 1, 0};
+      g->lines[g->nlines++] = (CMARKUP_CSS_GRID_LINE){h, (uint8_t)col, 1, 0};
       g->lines[g->nlines++] =
-          (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)(col + 1), 2, 0};
-      g->lines[g->nlines++] = (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)row, 1, 1};
+          (CMARKUP_CSS_GRID_LINE){h, (uint8_t)(col + 1), 2, 0};
+      g->lines[g->nlines++] = (CMARKUP_CSS_GRID_LINE){h, (uint8_t)row, 1, 1};
       g->lines[g->nlines++] =
-          (CTUI_WM_CSS_GRID_LINE){h, (uint8_t)(row + 1), 2, 1};
+          (CMARKUP_CSS_GRID_LINE){h, (uint8_t)(row + 1), 2, 1};
     }
     cols = cols ? cols : col;
   }
@@ -1298,24 +1298,24 @@ static void before_slash(const char *s, char *out, size_t cap) {
 
 /* grid-template-rows' (or grid-template's rows') count and line names
  * into g; sizes aren't kept, strings (areas) not read here */
-static void row_tracks(const CX *c, const char *s, CTUI_WM_CSS_GRID *g) {
+static void row_tracks(const CX *c, const char *s, CMARKUP_CSS_GRID *g) {
   if (strchr(s, '"') || strchr(s, '\'') || has_word(s, "auto-flow")) {
     return;
   }
-  CTUI_WM_CSS_GRID r = {0};
+  CMARKUP_CSS_GRID r = {0};
   CSS_LEX lx = {.s = s, .n = strlen(s)};
   if (tracks(c, &lx, &r, 0) != 0 || r.fill) {
     return;
   }
   g->nrows = r.n > g->nrows ? r.n : g->nrows;
-  for (int i = 0; i < r.nlines && g->nlines < CTUI_WM_CSS_GRID_LINES; i++) {
+  for (int i = 0; i < r.nlines && g->nlines < CMARKUP_CSS_GRID_LINES; i++) {
     g->lines[g->nlines] = r.lines[i];
     g->lines[g->nlines++].row = 1;
   }
 }
 
-int ctui_wm_css_grid(const char *const *v, float font,
-                     const CTUI_WM_CSS_MEDIA *m, CTUI_WM_CSS_GRID *g) {
+int cmarkup_css_grid(const char *const *v, float font,
+                     const CMARKUP_CSS_MEDIA *m, CMARKUP_CSS_GRID *g) {
   memset(g, 0, sizeof *g);
   if (!v[P_DISPLAY] || !has_word(v[P_DISPLAY], "grid")) {
     return 0;
@@ -1350,8 +1350,8 @@ int ctui_wm_css_grid(const char *const *v, float font,
   }
   if (!cols && from_areas > 1) {
     /* columns from the areas alone: shares alike */
-    for (int i = 0; i < from_areas && i < CTUI_WM_CSS_TRACKS; i++) {
-      g->t[g->n++] = track_of(100, 0, CTUI_WM_CSS_TRACK_FR);
+    for (int i = 0; i < from_areas && i < CMARKUP_CSS_TRACKS; i++) {
+      g->t[g->n++] = track_of(100, 0, CMARKUP_CSS_TRACK_FR);
     }
   }
   return g->fill || g->n > 1;
@@ -1375,7 +1375,7 @@ static void grid_line(const char *s, size_t n, int8_t *line, uint8_t *span,
         *line = (int8_t)k;
       }
     } else if (ty == CSS_IDENT && strcasecmp(t.v, "auto")) {
-      *name = ctui_wm_css_name_hash(t.v);
+      *name = cmarkup_css_name_hash(t.v);
       *span = spanned ? (uint8_t)(*span ? *span : 1) : *span;
     }
   }
@@ -1387,7 +1387,7 @@ static int slashes(const char *s, const char **at, size_t *len, int max) {
   CSS_TOK t;
   int k = 0;
   size_t from = 0;
-  for (int depth = 0, ty; (ty = ctui_wm_css_lex(&lx, &t)) != CSS_EOF;) {
+  for (int depth = 0, ty; (ty = cmarkup_css_lex(&lx, &t)) != CSS_EOF;) {
     depth += ty == CSS_FUNCTION || ty == CSS_LPAREN ? 1
              : ty == CSS_RPAREN                     ? -1
                                                     : 0;
@@ -1404,7 +1404,7 @@ static int slashes(const char *s, const char **at, size_t *len, int max) {
   return k;
 }
 
-void ctui_wm_css_grid_item(const char *const *v, CTUI_WM_CSS_BOX *b) {
+void cmarkup_css_grid_item(const char *const *v, CMARKUP_CSS_BOX *b) {
   const char *at[4];
   size_t len[4];
   if (v[P_GRID_AREA]) {

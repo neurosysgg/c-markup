@@ -1,9 +1,11 @@
 /* strdup, strndup, strncasecmp are POSIX, not C11 */
 #define _POSIX_C_SOURCE 200809L
 
+#include "markup/log.h"
 #include "markup/markup_internal.h"
 
-#include "ctui.h"
+#include "core/cell.h"
+#include "json/buf.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -17,7 +19,7 @@
  * a reference definition takes one line). */
 
 typedef struct {
-  CTUI_WM_MARKUP *md;
+  CMARKUP_MARKUP *md;
   int prev_blank;
 } MD_P;
 
@@ -210,8 +212,7 @@ static char *ref_label(const char *s, size_t n) {
   return out;
 }
 
-const char *ctui_wm_markup_ref(const CTUI_WM_MARKUP *md, const char *s,
-                               size_t n) {
+const char *cmarkup_ref(const CMARKUP_MARKUP *md, const char *s, size_t n) {
   char *label = ref_label(s, n);
   const char *url = NULL;
   for (int i = 0; label && i < md->nrefs && !url; i++) {
@@ -225,7 +226,7 @@ const char *ctui_wm_markup_ref(const CTUI_WM_MARKUP *md, const char *s,
 
 /* "[label]: url 'title'" at the start of s (one line): its length, 0 if
  * it isn't one; the first definition of a label counts */
-static size_t ref_def(CTUI_WM_MARKUP *md, const char *s) {
+static size_t ref_def(CMARKUP_MARKUP *md, const char *s) {
   const char *p = s + spaces(s);
   if (*p != '[') {
     return 0;
@@ -282,7 +283,7 @@ static size_t ref_def(CTUI_WM_MARKUP *md, const char *s) {
     return 0;
   }
   char *label = ref_label(lb, (size_t)(le - lb));
-  if (label && !ctui_wm_markup_ref(md, lb, (size_t)(le - lb))) {
+  if (label && !cmarkup_ref(md, lb, (size_t)(le - lb))) {
     if (md->nrefs == md->refs_cap) {
       int cap = md->refs_cap ? md->refs_cap * 2 : 8;
       MU_REF *r = realloc(md->refs, (size_t)cap * sizeof *r);
@@ -307,14 +308,12 @@ static const struct {
   const char *tag;
   int role;
 } alerts[] = {
-    {"[!NOTE]", CTUI_WM_MARKUP_NOTE},
-    {"[!TIP]", CTUI_WM_MARKUP_TIP},
-    {"[!IMPORTANT]", CTUI_WM_MARKUP_IMPORTANT},
-    {"[!WARNING]", CTUI_WM_MARKUP_WARNING},
-    {"[!CAUTION]", CTUI_WM_MARKUP_CAUTION},
+    {"[!NOTE]", CMARKUP_NOTE},           {"[!TIP]", CMARKUP_TIP},
+    {"[!IMPORTANT]", CMARKUP_IMPORTANT}, {"[!WARNING]", CMARKUP_WARNING},
+    {"[!CAUTION]", CMARKUP_CAUTION},
 };
 
-static void node_close(CTUI_WM_MARKUP *md, MU_NODE *n) {
+static void node_close(CMARKUP_MARKUP *md, MU_NODE *n) {
   MU_NODE *k = last_open(n);
   if (k) {
     node_close(md, k);
@@ -351,7 +350,7 @@ static void node_close(CTUI_WM_MARKUP *md, MU_NODE *n) {
   }
 }
 
-static void close_kids(CTUI_WM_MARKUP *md, MU_NODE *c) {
+static void close_kids(CMARKUP_MARKUP *md, MU_NODE *c) {
   MU_NODE *k = last_open(c);
   if (k) {
     node_close(md, k);
@@ -470,12 +469,12 @@ static int md_open(MD_P *p, MD_LINE *x) {
   for (;;) {
     int ind = spaces(l + pos);
     const char *s = l + pos + ind;
-    if (ind > 3 || ctui_wm_markup_depth(c) > MU_MAX_DEPTH) {
+    if (ind > 3 || cmarkup_depth(c) > MU_MAX_DEPTH) {
       break;
     }
     if (*s == '>') {
       close_kids(p->md, c);
-      MU_NODE *q = ctui_wm_markup_node(c, MU_QUOTE);
+      MU_NODE *q = cmarkup_node(c, MU_QUOTE);
       if (q == NULL) {
         return -1;
       }
@@ -513,7 +512,7 @@ static int md_open(MD_P *p, MD_LINE *x) {
       }
     } else {
       close_kids(p->md, c);
-      list = ctui_wm_markup_node(c, MU_LIST);
+      list = cmarkup_node(c, MU_LIST);
       if (list == NULL) {
         return -1;
       }
@@ -521,7 +520,7 @@ static int md_open(MD_P *p, MD_LINE *x) {
       list->start = num;
       list->marker = mch;
     }
-    MU_NODE *item = ctui_wm_markup_node(list, MU_ITEM);
+    MU_NODE *item = cmarkup_node(list, MU_ITEM);
     if (item == NULL) {
       return -1;
     }
@@ -546,7 +545,7 @@ static int md_open(MD_P *p, MD_LINE *x) {
 /* an ATX heading (s at its first '#', level of them) in c */
 static void atx_heading(MD_P *p, MU_NODE *c, const char *s, int level) {
   close_kids(p->md, c);
-  MU_NODE *h = ctui_wm_markup_node(c, MU_HEADING);
+  MU_NODE *h = cmarkup_node(c, MU_HEADING);
   if (h == NULL) {
     return;
   }
@@ -581,7 +580,7 @@ static void md_block(MD_P *p, MU_NODE *c, MU_NODE *leaf, const char *s,
   int flen = fence_open(s, &fc);
   if (flen) {
     close_kids(p->md, c);
-    MU_NODE *code = ctui_wm_markup_node(c, MU_CODE);
+    MU_NODE *code = cmarkup_node(c, MU_CODE);
     if (code == NULL) {
       return;
     }
@@ -621,7 +620,7 @@ static void md_block(MD_P *p, MU_NODE *c, MU_NODE *leaf, const char *s,
   }
   if (is_hr(s)) {
     close_kids(p->md, c);
-    MU_NODE *hr = ctui_wm_markup_node(c, MU_HR);
+    MU_NODE *hr = cmarkup_node(c, MU_HR);
     if (hr) {
       hr->open = 0;
     }
@@ -644,7 +643,7 @@ static void md_block(MD_P *p, MU_NODE *c, MU_NODE *leaf, const char *s,
   if (!para && *s == '<' &&
       (isalpha((unsigned char)s[1]) || s[1] == '/' || s[1] == '!')) {
     close_kids(p->md, c);
-    MU_NODE *h = ctui_wm_markup_node(c, MU_RAW);
+    MU_NODE *h = cmarkup_node(c, MU_RAW);
     if (h) {
       h->html = 1;
       add_line(h, s);
@@ -653,7 +652,7 @@ static void md_block(MD_P *p, MU_NODE *c, MU_NODE *leaf, const char *s,
   }
   if (!para) {
     close_kids(p->md, c);
-    leaf = ctui_wm_markup_node(c, MU_PARA);
+    leaf = cmarkup_node(c, MU_PARA);
     if (leaf == NULL) {
       return;
     }
@@ -699,7 +698,7 @@ static void md_leaf(MD_P *p, MD_LINE *x) {
   if (ind >= 4 && !para) {
     if (!(leaf && leaf->type == MU_CODE && !leaf->fence)) {
       close_kids(p->md, c);
-      leaf = ctui_wm_markup_node(c, MU_CODE);
+      leaf = cmarkup_node(c, MU_CODE);
       if (leaf == NULL) {
         return;
       }
@@ -725,7 +724,7 @@ static void md_line(MD_P *p, char *l) {
 
 /* one table row's cells (split at unescaped pipes, an outer pair
  * dropped) as cells of row, each a paragraph */
-static void table_row(CTUI_WM_MARKUP *m, MU_NODE *row, const char *s, size_t n,
+static void table_row(CMARKUP_MARKUP *m, MU_NODE *row, const char *s, size_t n,
                       int ncols) {
   size_t i = 0;
   while (i < n && s[i] == ' ') {
@@ -745,7 +744,7 @@ static void table_row(CTUI_WM_MARKUP *m, MU_NODE *row, const char *s, size_t n,
     while (e < n && s[e] != '|') {
       e += s[e] == '\\' && e + 1 < n ? 2 : 1;
     }
-    MU_NODE *cell = ctui_wm_markup_node(row, MU_CELL);
+    MU_NODE *cell = cmarkup_node(row, MU_CELL);
     if (cell == NULL) {
       return;
     }
@@ -756,14 +755,14 @@ static void table_row(CTUI_WM_MARKUP *m, MU_NODE *row, const char *s, size_t n,
     while (b > a && s[b - 1] == ' ') {
       b--;
     }
-    MU_NODE *para = ctui_wm_markup_node(cell, MU_PARA);
+    MU_NODE *para = cmarkup_node(cell, MU_PARA);
     if (para == NULL) {
       return;
     }
     para->open = cell->open = 0;
-    para->sp = ctui_wm_markup_leaf(m);
-    ctui_wm_markup_md_inline(m, s + a, b - a, CTUI_WM_MARKUP_TEXT,
-                             row->header ? CTUI_ATTR_BOLD : 0);
+    para->sp = cmarkup_leaf(m);
+    cmarkup_md_inline(m, s + a, b - a, CMARKUP_TEXT,
+                      row->header ? CTUI_ATTR_BOLD : 0);
     para->nsp = m->nspans - para->sp;
     i = e < n ? e + 1 : n;
   }
@@ -772,31 +771,31 @@ static void table_row(CTUI_WM_MARKUP *m, MU_NODE *row, const char *s, size_t n,
 /* after the blocks: every leaf's text parsed inline (reference links may
  * point forward, so not before), tables split into rows and cells, HTML
  * blocks through html.c */
-static void finish(CTUI_WM_MARKUP *m, MU_NODE *n) {
+static void finish(CMARKUP_MARKUP *m, MU_NODE *n) {
   if (n->type == MU_PARA || n->type == MU_HEADING) {
-    int role = n->type == MU_PARA ? CTUI_WM_MARKUP_TEXT
-               : n->level <= 2    ? CTUI_WM_MARKUP_HEADING
-                                  : CTUI_WM_MARKUP_HEADING3;
-    n->sp = ctui_wm_markup_leaf(m);
+    int role = n->type == MU_PARA ? CMARKUP_TEXT
+               : n->level <= 2    ? CMARKUP_HEADING
+                                  : CMARKUP_HEADING3;
+    n->sp = cmarkup_leaf(m);
     if (n->text.s) {
       size_t len = n->text.len;
       while (len > 0 &&
              (n->text.s[len - 1] == '\n' || n->text.s[len - 1] == ' ')) {
         len--;
       }
-      ctui_wm_markup_md_inline(m, n->text.s, len, role,
-                               n->type == MU_HEADING ? CTUI_ATTR_BOLD : 0);
+      cmarkup_md_inline(m, n->text.s, len, role,
+                        n->type == MU_HEADING ? CTUI_ATTR_BOLD : 0);
     }
     n->nsp = m->nspans - n->sp;
     if (n->type == MU_HEADING) {
-      ctui_wm_markup_slug(m, n->sp);
+      cmarkup_slug(m, n->sp);
     }
     free(n->text.s);
     n->text = (CTUI_BUF){0};
   } else if (n->type == MU_RAW && n->html) {
     n->type = MU_DIV;
     if (n->text.s) {
-      ctui_wm_markup_html_into(m, n, n->text.s, n->text.len);
+      cmarkup_html_into(m, n, n->text.s, n->text.len);
     }
     free(n->text.s);
     n->text = (CTUI_BUF){0};
@@ -806,7 +805,7 @@ static void finish(CTUI_WM_MARKUP *m, MU_NODE *n) {
     for (int r = 0; s && *s; r++) {
       const char *e = strchr(s, '\n');
       size_t len = e ? (size_t)(e - s) : strlen(s);
-      MU_NODE *row = ctui_wm_markup_node(n, MU_ROW);
+      MU_NODE *row = cmarkup_node(n, MU_ROW);
       if (row == NULL) {
         break;
       }
@@ -823,8 +822,8 @@ static void finish(CTUI_WM_MARKUP *m, MU_NODE *n) {
   }
 }
 
-CTUI_WM_MARKUP *ctui_wm_markup_md(const char *text, size_t len) {
-  CTUI_WM_MARKUP *md = ctui_wm_markup_new();
+CMARKUP_MARKUP *cmarkup_md(const char *text, size_t len) {
+  CMARKUP_MARKUP *md = cmarkup_new();
   if (md == NULL) {
     return NULL;
   }
@@ -856,9 +855,9 @@ CTUI_WM_MARKUP *ctui_wm_markup_md(const char *text, size_t len) {
   free(line.s);
   node_close(md, md->root);
   finish(md, md->root);
-  ctui_logf(E_DBG,
-            "[CTUI_WM:MARKUP] - markdown: %zu bytes, %d spans, %d links, "
-            "%d refs @ tick %d\n",
-            len, md->nspans, md->nlinks, md->nrefs, ctui_tick_advance());
+  cmarkup_logf(CMARKUP_LOG_DEBUG,
+               "markdown: %zu bytes, %d spans, %d links, "
+               "%d refs",
+               len, md->nspans, md->nlinks, md->nrefs);
   return md;
 }

@@ -1,5 +1,5 @@
-#ifndef CTUI_WM_LAYOUT_INTERNAL_H
-#define CTUI_WM_LAYOUT_INTERNAL_H
+#ifndef CMARKUP_LAYOUT_INTERNAL_H
+#define CMARKUP_LAYOUT_INTERNAL_H
 
 /* What layout.c (blocks: lists, quotes, code, floats), layout_wrap.c
  * (paragraphs and their pictures), layout_box.c (CSS boxes and flex
@@ -11,13 +11,13 @@
 
 typedef struct {
   CTUI_BUF text;
-  CTUI_WM_MARKUP_RUN *runs;
+  CMARKUP_RUN *runs;
   size_t nruns, runs_cap;
-  CTUI_WM_MARKUP_LINE *lines;
+  CMARKUP_LINE *lines;
   int nlines, lines_cap;
-  /* frames (CTUI_WM_MARKUP_LAYOUT_FRAMES); while being copied into
+  /* frames (CMARKUP_LAYOUT_FRAMES); while being copied into
    * another: sorted by first line, the next one to go */
-  CTUI_WM_MARKUP_FRAME *frames;
+  CMARKUP_FRAME *frames;
   int nframes, frames_cap, fsorted, fnext;
 } MU_OUT;
 
@@ -35,13 +35,13 @@ typedef struct {
 } MU_MEMO;
 
 typedef struct {
-  const CTUI_WM_MARKUP *m;
+  const CMARKUP_MARKUP *m;
   MU_MEMO *memo;
-  /* CTUI_WM_MARKUP_LAYOUT_CHIPS: a one-line bordered box as a chip; the
+  /* CMARKUP_LAYOUT_CHIPS: a one-line bordered box as a chip; the
    * last chip's number (two in a row differ) */
   int chips;
   int *chip_id;
-  /* CTUI_WM_MARKUP_LAYOUT_FRAMES: borders blank, listed as frames;
+  /* CMARKUP_LAYOUT_FRAMES: borders blank, listed as frames;
    * the margins said (MU_NODE.space) make the lines between blocks */
   int frames;
   /* a fieldset's legend its box puts in its top edge: not laid out
@@ -50,7 +50,7 @@ typedef struct {
 } MU_LAY;
 
 /* n laid out in a box: its CSS's (boxed 1), or one only frames draw */
-static inline int ctui_wm_markup_boxed(const MU_LAY *L, const MU_NODE *n) {
+static inline int cmarkup_boxed(const MU_LAY *L, const MU_NODE *n) {
   return n->boxed == 1 || (n->boxed == 2 && L->frames);
 }
 
@@ -64,7 +64,7 @@ static inline int ctui_wm_markup_boxed(const MU_LAY *L, const MU_NODE *n) {
  * the blocks after it (in its container) until they run out */
 typedef struct {
   MU_OUT f;
-  int side; /* CTUI_WM_CSS_FLOAT_*, 0 none */
+  int side; /* CMARKUP_CSS_FLOAT_*, 0 none */
   int cols; /* its own columns (on the left: and the one apart) */
   int text; /* the columns the text beside it has */
   int at;   /* on the right: its column */
@@ -81,97 +81,89 @@ typedef struct {
 #define FLOAT_MOST 40
 
 /* lines and runs (layout.c) */
-void ctui_wm_markup_out_free(MU_OUT *o);
+void cmarkup_out_free(MU_OUT *o);
 /* a new line, its rest painted in fill (a role; TEXT none) */
-void ctui_wm_markup_line_new(MU_OUT *o, int fill);
+void cmarkup_line_new(MU_OUT *o, int fill);
 /* s[0..n) as a run of the last line (the layout's own: no span) */
-void ctui_wm_markup_run_add(MU_OUT *o, const char *s, size_t n, int role,
-                            int attr, int link);
+void cmarkup_run_add(MU_OUT *o, const char *s, size_t n, int role, int attr,
+                     int link);
 /* the same as a form control's: ctl its bits | its number << 8 */
-void ctui_wm_markup_run_ctl(MU_OUT *o, const char *s, size_t n, int role,
-                            int ctl);
+void cmarkup_run_ctl(MU_OUT *o, const char *s, size_t n, int role, int ctl);
 /* a run of the model's span (its index; -1 = the layout's own marks);
  * ctl a form control's bits | its number << 8 | its background << 16 */
-void ctui_wm_markup_run_span(MU_OUT *o, const char *s, size_t n, int role,
-                             int attr, int hue, int link, int32_t span,
-                             int ctl);
-void ctui_wm_markup_repeat(MU_OUT *o, const char *s, int times, int role);
+void cmarkup_run_span(MU_OUT *o, const char *s, size_t n, int role, int attr,
+                      int hue, int link, int32_t span, int ctl);
+void cmarkup_repeat(MU_OUT *o, const char *s, int times, int role);
 /* src's line li appended to dst's last line; src's frames that start on
  * it go along (where it lands in dst; src's lines are copied in order,
  * each onto a line of its own: its frames end as many lines down) */
-void ctui_wm_markup_copy_line(MU_OUT *dst, MU_OUT *src, int li);
+void cmarkup_copy_line(MU_OUT *dst, MU_OUT *src, int li);
 /* the same, its runs made ctl's (bits | number << 8; 0 = as they are) */
-void ctui_wm_markup_copy_line_as(MU_OUT *dst, MU_OUT *src, int li, int ctl);
+void cmarkup_copy_line_as(MU_OUT *dst, MU_OUT *src, int li, int ctl);
 /* a frame over o's lines first..last from column col (style a
- * CTUI_WM_CSS_BORDER_* / CTUI_WM_MARKUP_FRAME_*, sides a bit per side) */
-void ctui_wm_markup_frame(MU_OUT *o, int first, int last, int col, int cols,
-                          int style, int sides, int px, int flush);
+ * CMARKUP_CSS_BORDER_* / CMARKUP_FRAME_*, sides a bit per side) */
+void cmarkup_frame(MU_OUT *o, int first, int last, int col, int cols, int style,
+                   int sides, int px, int flush);
 /* the frames from index from on one deeper: inside one added after them */
-void ctui_wm_markup_frames_in(MU_OUT *o, int from);
-int ctui_wm_markup_line_width(const MU_OUT *o, int li);
+void cmarkup_frames_in(MU_OUT *o, int from);
+int cmarkup_line_width(const MU_OUT *o, int li);
 /* the columns s[0..n) takes */
-int ctui_wm_markup_text_width(const char *s, size_t n);
+int cmarkup_text_width(const char *s, size_t n);
 /* frames in order of their first line (qsort) */
-int ctui_wm_markup_frame_cmp(const void *a, const void *b);
+int cmarkup_frame_cmp(const void *a, const void *b);
 /* sp stands for a quiet picture (an icon's inline <svg>) the text tier
  * leaves out */
-int ctui_wm_markup_quiet(const MU_LAY *L, const MU_SPAN *sp);
+int cmarkup_quiet(const MU_LAY *L, const MU_SPAN *sp);
 /* 1 if n draws nothing */
-int ctui_wm_markup_empty(const MU_LAY *L, const MU_NODE *n);
+int cmarkup_empty(const MU_LAY *L, const MU_NODE *n);
 
 /* n at width: its box around what it draws (block), or only that
  * (content); n's children one after another (blocks; tight: no blank
  * line between) */
-void ctui_wm_markup_block(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                          int width);
-void ctui_wm_markup_content(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                            int width);
-void ctui_wm_markup_blocks(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                           int width, int tight);
+void cmarkup_block(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width);
+void cmarkup_content(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width);
+void cmarkup_blocks(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width,
+                    int tight);
 
 /* layout_wrap.c: leaf n's spans wrapped at width -- its first narrow
  * lines (beside a float) width wide, those after wide; fl (where frames
  * are drawn, else NULL) a float a floated picture may start */
-void ctui_wm_markup_wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                                int width, int narrow, int wide, MU_FLOAT *fl);
+void cmarkup_wrap_beside(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                         int width, int narrow, int wide, MU_FLOAT *fl);
 
 /* layout_box.c */
 /* widths w[0..n) for things nat[] wide in avail columns: all of theirs
  * if they fit, else the narrow ones keep theirs and the rest share */
-void ctui_wm_markup_share(const int *nat, int n, int avail, int *w);
+void cmarkup_share(const int *nat, int n, int avail, int *w);
 /* n's widest line laid out unwrapped (memoized in L) */
-int ctui_wm_markup_natural(const MU_LAY *L, const MU_NODE *n);
+int cmarkup_natural(const MU_LAY *L, const MU_NODE *n);
 /* n's content in its CSS box (n->boxed) */
-void ctui_wm_markup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                        int width);
+void cmarkup_box(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width);
 /* n's children as a flex row's items */
-void ctui_wm_markup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                         int width);
+void cmarkup_flex(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width);
 /* items[0..k) of container n laid out at widths w[] side by side, gaps[i]
  * columns after the i-th (and lead before the first) -- their lines
  * zipped like a table's cells, each aligned in the row by n's
  * align-items; measure: the blanks after the last kept (the row's width
  * is what it measures) */
-void ctui_wm_markup_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                        const MU_NODE *const *items, const int *w, int k,
-                        int lead, const int *gaps, int measure);
+void cmarkup_row(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
+                 const MU_NODE *const *items, const int *w, int k, int lead,
+                 const int *gaps, int measure);
 /* the last line's white space at its end gone (the layout's own: padding
  * put after what ended short) */
-void ctui_wm_markup_trim(MU_OUT *o);
+void cmarkup_trim(MU_OUT *o);
 /* about the widest word in n (its min-content: what it can't be laid out
  * narrower than without cutting words), at most 24 columns */
-int ctui_wm_markup_longest(const MU_LAY *L, const MU_NODE *n);
+int cmarkup_longest(const MU_LAY *L, const MU_NODE *n);
 /* the node holding a flex or grid item c's box: its own, or a list
  * item's (its box is inside it, the marker outside); NULL when it has
  * none */
-const MU_NODE *ctui_wm_markup_item_box(const MU_NODE *c);
+const MU_NODE *cmarkup_item_box(const MU_NODE *c);
 
 /* layout_grid.c: n's children placed in its grid's columns (w3) */
-void ctui_wm_markup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                         int width);
+void cmarkup_grid(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width);
 
 /* layout_table.c: table n's rows and cells (colspan, rowspan) */
-void ctui_wm_markup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n,
-                          int width);
+void cmarkup_table(const MU_LAY *L, MU_OUT *o, const MU_NODE *n, int width);
 
 #endif

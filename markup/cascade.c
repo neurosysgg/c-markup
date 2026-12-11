@@ -2,8 +2,10 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "markup/css_internal.h"
+#include "markup/log.h"
 
-#include "ctui.h"
+#include "core/cell.h"
+#include "json/buf.h"
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -67,7 +69,7 @@ struct VAR {
 /* a rule in the index: which sheet's (0 = the user agent's) */
 typedef struct {
   const CSS_RULE *r;
-  const CTUI_WM_CSS_SHEET *sh;
+  const CMARKUP_CSS_SHEET *sh;
   uint8_t origin; /* 0 the user agent's, 1 the page's, 2 the user's */
   /* it needs :hover / :focus(-within): live, matched where the DOM has
    * them; or still, never matched there -- it shows what it matches
@@ -88,13 +90,13 @@ typedef struct {
 /* an absolute or fixed box with a width and a left (right): where it
  * starts and ends from that side, in columns */
 typedef struct {
-  uint8_t side; /* CTUI_WM_CSS_FLOAT_*, 0 none */
+  uint8_t side; /* CMARKUP_CSS_FLOAT_*, 0 none */
   int16_t at, end;
 } ASIDE;
 
 typedef struct {
-  const CTUI_WM_DOM *d;
-  const CTUI_WM_CSS_MEDIA *media;
+  const CMARKUP_DOM *d;
+  const CMARKUP_CSS_MEDIA *media;
   IR *ir;
   int nir;
   BUCKET *b;
@@ -204,7 +206,7 @@ static void key_of(const SEL_COMPLEX *x, char *key, size_t cap) {
   }
 }
 
-static int index_rules(CX *c, CTUI_WM_CSS_SHEET *const *sheets, int nsheets) {
+static int index_rules(CX *c, CMARKUP_CSS_SHEET *const *sheets, int nsheets) {
   int total = 0;
   for (int s = 0; s < nsheets; s++) {
     total += sheets[s] ? sheets[s]->nrules : 0;
@@ -220,7 +222,7 @@ static int index_rules(CX *c, CTUI_WM_CSS_SHEET *const *sheets, int nsheets) {
   }
   uint32_t seq = 0;
   for (int s = 0; s < nsheets; s++) {
-    const CTUI_WM_CSS_SHEET *sh = sheets[s];
+    const CMARKUP_CSS_SHEET *sh = sheets[s];
     for (int r = 0; sh && r < sh->nrules; r++) {
       if (sh->rules[r].x->nc == 0) {
         continue;
@@ -248,7 +250,7 @@ static int index_rules(CX *c, CTUI_WM_CSS_SHEET *const *sheets, int nsheets) {
                            .seq = seq + sh->rules[r].order};
       IR *ir = &c->ir[c->nir];
       /* (one with nothing the terminal honours changes nothing) */
-      if (ir->r->ndecl && ctui_wm_css_complex_hover(ir->r->x)) {
+      if (ir->r->ndecl && cmarkup_css_complex_hover(ir->r->x)) {
         ir->still = (uint8_t)shows(ir);
         ir->live = !ir->still;
       }
@@ -358,8 +360,8 @@ typedef struct {
 /* the first token of value that isn't white space */
 static int first(const char *value, CSS_TOK *t) {
   CSS_LEX lx = {.s = value, .n = strlen(value)};
-  ctui_wm_css_skip_ws(&lx);
-  return ctui_wm_css_lex(&lx, t);
+  cmarkup_css_skip_ws(&lx);
+  return cmarkup_css_lex(&lx, t);
 }
 
 static int kw(const char *value, const char *word) {
@@ -367,48 +369,48 @@ static int kw(const char *value, const char *word) {
   return first(value, &t) == CSS_IDENT && !strcasecmp(t.v, word);
 }
 
-/* display v's kind (CTUI_WM_CSS_*), *atomic set for an inline box of
+/* display v's kind (CMARKUP_CSS_*), *atomic set for an inline box of
  * its own (inline-block, inline-flex, ...) */
 static int display_of(const char *v, int parent, uint8_t *atomic) {
   CSS_LEX lx = {.s = v, .n = strlen(v)};
   CSS_TOK t;
   int outer = -1, inner = -1;
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type != CSS_IDENT) {
       continue;
     }
     const char *w = t.v;
     if (!strcasecmp(w, "none")) {
-      return CTUI_WM_CSS_NONE;
+      return CMARKUP_CSS_NONE;
     }
     if (!strcasecmp(w, "contents")) {
-      return CTUI_WM_CSS_CONTENTS;
+      return CMARKUP_CSS_CONTENTS;
     }
     if (!strcasecmp(w, "inherit")) {
       return parent;
     }
     if (!strcasecmp(w, "initial") || !strcasecmp(w, "unset") ||
         !strcasecmp(w, "revert")) {
-      return CTUI_WM_CSS_INLINE;
+      return CMARKUP_CSS_INLINE;
     }
     if (!strcasecmp(w, "list-item")) {
-      inner = CTUI_WM_CSS_LIST_ITEM;
+      inner = CMARKUP_CSS_LIST_ITEM;
     } else if (!strncasecmp(w, "inline", 6) || !strcasecmp(w, "ruby")) {
-      outer = CTUI_WM_CSS_INLINE;
+      outer = CMARKUP_CSS_INLINE;
       *atomic = w[6] == '-';
     } else if (!strcasecmp(w, "block") || !strcasecmp(w, "flex") ||
                !strcasecmp(w, "grid") || !strcasecmp(w, "flow-root") ||
                !strcasecmp(w, "flow") || !strcasecmp(w, "table") ||
                !strcasecmp(w, "-webkit-box") || !strcasecmp(w, "-ms-flexbox")) {
       if (outer < 0) {
-        outer = CTUI_WM_CSS_BLOCK;
+        outer = CMARKUP_CSS_BLOCK;
       }
     } else if (!strncasecmp(w, "table-", 6)) {
-      inner = CTUI_WM_CSS_TABLE_PART;
+      inner = CMARKUP_CSS_TABLE_PART;
     }
   }
-  if (outer == CTUI_WM_CSS_INLINE) {
-    return CTUI_WM_CSS_INLINE;
+  if (outer == CMARKUP_CSS_INLINE) {
+    return CMARKUP_CSS_INLINE;
   }
   if (inner >= 0) {
     return inner;
@@ -437,7 +439,7 @@ static int deco_style(const char *w, unsigned *style) {
 }
 
 static float font_size(const char *v, float parent,
-                       const CTUI_WM_CSS_MEDIA *m) {
+                       const CMARKUP_CSS_MEDIA *m) {
   static const struct {
     const char *w;
     float px;
@@ -464,7 +466,7 @@ static float font_size(const char *v, float parent,
     return (float)(t.num * parent / 100);
   }
   float px;
-  return ctui_wm_css_length(&t, parent, m, &px) ? px : parent;
+  return cmarkup_css_length(&t, parent, m, &px) ? px : parent;
 }
 
 /* the words for one target of an element (the element or a
@@ -485,7 +487,7 @@ static int by_order(const void *a, const void *b) {
   return x->ir->seq < y->ir->seq ? -1 : x->ir->seq > y->ir->seq;
 }
 
-static void apply(CX *c, const CSS_DECL *dl, const CTUI_WM_CSS_SHEET *sh,
+static void apply(CX *c, const CSS_DECL *dl, const CMARKUP_CSS_SHEET *sh,
                   WORDS *w, VAR **vars, int important) {
   if (dl->important != important) {
     return;
@@ -564,7 +566,7 @@ static void counters(CX *c, const WORDS *w, const VAR *vars, int scope) {
     }
   }
   if (v[0] || v[1] || v[2]) {
-    ctui_wm_css_counters_apply(&c->cnt, scope, v[0], v[1], v[2]);
+    cmarkup_css_counters_apply(&c->cnt, scope, v[0], v[1], v[2]);
   }
   for (int i = 0; i < 3; i++) {
     free(sub[i].s);
@@ -579,13 +581,13 @@ static int side_values(const char *v, char vals[4][96]) {
   CSS_LEX lx = {.s = v, .n = strlen(v)};
   CSS_TOK t;
   int n = 0;
-  while (n < 4 && ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (n < 4 && cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type == CSS_WS) {
       continue;
     }
     size_t from = t.start;
     if (t.type == CSS_FUNCTION) {
-      ctui_wm_css_skip_block(&lx, CSS_RPAREN);
+      cmarkup_css_skip_block(&lx, CSS_RPAREN);
     }
     size_t to = lx.at;
     snprintf(vals[n++], sizeof vals[0], "%.*s", (int)(to - from), v + from);
@@ -593,12 +595,12 @@ static int side_values(const char *v, char vals[4][96]) {
   return n;
 }
 
-static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
-                    VAR *vars, const CTUI_WM_CSS_STYLE *parent, uint8_t *bold,
+static void compute(CX *c, CMARKUP_CSS_STYLES *out, int e, const WORDS *w,
+                    VAR *vars, const CMARKUP_CSS_STYLE *parent, uint8_t *bold,
                     uint8_t *pbold) {
-  CTUI_WM_CSS_STYLE *st = &out->el[e];
+  CMARKUP_CSS_STYLE *st = &out->el[e];
   *st = *parent;
-  st->display = CTUI_WM_CSS_INLINE;
+  st->display = CMARKUP_CSS_INLINE;
   st->atomic = 0;
   st->gone = 0;
   st->before = st->after = 0;
@@ -624,7 +626,7 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
       v[p] = p == P_DISPLAY ? v[p] : NULL;
     }
   }
-  const CTUI_WM_CSS_MEDIA *m = c->media;
+  const CMARKUP_CSS_MEDIA *m = c->media;
   if (v[P_DISPLAY]) {
     st->display =
         (uint8_t)display_of(v[P_DISPLAY], parent->display, &st->atomic);
@@ -639,35 +641,35 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
     st->ws = !strcasecmp(t.v, "pre") || !strcasecmp(t.v, "pre-wrap") ||
                      !strcasecmp(t.v, "break-spaces") ||
                      !strcasecmp(t.v, "preserve")
-                 ? CTUI_WM_CSS_WS_PRE
-             : !strcasecmp(t.v, "pre-line") ? CTUI_WM_CSS_WS_PRE_LINE
-             : !strcasecmp(t.v, "nowrap")   ? CTUI_WM_CSS_WS_NOWRAP
+                 ? CMARKUP_CSS_WS_PRE
+             : !strcasecmp(t.v, "pre-line") ? CMARKUP_CSS_WS_PRE_LINE
+             : !strcasecmp(t.v, "nowrap")   ? CMARKUP_CSS_WS_NOWRAP
              : !strcasecmp(t.v, "initial") || !strcasecmp(t.v, "normal") ||
                      !strcasecmp(t.v, "collapse")
-                 ? CTUI_WM_CSS_WS_NORMAL
+                 ? CMARKUP_CSS_WS_NORMAL
                  : st->ws;
   }
   if (v[P_TEXT_TRANSFORM]) {
     CSS_TOK t;
     first(v[P_TEXT_TRANSFORM], &t);
-    st->transform = !strcasecmp(t.v, "uppercase")    ? CTUI_WM_CSS_TT_UPPER
-                    : !strcasecmp(t.v, "lowercase")  ? CTUI_WM_CSS_TT_LOWER
-                    : !strcasecmp(t.v, "capitalize") ? CTUI_WM_CSS_TT_CAPITALIZE
+    st->transform = !strcasecmp(t.v, "uppercase")    ? CMARKUP_CSS_TT_UPPER
+                    : !strcasecmp(t.v, "lowercase")  ? CMARKUP_CSS_TT_LOWER
+                    : !strcasecmp(t.v, "capitalize") ? CMARKUP_CSS_TT_CAPITALIZE
                     : !strcasecmp(t.v, "none") || !strcasecmp(t.v, "initial")
-                        ? CTUI_WM_CSS_TT_NONE
+                        ? CMARKUP_CSS_TT_NONE
                         : st->transform;
   }
   /* font: the shorthand first, the longhands over it */
   int italic = (st->attr & CTUI_ATTR_ITALIC) != 0;
   int under = (st->attr & CTUI_ATTR_UNDERLINE) != 0;
   int strike = (st->attr & CTUI_ATTR_STRIKE) != 0;
-  int blink = (st->attr & CTUI_WM_CSS_ATTR_BLINK) != 0;
-  unsigned ul_style = CTUI_WM_CSS_UL_STYLE(st->attr);
+  int blink = (st->attr & CMARKUP_CSS_ATTR_BLINK) != 0;
+  unsigned ul_style = CMARKUP_CSS_UL_STYLE(st->attr);
   if (v[P_FONT]) {
     CSS_LEX lx = {.s = v[P_FONT], .n = strlen(v[P_FONT])};
     CSS_TOK t;
     int sized = 0, weight = 0, it = 0;
-    while (!sized && ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+    while (!sized && cmarkup_css_lex(&lx, &t) != CSS_EOF) {
       if (t.type == CSS_IDENT) {
         if (!strcasecmp(t.v, "bold") || !strcasecmp(t.v, "bolder")) {
           weight = 1;
@@ -736,7 +738,7 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   if (deco) {
     CSS_LEX lx = {.s = deco, .n = strlen(deco)};
     CSS_TOK t;
-    while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+    while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
       if (t.type != CSS_IDENT) {
         continue;
       }
@@ -760,7 +762,7 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   uint32_t drgb;
   int dalpha;
   if (v[P_TEXT_DECORATION] && !v[P_TEXT_DECORATION_LINE] &&
-      ctui_wm_css_color(v[P_TEXT_DECORATION], 1, parent->color, m->dark, &drgb,
+      cmarkup_css_color(v[P_TEXT_DECORATION], 1, parent->color, m->dark, &drgb,
                         &dalpha)) {
     st->deco_rgb = 0x1000000u | (drgb & 0xffffffu);
   }
@@ -770,7 +772,7 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
     deco_style(t.v, &ul_style);
   }
   if (v[P_TEXT_DECORATION_COLOR]) {
-    st->deco_rgb = ctui_wm_css_color(v[P_TEXT_DECORATION_COLOR], 0,
+    st->deco_rgb = cmarkup_css_color(v[P_TEXT_DECORATION_COLOR], 0,
                                      parent->color, m->dark, &drgb, &dalpha)
                        ? 0x1000000u | (drgb & 0xffffffu)
                        : 0;
@@ -781,15 +783,15 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   int alpha;
   const char *bg =
       v[P_BACKGROUND_COLOR] ? v[P_BACKGROUND_COLOR] : v[P_BACKGROUND];
-  if (bg && ctui_wm_css_color(bg, bg == v[P_BACKGROUND], parent->color, m->dark,
+  if (bg && cmarkup_css_color(bg, bg == v[P_BACKGROUND], parent->color, m->dark,
                               &rgb, &alpha)) {
-    st->bg = ctui_wm_css_blend(rgb, alpha, parent->bg);
+    st->bg = cmarkup_css_blend(rgb, alpha, parent->bg);
   }
   if (v[P_COLOR] &&
-      ctui_wm_css_color(v[P_COLOR], 0, parent->color, m->dark, &rgb, &alpha)) {
-    st->color = ctui_wm_css_blend(rgb, alpha, st->bg);
+      cmarkup_css_color(v[P_COLOR], 0, parent->color, m->dark, &rgb, &alpha)) {
+    st->color = cmarkup_css_blend(rgb, alpha, st->bg);
   }
-  if (!strcmp(ctui_wm_dom_name(c->d, e), "body") && c->base == 0) {
+  if (!strcmp(cmarkup_dom_name(c->d, e), "body") && c->base == 0) {
     c->base = st->size > 0 ? st->size : 16;
   }
   float base = c->base > 0 ? c->base : 16;
@@ -798,22 +800,22 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
                  (italic ? CTUI_ATTR_ITALIC : 0) |
                  (under ? CTUI_ATTR_UNDERLINE : 0) |
                  (strike ? CTUI_ATTR_STRIKE : 0) |
-                 (blink ? CTUI_WM_CSS_ATTR_BLINK : 0) |
+                 (blink ? CMARKUP_CSS_ATTR_BLINK : 0) |
                  (st->size < base * 0.85f && st->size > 0.5f ? CTUI_ATTR_DIM
                                                              : 0) |
-                 ul_style << CTUI_WM_CSS_UL_SHIFT);
+                 ul_style << CMARKUP_CSS_UL_SHIFT);
   if (v[P_TEXT_ALIGN]) {
     CSS_TOK t;
     first(v[P_TEXT_ALIGN], &t);
     st->align = !strcasecmp(t.v, "center") || !strcasecmp(t.v, "-webkit-center")
-                    ? CTUI_WM_CSS_ALIGN_CENTER
+                    ? CMARKUP_CSS_ALIGN_CENTER
                 : !strcasecmp(t.v, "right") || !strcasecmp(t.v, "end") ||
                         !strcasecmp(t.v, "-webkit-right")
-                    ? CTUI_WM_CSS_ALIGN_END
+                    ? CMARKUP_CSS_ALIGN_END
                 : !strcasecmp(t.v, "left") || !strcasecmp(t.v, "start") ||
                         !strcasecmp(t.v, "justify") ||
                         !strcasecmp(t.v, "initial")
-                    ? CTUI_WM_CSS_ALIGN_START
+                    ? CMARKUP_CSS_ALIGN_START
                     : st->align;
   }
   const char *ls =
@@ -822,23 +824,23 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
     static const struct {
       const char *w;
       int type;
-    } types[] = {{"none", CTUI_WM_CSS_LIST_NONE},
-                 {"disc", CTUI_WM_CSS_LIST_DISC},
-                 {"circle", CTUI_WM_CSS_LIST_CIRCLE},
-                 {"square", CTUI_WM_CSS_LIST_SQUARE},
-                 {"decimal", CTUI_WM_CSS_LIST_DECIMAL},
-                 {"decimal-leading-zero", CTUI_WM_CSS_LIST_DECIMAL},
-                 {"lower-alpha", CTUI_WM_CSS_LIST_LOWER_ALPHA},
-                 {"lower-latin", CTUI_WM_CSS_LIST_LOWER_ALPHA},
-                 {"upper-alpha", CTUI_WM_CSS_LIST_UPPER_ALPHA},
-                 {"upper-latin", CTUI_WM_CSS_LIST_UPPER_ALPHA},
-                 {"lower-roman", CTUI_WM_CSS_LIST_LOWER_ROMAN},
-                 {"upper-roman", CTUI_WM_CSS_LIST_UPPER_ROMAN}};
+    } types[] = {{"none", CMARKUP_CSS_LIST_NONE},
+                 {"disc", CMARKUP_CSS_LIST_DISC},
+                 {"circle", CMARKUP_CSS_LIST_CIRCLE},
+                 {"square", CMARKUP_CSS_LIST_SQUARE},
+                 {"decimal", CMARKUP_CSS_LIST_DECIMAL},
+                 {"decimal-leading-zero", CMARKUP_CSS_LIST_DECIMAL},
+                 {"lower-alpha", CMARKUP_CSS_LIST_LOWER_ALPHA},
+                 {"lower-latin", CMARKUP_CSS_LIST_LOWER_ALPHA},
+                 {"upper-alpha", CMARKUP_CSS_LIST_UPPER_ALPHA},
+                 {"upper-latin", CMARKUP_CSS_LIST_UPPER_ALPHA},
+                 {"lower-roman", CMARKUP_CSS_LIST_LOWER_ROMAN},
+                 {"upper-roman", CMARKUP_CSS_LIST_UPPER_ROMAN}};
     CSS_LEX lx = {.s = ls, .n = strlen(ls)};
     CSS_TOK t;
-    while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+    while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
       if (t.type == CSS_FUNCTION) {
-        ctui_wm_css_skip_block(&lx, CSS_RPAREN);
+        cmarkup_css_skip_block(&lx, CSS_RPAREN);
       }
       for (size_t i = 0;
            t.type == CSS_IDENT && i < sizeof types / sizeof *types; i++) {
@@ -856,9 +858,9 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   /* left: -9999px; top: calc(20em * -1) (MDN's skip links): a dozen
    * lines up is out of sight above the page */
   if (placed &&
-      ((v[P_LEFT] && ctui_wm_css_length_of(v[P_LEFT], st->size, m, &x) &&
+      ((v[P_LEFT] && cmarkup_css_length_of(v[P_LEFT], st->size, m, &x) &&
         x <= -500) ||
-       (v[P_TOP] && ctui_wm_css_length_of(v[P_TOP], st->size, m, &x) &&
+       (v[P_TOP] && cmarkup_css_length_of(v[P_TOP], st->size, m, &x) &&
         x <= -200))) {
     st->gone = 1;
   }
@@ -866,18 +868,18 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
    * or less): the whole box is past an edge */
   float wd, ht;
   if (placed && v[P_WIDTH] &&
-      ctui_wm_css_length_of(v[P_WIDTH], st->size, m, &wd) &&
-      ((v[P_LEFT] && ctui_wm_css_length_of(v[P_LEFT], st->size, m, &x) &&
+      cmarkup_css_length_of(v[P_WIDTH], st->size, m, &wd) &&
+      ((v[P_LEFT] && cmarkup_css_length_of(v[P_LEFT], st->size, m, &x) &&
         x + wd <= 0) ||
-       (v[P_RIGHT] && ctui_wm_css_length_of(v[P_RIGHT], st->size, m, &x) &&
+       (v[P_RIGHT] && cmarkup_css_length_of(v[P_RIGHT], st->size, m, &x) &&
         x + wd <= 0))) {
     st->gone = 1;
   }
-  int sides[] = {P_LEFT, CTUI_WM_CSS_FLOAT_LEFT, P_RIGHT,
-                 CTUI_WM_CSS_FLOAT_RIGHT};
+  int sides[] = {P_LEFT, CMARKUP_CSS_FLOAT_LEFT, P_RIGHT,
+                 CMARKUP_CSS_FLOAT_RIGHT};
   for (int i = 0; i < 4 && placed && v[P_WIDTH] && !st->gone; i += 2) {
-    if (v[sides[i]] && ctui_wm_css_length_of(v[P_WIDTH], st->size, m, &wd) &&
-        ctui_wm_css_length_of(v[sides[i]], st->size, m, &x) && x >= 0 &&
+    if (v[sides[i]] && cmarkup_css_length_of(v[P_WIDTH], st->size, m, &wd) &&
+        cmarkup_css_length_of(v[sides[i]], st->size, m, &x) && x >= 0 &&
         wd > 0 && x + wd < 8000) {
       c->aside[e] = (ASIDE){.side = (uint8_t)sides[i + 1],
                             .at = (int16_t)(x / 8 + 0.25f),
@@ -886,15 +888,15 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
     }
   }
   if (placed && v[P_HEIGHT] && v[P_TOP] &&
-      ctui_wm_css_length_of(v[P_HEIGHT], st->size, m, &ht) &&
-      ctui_wm_css_length_of(v[P_TOP], st->size, m, &x) && x + ht <= 0) {
+      cmarkup_css_length_of(v[P_HEIGHT], st->size, m, &ht) &&
+      cmarkup_css_length_of(v[P_TOP], st->size, m, &x) && x + ht <= 0) {
     st->gone = 1;
   }
   if (placed && v[P_CLIP] && strstr(v[P_CLIP], "rect")) {
     /* rect(0 0 0 0), rect(1px, 1px, 1px, 1px): nothing left to see */
     CSS_LEX lx = {.s = v[P_CLIP], .n = strlen(v[P_CLIP])};
     int small = 1, n = 0;
-    while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+    while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
       if (t.type == CSS_NUMBER || t.type == CSS_DIMENSION) {
         n++;
         small &= t.num <= 1 && t.num >= 0;
@@ -912,15 +914,15 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
     CSS_TOK a, b;
     first(v[P_WIDTH], &a);
     first(v[P_HEIGHT], &b);
-    if (ctui_wm_css_length(&a, st->size, m, &wd) &&
-        ctui_wm_css_length(&b, st->size, m, &ht) && wd <= 1 && ht <= 1) {
+    if (cmarkup_css_length(&a, st->size, m, &wd) &&
+        cmarkup_css_length(&b, st->size, m, &ht) && wd <= 1 && ht <= 1) {
       st->gone = 1;
     }
   }
   /* no height and nothing overflowing: a mail's hidden preheader */
   if (v[P_OVERFLOW] && kw(v[P_OVERFLOW], "hidden")) {
     for (int p = P_HEIGHT; p <= P_MAX_HEIGHT; p++) {
-      if (v[p] && first(v[p], &t) && ctui_wm_css_length(&t, st->size, m, &x) &&
+      if (v[p] && first(v[p], &t) && cmarkup_css_length(&t, st->size, m, &x) &&
           x < 0.5f) {
         st->gone = 1;
       }
@@ -930,21 +932,21 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
     st->gone = 1;
   }
   if (v[P_TEXT_INDENT] &&
-      ctui_wm_css_length_of(v[P_TEXT_INDENT], st->size, m, &x) && x <= -500) {
+      cmarkup_css_length_of(v[P_TEXT_INDENT], st->size, m, &x) && x <= -500) {
     st->gone = 1;
   }
   /* the box; a flex or grid container's children are blocks */
   int pe = c->d->nodes[e].parent;
-  ctui_wm_css_box(v, st->size, m, &out->box[e]);
-  CTUI_WM_CSS_GRID g;
-  if (out->ngrids < 0xfffe && ctui_wm_css_grid(v, st->size, m, &g)) {
-    CTUI_WM_CSS_GRID *gs =
+  cmarkup_css_box(v, st->size, m, &out->box[e]);
+  CMARKUP_CSS_GRID g;
+  if (out->ngrids < 0xfffe && cmarkup_css_grid(v, st->size, m, &g)) {
+    CMARKUP_CSS_GRID *gs =
         realloc(out->grids, sizeof *gs * (size_t)(out->ngrids + 1));
     if (gs) {
       out->grids = gs;
       gs[out->ngrids++] = g;
       out->box[e].grid = (uint16_t)out->ngrids;
-      out->box[e].flow = CTUI_WM_CSS_GRID_FLOW;
+      out->box[e].flow = CMARKUP_CSS_GRID_FLOW;
     }
   }
   /* the border's colour: border-color's first, else a drawn side's or
@@ -957,9 +959,9 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
   if (out->box[e].outline) {
     ink = v[P_OUTLINE_COLOR] ? v[P_OUTLINE_COLOR] : v[P_OUTLINE];
   }
-  if (ink && ctui_wm_css_color(ink, 1, st->color, m->dark, &rgb, &alpha) &&
+  if (ink && cmarkup_css_color(ink, 1, st->color, m->dark, &rgb, &alpha) &&
       alpha > 0) {
-    out->box[e].border_rgb = ctui_wm_css_blend(rgb, alpha, st->bg) | 1u << 24;
+    out->box[e].border_rgb = cmarkup_css_blend(rgb, alpha, st->bg) | 1u << 24;
   }
   /* each side's: its own shorthand's, else border-color's value for it
    * (1-4 of them), else border's */
@@ -977,21 +979,21 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
                                    : v[P_BORDER];
     out->box[e].side_rgb[i] =
         per[i] &&
-                ctui_wm_css_color(per[i], 1, st->color, m->dark, &rgb,
+                cmarkup_css_color(per[i], 1, st->color, m->dark, &rgb,
                                   &alpha) &&
                 alpha > 0
-            ? ctui_wm_css_blend(rgb, alpha, st->bg) | 1u << 24
+            ? cmarkup_css_blend(rgb, alpha, st->bg) | 1u << 24
             : 0;
   }
   /* through display: contents, whose children are its parent's */
-  while (pe >= 0 && out->el[pe].display == CTUI_WM_CSS_CONTENTS) {
+  while (pe >= 0 && out->el[pe].display == CMARKUP_CSS_CONTENTS) {
     pe = c->d->nodes[pe].parent;
   }
-  if (pe >= 0 && out->box[pe].flow != CTUI_WM_CSS_FLOW &&
-      st->display == CTUI_WM_CSS_INLINE) {
-    st->display = CTUI_WM_CSS_BLOCK;
+  if (pe >= 0 && out->box[pe].flow != CMARKUP_CSS_FLOW &&
+      st->display == CMARKUP_CSS_INLINE) {
+    st->display = CMARKUP_CSS_BLOCK;
   }
-  if (st->display == CTUI_WM_CSS_NONE) {
+  if (st->display == CMARKUP_CSS_NONE) {
     st->gone = 1;
   }
   for (int p = 0; p < P_CUSTOM; p++) {
@@ -1002,15 +1004,15 @@ static void compute(CX *c, CTUI_WM_CSS_STYLES *out, int e, const WORDS *w,
 /* each element's hue (what its colour says) against the page's own ink:
  * the colour most of its shown text has, code aside (wrapper elements set
  * it as often as body does) */
-static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
+static void hues(const CMARKUP_DOM *d, CMARKUP_CSS_STYLES *out) {
   enum { MAX_INKS = 64 };
   uint32_t ink[MAX_INKS], paper[MAX_INKS];
   size_t bytes[MAX_INKS], on[MAX_INKS];
   int n = 0, most = -1, np = 0, most_p = -1;
-  for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
-       e = ctui_wm_dom_next(d, e, 0, 0)) {
-    const CTUI_WM_CSS_STYLE *st = &out->el[e];
-    if (d->nodes[e].type != CTUI_WM_DOM_TEXT || st->gone || st->hidden ||
+  for (int e = cmarkup_dom_next(d, 0, 0, 0); e >= 0;
+       e = cmarkup_dom_next(d, e, 0, 0)) {
+    const CMARKUP_CSS_STYLE *st = &out->el[e];
+    if (d->nodes[e].type != CMARKUP_DOM_TEXT || st->gone || st->hidden ||
         st->mono) {
       continue;
     }
@@ -1044,30 +1046,30 @@ static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
   uint32_t page = most >= 0 ? ink[most] : 0;
   uint32_t sheet = most_p >= 0 ? paper[most_p] : 0xffffff;
   for (int e = 0; e < d->nnodes; e++) {
-    CTUI_WM_CSS_STYLE *st = &out->el[e];
-    st->hue = (uint8_t)ctui_wm_css_hue(st->color, st->bg, page);
+    CMARKUP_CSS_STYLE *st = &out->el[e];
+    st->hue = (uint8_t)cmarkup_css_hue(st->color, st->bg, page);
     /* the decoration's own colour as a hue too (0: the text's) */
     unsigned dh =
         st->deco_rgb
-            ? (unsigned)ctui_wm_css_hue(st->deco_rgb & 0xffffffu, st->bg, page)
+            ? (unsigned)cmarkup_css_hue(st->deco_rgb & 0xffffffu, st->bg, page)
             : 0;
-    st->attr = (uint16_t)((st->attr & ~(15u << CTUI_WM_CSS_UL_HUE_SHIFT)) |
-                          (dh & 15u) << CTUI_WM_CSS_UL_HUE_SHIFT);
+    st->attr = (uint16_t)((st->attr & ~(15u << CMARKUP_CSS_UL_HUE_SHIFT)) |
+                          (dh & 15u) << CMARKUP_CSS_UL_HUE_SHIFT);
     st->marker_hue =
         st->marker_rgb
-            ? (uint8_t)ctui_wm_css_hue(st->marker_rgb & 0xffffffu, st->bg, page)
+            ? (uint8_t)cmarkup_css_hue(st->marker_rgb & 0xffffffu, st->bg, page)
             : 0;
-    st->panel = (uint8_t)ctui_wm_css_panel(st->bg, sheet);
-    CTUI_WM_CSS_BOX *b = &out->box[e];
+    st->panel = (uint8_t)cmarkup_css_panel(st->bg, sheet);
+    CMARKUP_CSS_BOX *b = &out->box[e];
     int h = b->border_rgb
-                ? ctui_wm_css_hue(b->border_rgb & 0xffffffu, st->bg, page)
+                ? cmarkup_css_hue(b->border_rgb & 0xffffffu, st->bg, page)
                 : 0;
-    b->border_hue = (uint8_t)(h >= CTUI_WM_CSS_HUE_RED ? h : 0);
+    b->border_hue = (uint8_t)(h >= CMARKUP_CSS_HUE_RED ? h : 0);
     for (int i = 0; i < 4; i++) {
       h = b->side_rgb[i]
-              ? ctui_wm_css_hue(b->side_rgb[i] & 0xffffffu, st->bg, page)
+              ? cmarkup_css_hue(b->side_rgb[i] & 0xffffffu, st->bg, page)
               : 0;
-      b->side_hue[i] = (uint8_t)(h >= CTUI_WM_CSS_HUE_RED ? h : 0);
+      b->side_hue[i] = (uint8_t)(h >= CMARKUP_CSS_HUE_RED ? h : 0);
     }
   }
 }
@@ -1077,15 +1079,15 @@ static void hues(const CTUI_WM_DOM *d, CTUI_WM_CSS_STYLES *out) {
  * on a picture else its vertical-align), valign= on cells and rows,
  * <font color>, <body text>, bgcolor= (mails are
  * made of them) */
-static void hints(const CTUI_WM_DOM *d, int e, WORDS *w) {
+static void hints(const CMARKUP_DOM *d, int e, WORDS *w) {
   static const char *const aligns[] = {"p",  "div", "h1", "h2", "h3", "h4",
                                        "h5", "h6",  "td", "th", "tr", NULL};
   static const char *const papers[] = {"body", "table", "tr", "td", "th", NULL};
-  const char *nm = ctui_wm_dom_name(d, e);
-  const char *al = ctui_wm_dom_attr(d, e, "align");
-  const char *bg = ctui_wm_dom_attr(d, e, "bgcolor");
-  const char *ink = !strcmp(nm, "font")   ? ctui_wm_dom_attr(d, e, "color")
-                    : !strcmp(nm, "body") ? ctui_wm_dom_attr(d, e, "text")
+  const char *nm = cmarkup_dom_name(d, e);
+  const char *al = cmarkup_dom_attr(d, e, "align");
+  const char *bg = cmarkup_dom_attr(d, e, "bgcolor");
+  const char *ink = !strcmp(nm, "font")   ? cmarkup_dom_attr(d, e, "color")
+                    : !strcmp(nm, "body") ? cmarkup_dom_attr(d, e, "text")
                                           : NULL;
   for (const char *const *k = aligns; al && *k; k++) {
     if (!strcmp(nm, *k)) {
@@ -1102,7 +1104,7 @@ static void hints(const CTUI_WM_DOM *d, int e, WORDS *w) {
   }
   static const char *const valigns[] = {"td",    "th",    "tr", "tbody",
                                         "thead", "tfoot", NULL};
-  const char *va = ctui_wm_dom_attr(d, e, "valign");
+  const char *va = cmarkup_dom_attr(d, e, "valign");
   for (const char *const *k = valigns; va && *k; k++) {
     if (!strcmp(nm, *k)) {
       w->win[P_VERTICAL_ALIGN] = va;
@@ -1118,9 +1120,9 @@ static void hints(const CTUI_WM_DOM *d, int e, WORDS *w) {
 
 /* list item e's ::marker (its words w): content -- a string, quotes,
  * counters, attr(); none -- display: none, and color */
-static void marker(CX *c, const CTUI_WM_DOM *d, int e, WORDS *w, VAR *vars,
-                   const char *quotes, CTUI_WM_CSS_STYLES *out) {
-  CTUI_WM_CSS_STYLE *st = &out->el[e];
+static void marker(CX *c, const CMARKUP_DOM *d, int e, WORDS *w, VAR *vars,
+                   const char *quotes, CMARKUP_CSS_STYLES *out) {
+  CMARKUP_CSS_STYLE *st = &out->el[e];
   const char *cv = w->win[P_CONTENT], *dsp = w->win[P_DISPLAY];
   const char *col = w->win[P_COLOR];
   if ((dsp && kw(dsp, "none")) || (cv && kw(cv, "none"))) {
@@ -1134,7 +1136,7 @@ static void marker(CX *c, const CTUI_WM_DOM *d, int e, WORDS *w, VAR *vars,
   if (cv && !kw(cv, "normal")) {
     size_t at = out->text.len;
     int opened = 0;
-    if (ctui_wm_css_content(cv, d, e, quotes, 0, &opened, &c->cnt,
+    if (cmarkup_css_content(cv, d, e, quotes, 0, &opened, &c->cnt,
                             &out->text)) {
       if (out->text.len == at) {
         st->marker_none = 1; /* content: "" */
@@ -1150,16 +1152,16 @@ static void marker(CX *c, const CTUI_WM_DOM *d, int e, WORDS *w, VAR *vars,
   uint32_t rgb;
   int alpha;
   if (col &&
-      ctui_wm_css_color(col, 0, st->color, c->media->dark, &rgb, &alpha) &&
+      cmarkup_css_color(col, 0, st->color, c->media->dark, &rgb, &alpha) &&
       alpha > 0) {
     st->marker_rgb = 0x1000000u | (rgb & 0xffffffu);
   }
 }
 
-static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
-                    const CTUI_WM_CSS_SHEET *attr_sheet, uint32_t attr_decl,
+static void targets(CX *c, CMARKUP_CSS_STYLES *out, int e,
+                    const CMARKUP_CSS_SHEET *attr_sheet, uint32_t attr_decl,
                     uint32_t attr_n, uint8_t *bold, uint8_t *pbold) {
-  const CTUI_WM_DOM *d = c->d;
+  const CMARKUP_DOM *d = c->d;
   /* the candidates: the element's id, classes, tag, and any */
   MATCH stack[256];
   MATCH *mt = stack;
@@ -1167,7 +1169,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
   char key[300];
   const char *keys[64 + ATTR_KEYS];
   int nkeys = 0;
-  const char *id = ctui_wm_dom_attr(d, e, "id");
+  const char *id = cmarkup_dom_attr(d, e, "id");
   char idkey[300];
   if (id && *id) {
     snprintf(idkey, sizeof idkey, "#%s", id);
@@ -1175,7 +1177,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
   }
   char classes[64][128];
   int ncls = 0;
-  const char *cls = ctui_wm_dom_attr(d, e, "class");
+  const char *cls = cmarkup_dom_attr(d, e, "class");
   const char *cl = cls ? cls : "";
   while (*cl && ncls < 60) {
     while (*cl == ' ' || *cl == '\t' || *cl == '\n' || *cl == '\r' ||
@@ -1200,13 +1202,13 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     }
     cl = ce;
   }
-  snprintf(key, sizeof key, "%s", ctui_wm_dom_name(d, e));
+  snprintf(key, sizeof key, "%s", cmarkup_dom_name(d, e));
   keys[nkeys++] = key;
   keys[nkeys++] = "*";
   /* its attributes': their names, their values' (value_keys()) */
   char akeys[ATTR_KEYS][300];
   int nak = 0;
-  const CTUI_WM_DOM_NODE *nd = &d->nodes[e];
+  const CMARKUP_DOM_NODE *nd = &d->nodes[e];
   for (uint32_t a = nd->attr; a < nd->attr + nd->nattr && nak + 3 <= ATTR_KEYS;
        a++) {
     const char *an = d->pool.s + d->attrs[a].name;
@@ -1222,8 +1224,8 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     BUCKET *b = bucket(c, keys[k], 0);
     for (int i = 0; b && i < b->n; i++) {
       const IR *ir = &c->ir[b->ir[i]];
-      if (!(ir->still ? ctui_wm_css_complex_match_still(ir->r->x, d, e)
-                      : ctui_wm_css_complex_match(ir->r->x, d, e))) {
+      if (!(ir->still ? cmarkup_css_complex_match_still(ir->r->x, d, e)
+                      : cmarkup_css_complex_match(ir->r->x, d, e))) {
         continue;
       }
       if (nm == cap) {
@@ -1279,9 +1281,9 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     free(mt);
   }
   c->vars[e] = vars;
-  const CTUI_WM_CSS_STYLE *ps = &out->el[parent >= 0 ? parent : 0];
+  const CMARKUP_CSS_STYLE *ps = &out->el[parent >= 0 ? parent : 0];
   compute(c, out, e, &w[0], vars, ps, bold, pbold);
-  CTUI_WM_CSS_STYLE *st = &out->el[e];
+  CMARKUP_CSS_STYLE *st = &out->el[e];
   int pq = parent >= 0 ? parent : 0;
   c->quotes[e] = c->quotes[pq];
   quotes_set(c, e, w[0].win[P_QUOTES], vars);
@@ -1290,7 +1292,7 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
    * pseudo-elements' (the element's) as their content is made */
   int shown = !st->gone && (parent < 0 || !out->el[parent].gone);
   if (shown) {
-    ctui_wm_css_counters_enter(&c->cnt, d, e);
+    cmarkup_css_counters_enter(&c->cnt, d, e);
     counters(c, &w[0], vars, parent >= 0 ? parent : 0);
   }
   int depth = c->qdepth[pq], opened = 0;
@@ -1308,9 +1310,9 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     }
     size_t at = out->text.len;
     /* its padding or margin towards the element's text: a space */
-    CTUI_WM_CSS_BOX pb;
-    ctui_wm_css_box(w[k].win, st->size, c->media, &pb);
-    int s = k == 1 ? CTUI_WM_CSS_RIGHT : CTUI_WM_CSS_LEFT;
+    CMARKUP_CSS_BOX pb;
+    cmarkup_css_box(w[k].win, st->size, c->media, &pb);
+    int s = k == 1 ? CMARKUP_CSS_RIGHT : CMARKUP_CSS_LEFT;
     int gap = pb.pad[s] + (pb.margin[s] > 0 ? pb.margin[s] : 0) > 0;
     if (gap && k == 2) {
       ctui_buf_add(&out->text, " ", 1);
@@ -1326,14 +1328,14 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     CSS_TOK t;
     float h;
     int flat = ov && kw(ov, "hidden") && ht && first(ht, &t) &&
-               ctui_wm_css_length(&t, st->size, c->media, &h) && h < 0.5f;
+               cmarkup_css_length(&t, st->size, c->media, &h) && h < 0.5f;
     if ((vis && (kw(vis, "hidden") || kw(vis, "collapse"))) ||
         (dsp && kw(dsp, "none")) || flat) {
       out->text.len = at;
       free(sub.s);
       continue;
     }
-    if (ctui_wm_css_content(cv, d, e, quotes, k == 1 ? depth : depth + opened,
+    if (cmarkup_css_content(cv, d, e, quotes, k == 1 ? depth : depth + opened,
                             &opened, &c->cnt, &out->text)) {
       if (gap && k == 1) {
         ctui_buf_add(&out->text, " ", 1);
@@ -1350,12 +1352,12 @@ static void targets(CX *c, CTUI_WM_CSS_STYLES *out, int e,
     free(sub.s);
   }
   c->qdepth[e] = (uint8_t)(depth + (opened && depth < 255));
-  if (shown && st->display == CTUI_WM_CSS_LIST_ITEM) {
+  if (shown && st->display == CMARKUP_CSS_LIST_ITEM) {
     marker(c, d, e, &w[3], vars, quotes, out);
   }
 }
 
-void ctui_wm_css_styles_free(CTUI_WM_CSS_STYLES *st) {
+void cmarkup_css_styles_free(CMARKUP_CSS_STYLES *st) {
   free(st->el);
   free(st->live);
   free(st->box);
@@ -1389,29 +1391,29 @@ static void cx_free(CX *c) {
  * goes beside it as in a browser. Real positioning (out of flow, drawn
  * on top) isn't wanted (web-subset.md, w3); the gap keeps dropdowns,
  * badges and tooltips out of this. */
-static void asides(const CX *c, CTUI_WM_CSS_STYLES *out) {
-  const CTUI_WM_DOM *d = c->d;
+static void asides(const CX *c, CMARKUP_CSS_STYLES *out) {
+  const CMARKUP_DOM *d = c->d;
   for (int e = 1; e < d->nnodes; e++) {
     const ASIDE *a = &c->aside[e];
     if (!a->side || out->el[e].gone) {
       continue;
     }
-    int k = ctui_wm_dom_next_elem(d, e);
+    int k = cmarkup_dom_next_elem(d, e);
     /* past what isn't laid out here: hidden, or placed itself */
     while (k >= 0 &&
-           (out->el[k].gone || out->el[k].display == CTUI_WM_CSS_NONE ||
+           (out->el[k].gone || out->el[k].display == CMARKUP_CSS_NONE ||
             c->aside[k].side)) {
-      k = ctui_wm_dom_next_elem(d, k);
+      k = cmarkup_dom_next_elem(d, k);
     }
-    int s = a->side == CTUI_WM_CSS_FLOAT_LEFT ? CTUI_WM_CSS_LEFT
-                                              : CTUI_WM_CSS_RIGHT;
+    int s = a->side == CMARKUP_CSS_FLOAT_LEFT ? CMARKUP_CSS_LEFT
+                                              : CMARKUP_CSS_RIGHT;
     if (k < 0 || out->box[k].floated || out->box[k].margin[s] < a->end) {
       continue;
     }
     out->box[e].floated = a->side;
     out->box[e].margin[s] = a->at;
-    if (out->el[e].display != CTUI_WM_CSS_BLOCK) {
-      out->el[e].display = CTUI_WM_CSS_BLOCK;
+    if (out->el[e].display != CMARKUP_CSS_BLOCK) {
+      out->el[e].display = CMARKUP_CSS_BLOCK;
     }
   }
 }
@@ -1433,21 +1435,21 @@ static int shows(const IR *ir) {
 
 /* the elements whose hover or focus coming or going can change what the
  * live rules match (out->live; without memory to say, live_all: any) */
-static void lives(CX *c, CTUI_WM_CSS_STYLES *out) {
-  const CTUI_WM_DOM *d = c->d;
+static void lives(CX *c, CMARKUP_CSS_STYLES *out) {
+  const CMARKUP_DOM *d = c->d;
   for (int i = 0; i < c->nir; i++) {
     const IR *ir = &c->ir[i];
     if (!ir->live) {
       continue;
     }
     if (!out->live && !(out->live = calloc((size_t)d->nnodes, 1))) {
-      out->live_all = CTUI_WM_CSS_LIVE_HOVER | CTUI_WM_CSS_LIVE_FOCUS;
+      out->live_all = CMARKUP_CSS_LIVE_HOVER | CMARKUP_CSS_LIVE_FOCUS;
       return;
     }
-    for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
-         e = ctui_wm_dom_next(d, e, 0, 0)) {
-      if (d->nodes[e].type == CTUI_WM_DOM_ELEM) {
-        out->live[e] |= (uint8_t)ctui_wm_css_complex_live(ir->r->x, d, e);
+    for (int e = cmarkup_dom_next(d, 0, 0, 0); e >= 0;
+         e = cmarkup_dom_next(d, e, 0, 0)) {
+      if (d->nodes[e].type == CMARKUP_DOM_ELEM) {
+        out->live[e] |= (uint8_t)cmarkup_css_complex_live(ir->r->x, d, e);
       }
     }
   }
@@ -1457,13 +1459,13 @@ static void lives(CX *c, CTUI_WM_CSS_STYLES *out) {
  * invisible) whose parent isn't, which a rule of the page's needing
  * :hover / :focus shows
  * (".nav li:hover > ul {display: block}") -- matched with those assumed */
-static void dropdowns(CX *c, CTUI_WM_CSS_STYLES *out) {
-  const CTUI_WM_DOM *d = c->d;
+static void dropdowns(CX *c, CMARKUP_CSS_STYLES *out) {
+  const CMARKUP_DOM *d = c->d;
   int *hov = NULL, n = 0;
   for (int i = 0; i < c->nir; i++) {
     const IR *ir = &c->ir[i];
     if (ir->origin && ir->r->x->pe == PE_NONE &&
-        ctui_wm_css_complex_hover(ir->r->x) && shows(ir)) {
+        cmarkup_css_complex_hover(ir->r->x) && shows(ir)) {
       int *g = realloc(hov, sizeof *g * (size_t)(n + 1));
       if (!g) {
         break;
@@ -1472,17 +1474,17 @@ static void dropdowns(CX *c, CTUI_WM_CSS_STYLES *out) {
       hov[n++] = i;
     }
   }
-  for (int e = n ? ctui_wm_dom_next(d, 0, 0, 0) : -1; e >= 0;
-       e = ctui_wm_dom_next(d, e, 0, 0)) {
-    const CTUI_WM_DOM_NODE *x = &d->nodes[e];
-    const CTUI_WM_CSS_STYLE *ps = &out->el[x->parent];
-    if (x->type != CTUI_WM_DOM_ELEM || ps->gone || ps->hidden ||
+  for (int e = n ? cmarkup_dom_next(d, 0, 0, 0) : -1; e >= 0;
+       e = cmarkup_dom_next(d, e, 0, 0)) {
+    const CMARKUP_DOM_NODE *x = &d->nodes[e];
+    const CMARKUP_CSS_STYLE *ps = &out->el[x->parent];
+    if (x->type != CMARKUP_DOM_ELEM || ps->gone || ps->hidden ||
         (!out->el[e].gone && !out->el[e].hidden)) {
       continue;
     }
     for (int k = 0; k < n && !out->el[e].dropdown; k++) {
       out->el[e].dropdown =
-          (uint8_t)ctui_wm_css_complex_match_hover(c->ir[hov[k]].r->x, d, e);
+          (uint8_t)cmarkup_css_complex_match_hover(c->ir[hov[k]].r->x, d, e);
     }
     /* an invisible one is out of the text too: it drops down */
     out->el[e].gone |= out->el[e].dropdown;
@@ -1490,14 +1492,14 @@ static void dropdowns(CX *c, CTUI_WM_CSS_STYLES *out) {
   free(hov);
 }
 
-int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
-                        int nsheets, const CTUI_WM_CSS_MEDIA *media,
-                        CTUI_WM_CSS_STYLES *out) {
+int cmarkup_css_cascade(const CMARKUP_DOM *d, CMARKUP_CSS_SHEET *const *sheets,
+                        int nsheets, const CMARKUP_CSS_MEDIA *media,
+                        CMARKUP_CSS_STYLES *out) {
   memset(out, 0, sizeof *out);
-  CTUI_WM_CSS_MEDIA m =
-      media ? *media : (CTUI_WM_CSS_MEDIA){.width = 640, .height = 400};
-  CTUI_WM_CSS_SHEET *ua = ctui_wm_css_sheet_parse(UA, sizeof UA - 1, &m);
-  CTUI_WM_CSS_SHEET **all = malloc(sizeof *all * (size_t)(nsheets + 1));
+  CMARKUP_CSS_MEDIA m =
+      media ? *media : (CMARKUP_CSS_MEDIA){.width = 640, .height = 400};
+  CMARKUP_CSS_SHEET *ua = cmarkup_css_sheet_parse(UA, sizeof UA - 1, &m);
+  CMARKUP_CSS_SHEET **all = malloc(sizeof *all * (size_t)(nsheets + 1));
   int n = 0;
   if (all) {
     all[n++] = ua;
@@ -1507,7 +1509,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   }
   CX c = {.d = d, .media = &m};
   /* the style attributes: a sheet of their own, declarations only */
-  CTUI_WM_CSS_SHEET *attrs = calloc(1, sizeof *attrs);
+  CMARKUP_CSS_SHEET *attrs = calloc(1, sizeof *attrs);
   out->el = calloc((size_t)d->nnodes, sizeof *out->el);
   out->box = calloc((size_t)d->nnodes, sizeof *out->box);
   uint8_t *bold = calloc((size_t)d->nnodes, 1);
@@ -1521,31 +1523,31 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
       !c.quotes || !c.qdepth || !c.aside || !c.qtext.s ||
       index_rules(&c, all, n) != 0) {
     free(all);
-    ctui_wm_css_sheet_free(ua);
-    ctui_wm_css_sheet_free(attrs);
+    cmarkup_css_sheet_free(ua);
+    cmarkup_css_sheet_free(attrs);
     free(bold);
     cx_free(&c);
-    ctui_wm_css_styles_free(out);
+    cmarkup_css_styles_free(out);
     return -1;
   }
   ctui_buf_add(&attrs->pool, "", 1);
   ctui_buf_add(&out->text, "", 1);
   out->n = d->nnodes;
   for (int e = 0; e < d->nnodes; e++) {
-    ctui_wm_css_box((const char *const[P_COUNT]){0}, 16, &m, &out->box[e]);
+    cmarkup_css_box((const char *const[P_COUNT]){0}, 16, &m, &out->box[e]);
   }
-  out->el[0] = (CTUI_WM_CSS_STYLE){
-      .display = CTUI_WM_CSS_BLOCK, .size = 16, .bg = 0xffffff};
+  out->el[0] = (CMARKUP_CSS_STYLE){
+      .display = CMARKUP_CSS_BLOCK, .size = 16, .bg = 0xffffff};
   /* in document order, parents first (a changed tree's slots aren't);
    * what isn't in it (detached, free) is gone */
   for (int e = 1; e < d->nnodes; e++) {
     out->el[e].gone = 1;
-    out->el[e].display = CTUI_WM_CSS_NONE;
+    out->el[e].display = CMARKUP_CSS_NONE;
   }
-  for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
-       e = ctui_wm_dom_next(d, e, 0, 0)) {
-    const CTUI_WM_DOM_NODE *x = &d->nodes[e];
-    if (x->type != CTUI_WM_DOM_ELEM) {
+  for (int e = cmarkup_dom_next(d, 0, 0, 0); e >= 0;
+       e = cmarkup_dom_next(d, e, 0, 0)) {
+    const CMARKUP_DOM_NODE *x = &d->nodes[e];
+    if (x->type != CMARKUP_DOM_ELEM) {
       out->el[e] = out->el[x->parent];
       out->el[e].before = out->el[e].after = 0;
       c.vars[e] = c.vars[x->parent];
@@ -1553,10 +1555,10 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
       c.qdepth[e] = c.qdepth[x->parent];
       continue;
     }
-    const char *style = ctui_wm_dom_attr(d, e, "style");
+    const char *style = cmarkup_dom_attr(d, e, "style");
     uint32_t an = 0, a0 = 0;
     if (style && *style) {
-      a0 = ctui_wm_css_decls(attrs, style, strlen(style), &an);
+      a0 = cmarkup_css_decls(attrs, style, strlen(style), &an);
     }
     targets(&c, out, e, attrs, a0, an, &bold[e], &bold[x->parent]);
     /* a gone parent takes its children along */
@@ -1567,20 +1569,20 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   hues(d, out);
   asides(&c, out);
   for (int i = 0; i < c.nir && !out->targets; i++) {
-    out->targets = c.ir[i].r && ctui_wm_css_complex_target(c.ir[i].r->x);
+    out->targets = c.ir[i].r && cmarkup_css_complex_target(c.ir[i].r->x);
   }
   dropdowns(&c, out);
   lives(&c, out);
-  ctui_wm_css_inline_rows(d, out);
-  ctui_logf(E_DBG, "[CTUI_WM:MARKUP] - cascade: %d nodes, %d rules @ tick %d\n",
-            d->nnodes, c.nir, ctui_tick_advance());
+  cmarkup_css_inline_rows(d, out);
+  cmarkup_logf(CMARKUP_LOG_DEBUG, "cascade: %d nodes, %d rules", d->nnodes,
+               c.nir);
   free(all);
-  ctui_wm_css_sheet_free(ua);
-  ctui_wm_css_sheet_free(attrs);
+  cmarkup_css_sheet_free(ua);
+  cmarkup_css_sheet_free(attrs);
   free(bold);
   cx_free(&c);
   if (!out->text.s) {
-    ctui_wm_css_styles_free(out);
+    cmarkup_css_styles_free(out);
     return -1;
   }
   return 0;
@@ -1589,7 +1591,7 @@ int ctui_wm_css_cascade(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
 /* --- why an element looks as it does (ctui-web's dev console) --- */
 
 typedef struct {
-  const CTUI_WM_CSS_SHEET *sh;
+  const CMARKUP_CSS_SHEET *sh;
   const CSS_RULE *r;
   int sheet;
   int hover; /* it matches only under the pointer (or the focus) */
@@ -1606,12 +1608,12 @@ static int why_order(const void *a, const void *b) {
   return x->r->order < y->r->order ? -1 : x->r->order > y->r->order;
 }
 
-static void decls_text(const CTUI_WM_CSS_SHEET *sh, uint32_t from, uint32_t n,
+static void decls_text(const CMARKUP_CSS_SHEET *sh, uint32_t from, uint32_t n,
                        CTUI_BUF *out) {
   for (uint32_t k = 0; k < n; k++) {
     const CSS_DECL *dl = &sh->decls[from + k];
     const char *name = dl->prop == P_CUSTOM ? sh->pool.s + dl->name
-                                            : ctui_wm_css_prop_name(dl->prop);
+                                            : cmarkup_css_prop_name(dl->prop);
     const char *v = sh->pool.s + dl->value;
     ctui_buf_add(out, "  ", 2);
     ctui_buf_add(out, name, strlen(name));
@@ -1631,11 +1633,11 @@ static void say(CTUI_BUF *out, const char *fmt, ...) {
   ctui_buf_add(out, line, strlen(line));
 }
 
-int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
-                        int nsheets, const CTUI_WM_CSS_MEDIA *media, int node,
+int cmarkup_css_explain(const CMARKUP_DOM *d, CMARKUP_CSS_SHEET *const *sheets,
+                        int nsheets, const CMARKUP_CSS_MEDIA *media, int node,
                         CTUI_BUF *out) {
   if (node <= 0 || node >= d->nnodes ||
-      d->nodes[node].type != CTUI_WM_DOM_ELEM) {
+      d->nodes[node].type != CMARKUP_DOM_ELEM) {
     return -1;
   }
   WHY *w = NULL;
@@ -1644,12 +1646,12 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     for (int r = 0; sheets[s] && r < sheets[s]->nrules; r++) {
       const CSS_RULE *rule = &sheets[s]->rules[r];
       int hover = 0;
-      if (rule->x->nc && !ctui_wm_css_complex_match(rule->x, d, node) &&
-          ctui_wm_css_complex_hover(rule->x)) {
-        hover = ctui_wm_css_complex_match_hover(rule->x, d, node);
+      if (rule->x->nc && !cmarkup_css_complex_match(rule->x, d, node) &&
+          cmarkup_css_complex_hover(rule->x)) {
+        hover = cmarkup_css_complex_match_hover(rule->x, d, node);
       }
       if (!rule->x->nc ||
-          (!hover && !ctui_wm_css_complex_match(rule->x, d, node))) {
+          (!hover && !cmarkup_css_complex_match(rule->x, d, node))) {
         continue;
       }
       if (n == cap) {
@@ -1669,21 +1671,21 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   }
   /* the style attribute wins over them all, then the rules from the
    * strongest down */
-  const char *style = ctui_wm_dom_attr(d, node, "style");
+  const char *style = cmarkup_dom_attr(d, node, "style");
   if (style && *style) {
-    CTUI_WM_CSS_SHEET *a = calloc(1, sizeof *a);
+    CMARKUP_CSS_SHEET *a = calloc(1, sizeof *a);
     uint32_t an = 0, a0 = 0;
     if (a) {
       ctui_buf_add(&a->pool, "", 1);
-      a0 = ctui_wm_css_decls(a, style, strlen(style), &an);
+      a0 = cmarkup_css_decls(a, style, strlen(style), &an);
       say(out, "element style=\n");
       decls_text(a, a0, an, out);
-      ctui_wm_css_sheet_free(a);
+      cmarkup_css_sheet_free(a);
     }
   }
   for (int i = n - 1; i >= 0; i--) {
     CTUI_BUF sel = {0};
-    ctui_wm_css_complex_text(w[i].r->x, &sel);
+    cmarkup_css_complex_text(w[i].r->x, &sel);
     say(out, "%s  (%s)%s\n", sel.s ? sel.s : "?",
         w[i].sh->where ? w[i].sh->where : "<style>",
         w[i].hover ? "  on hover" : "");
@@ -1695,14 +1697,14 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
   }
   free(w);
   /* what came of it */
-  CTUI_WM_CSS_STYLES st;
-  if (ctui_wm_css_cascade(d, sheets, nsheets, media, &st) != 0) {
+  CMARKUP_CSS_STYLES st;
+  if (cmarkup_css_cascade(d, sheets, nsheets, media, &st) != 0) {
     return -1;
   }
   static const char *const disp[] = {"inline",     "block",    "list-item",
                                      "table part", "contents", "none"};
-  const CTUI_WM_CSS_STYLE *e = &st.el[node];
-  const CTUI_WM_CSS_BOX *b = &st.box[node];
+  const CMARKUP_CSS_STYLE *e = &st.el[node];
+  const CMARKUP_CSS_BOX *b = &st.box[node];
   say(out, "\ncomputed\n  display: %s%s%s%s%s\n",
       e->display < sizeof disp / sizeof *disp ? disp[e->display] : "?",
       e->atomic ? " (an inline box)" : "", e->gone ? " (gone)" : "",
@@ -1716,17 +1718,17 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
           ? (const char *[]){" underline", " underline double",
                              " underline wavy", " underline dotted",
                              " underline dashed",
-                             " underline"}[CTUI_WM_CSS_UL_STYLE(e->attr) < 5
-                                               ? CTUI_WM_CSS_UL_STYLE(e->attr)
+                             " underline"}[CMARKUP_CSS_UL_STYLE(e->attr) < 5
+                                               ? CMARKUP_CSS_UL_STYLE(e->attr)
                                                : 5]
           : "",
       e->attr & CTUI_ATTR_STRIKE ? " line-through" : "",
-      e->attr & CTUI_WM_CSS_ATTR_BLINK ? " blink" : "",
+      e->attr & CMARKUP_CSS_ATTR_BLINK ? " blink" : "",
       e->mono ? " monospace" : "");
   say(out, "  margin: %d %d %d %d px / padding: %d %d %d %d px\n", b->vpx[0],
-      b->margin[CTUI_WM_CSS_RIGHT] * 8, b->vpx[1],
-      b->margin[CTUI_WM_CSS_LEFT] * 8, b->vpx[2], b->pad[CTUI_WM_CSS_RIGHT] * 8,
-      b->vpx[3], b->pad[CTUI_WM_CSS_LEFT] * 8);
+      b->margin[CMARKUP_CSS_RIGHT] * 8, b->vpx[1],
+      b->margin[CMARKUP_CSS_LEFT] * 8, b->vpx[2], b->pad[CMARKUP_CSS_RIGHT] * 8,
+      b->vpx[3], b->pad[CMARKUP_CSS_LEFT] * 8);
   if (b->border[0] || b->border[1] || b->border[2] || b->border[3]) {
     say(out, "  border: %d %d %d %d px\n", b->border_px[0], b->border_px[1],
         b->border_px[2], b->border_px[3]);
@@ -1738,6 +1740,6 @@ int ctui_wm_css_explain(const CTUI_WM_DOM *d, CTUI_WM_CSS_SHEET *const *sheets,
     say(out, "  width: %d%s\n", b->width.pct ? b->width.v : b->width.v * 8,
         b->width.pct ? "%" : "px");
   }
-  ctui_wm_css_styles_free(&st);
+  cmarkup_css_styles_free(&st);
   return 0;
 }

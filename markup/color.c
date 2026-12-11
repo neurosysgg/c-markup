@@ -256,7 +256,7 @@ static int args(CSS_LEX *lx, CSS_TOK ch[3], double *alpha) {
   CSS_TOK t;
   int n = 0, slash = 0;
   *alpha = 1;
-  while (ctui_wm_css_lex(lx, &t) != CSS_EOF && t.type != CSS_RPAREN) {
+  while (cmarkup_css_lex(lx, &t) != CSS_EOF && t.type != CSS_RPAREN) {
     if (t.type == CSS_WS || t.type == CSS_COMMA) {
       continue;
     }
@@ -271,7 +271,7 @@ static int args(CSS_LEX *lx, CSS_TOK ch[3], double *alpha) {
     if (t.type != CSS_NUMBER && t.type != CSS_PERCENT &&
         t.type != CSS_DIMENSION) {
       if (t.type == CSS_FUNCTION || t.type == CSS_LPAREN) {
-        ctui_wm_css_skip_block(lx, CSS_RPAREN); /* calc(), from ...: not ours */
+        cmarkup_css_skip_block(lx, CSS_RPAREN); /* calc(), from ...: not ours */
       }
       return 0;
     }
@@ -302,7 +302,7 @@ static int function(CSS_LEX *lx, const CSS_TOK *t, uint32_t cur, int dark,
     uint32_t c[2] = {0, 0};
     int a[2] = {0, 0}, got = 0;
     CSS_TOK x;
-    while (got < 2 && ctui_wm_css_lex(lx, &x) != CSS_EOF &&
+    while (got < 2 && cmarkup_css_lex(lx, &x) != CSS_EOF &&
            x.type != CSS_RPAREN) {
       if (x.type == CSS_WS || x.type == CSS_COMMA) {
         continue;
@@ -315,7 +315,7 @@ static int function(CSS_LEX *lx, const CSS_TOK *t, uint32_t cur, int dark,
     if (got < 2) {
       return 0;
     }
-    ctui_wm_css_skip_block(lx, CSS_RPAREN);
+    cmarkup_css_skip_block(lx, CSS_RPAREN);
     *rgb = c[dark != 0];
     *alpha = a[dark != 0];
     return 1;
@@ -409,7 +409,7 @@ static int color_at(CSS_LEX *lx, const CSS_TOK *t, uint32_t cur, int dark,
   return k != NULL;
 }
 
-int ctui_wm_css_color(const char *v, int any, uint32_t cur, int dark,
+int cmarkup_css_color(const char *v, int any, uint32_t cur, int dark,
                       uint32_t *rgb, int *alpha) {
   /* HTML's legacy colours: bgcolor="FFFFFF", hex without its '#' */
   size_t n = strlen(v);
@@ -425,7 +425,7 @@ int ctui_wm_css_color(const char *v, int any, uint32_t cur, int dark,
   }
   CSS_LEX lx = {.s = v, .n = n};
   CSS_TOK t;
-  while (ctui_wm_css_lex(&lx, &t) != CSS_EOF) {
+  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
     if (t.type == CSS_WS) {
       continue;
     }
@@ -439,7 +439,7 @@ int ctui_wm_css_color(const char *v, int any, uint32_t cur, int dark,
   return 0;
 }
 
-uint32_t ctui_wm_css_blend(uint32_t over, int alpha, uint32_t under) {
+uint32_t cmarkup_css_blend(uint32_t over, int alpha, uint32_t under) {
   uint32_t out = 0;
   for (int s = 16; s >= 0; s -= 8) {
     int a = (int)(over >> s & 0xff), b = (int)(under >> s & 0xff);
@@ -455,23 +455,23 @@ static int luma(uint32_t c) {
          1000;
 }
 
-/* a colour's hue (CTUI_WM_CSS_HUE_RED..), chroma over 0 */
+/* a colour's hue (CMARKUP_CSS_HUE_RED..), chroma over 0 */
 static int hue_of(int r, int g, int b, int max, int chroma) {
   double h = max == r   ? fmod((double)(g - b) / chroma + 6, 6)
              : max == g ? (double)(b - r) / chroma + 2
                         : (double)(r - g) / chroma + 4;
   h *= 60;
-  return h < 15 || h >= 330 ? CTUI_WM_CSS_HUE_RED
-         : h < 65           ? CTUI_WM_CSS_HUE_YELLOW
-         : h < 170          ? CTUI_WM_CSS_HUE_GREEN
-         : h < 200          ? CTUI_WM_CSS_HUE_CYAN
-         : h < 260          ? CTUI_WM_CSS_HUE_BLUE
-                            : CTUI_WM_CSS_HUE_MAGENTA;
+  return h < 15 || h >= 330 ? CMARKUP_CSS_HUE_RED
+         : h < 65           ? CMARKUP_CSS_HUE_YELLOW
+         : h < 170          ? CMARKUP_CSS_HUE_GREEN
+         : h < 200          ? CMARKUP_CSS_HUE_CYAN
+         : h < 260          ? CMARKUP_CSS_HUE_BLUE
+                            : CMARKUP_CSS_HUE_MAGENTA;
 }
 
-int ctui_wm_css_hue(uint32_t rgb, uint32_t bg, uint32_t body) {
+int cmarkup_css_hue(uint32_t rgb, uint32_t bg, uint32_t body) {
   if (rgb == body) {
-    return CTUI_WM_CSS_HUE_NONE; /* the page's own ink says nothing */
+    return CMARKUP_CSS_HUE_NONE; /* the page's own ink says nothing */
   }
   int r = (int)(rgb >> 16 & 0xff), g = (int)(rgb >> 8 & 0xff),
       b = (int)(rgb & 0xff);
@@ -483,12 +483,12 @@ int ctui_wm_css_hue(uint32_t rgb, uint32_t bg, uint32_t body) {
      * paper the page's ink doesn't read on, than a text that would) */
     int has = abs(luma(rgb) - luma(bg)), full = abs(luma(body) - luma(bg));
     full = full > 200 ? full : 200;
-    return has * 100 < full * 74 ? CTUI_WM_CSS_HUE_DIM : CTUI_WM_CSS_HUE_NONE;
+    return has * 100 < full * 74 ? CMARKUP_CSS_HUE_DIM : CMARKUP_CSS_HUE_NONE;
   }
   return hue_of(r, g, b, max, chroma);
 }
 
-int ctui_wm_css_panel(uint32_t rgb, uint32_t paper) {
+int cmarkup_css_panel(uint32_t rgb, uint32_t paper) {
   int r = (int)(rgb >> 16 & 0xff), g = (int)(rgb >> 8 & 0xff),
       b = (int)(rgb & 0xff);
   int off = 0;
@@ -497,16 +497,16 @@ int ctui_wm_css_panel(uint32_t rgb, uint32_t paper) {
     off = d > off ? d : off;
   }
   if (off <= 6) {
-    return CTUI_WM_CSS_PANEL_NONE;
+    return CMARKUP_CSS_PANEL_NONE;
   }
   int max = r > g ? (r > b ? r : b) : (g > b ? g : b);
   int min = r < g ? (r < b ? r : b) : (g < b ? g : b);
   int chroma = max - min;
   /* a colour by its saturation, so pale ones count (GitHub's #ddf4ff) */
   if (chroma >= 24 && chroma * 100 >= 35 * (255 - abs(max + min - 255))) {
-    return CTUI_WM_CSS_PANEL_RED + hue_of(r, g, b, max, chroma) -
-           CTUI_WM_CSS_HUE_RED;
+    return CMARKUP_CSS_PANEL_RED + hue_of(r, g, b, max, chroma) -
+           CMARKUP_CSS_HUE_RED;
   }
-  return abs(luma(rgb) - luma(paper)) < 48 ? CTUI_WM_CSS_PANEL_LIGHT
-                                           : CTUI_WM_CSS_PANEL_FACE;
+  return abs(luma(rgb) - luma(paper)) < 48 ? CMARKUP_CSS_PANEL_LIGHT
+                                           : CMARKUP_CSS_PANEL_FACE;
 }

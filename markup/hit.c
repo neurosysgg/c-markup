@@ -2,17 +2,15 @@
  * (markup.h) -- a click's target, a link's for the focus and events. */
 #include "markup/markup_internal.h"
 
-#include "ctui.h"
+#include "core/utf8.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-CTUI_WM_DOM *ctui_wm_markup_dom_edit(CTUI_WM_MARKUP *m) {
-  return m ? m->dom : NULL;
-}
+CMARKUP_DOM *cmarkup_dom_edit(CMARKUP_MARKUP *m) { return m ? m->dom : NULL; }
 
-void ctui_wm_markup_hit_index(CTUI_WM_MARKUP *m) {
-  const CTUI_WM_DOM *d = m->dom;
+void cmarkup_hit_index(CMARKUP_MARKUP *m) {
+  const CMARKUP_DOM *d = m->dom;
   free(m->span_el);
   m->span_el = NULL;
   if (!d || !m->dom_span || m->nspans <= 0 ||
@@ -24,10 +22,10 @@ void ctui_wm_markup_hit_index(CTUI_WM_MARKUP *m) {
   }
   /* in document order an element inside comes after the one round it:
    * the innermost one's is what stays */
-  for (int e = ctui_wm_dom_next(d, 0, 0, 0); e >= 0;
-       e = ctui_wm_dom_next(d, e, 0, 0)) {
+  for (int e = cmarkup_dom_next(d, 0, 0, 0); e >= 0;
+       e = cmarkup_dom_next(d, e, 0, 0)) {
     int32_t from = m->dom_span[e * 2], to = m->dom_span[e * 2 + 1];
-    if (d->nodes[e].type != CTUI_WM_DOM_ELEM || from < 0) {
+    if (d->nodes[e].type != CMARKUP_DOM_ELEM || from < 0) {
       continue;
     }
     for (int32_t k = from; k < to && k < m->nspans; k++) {
@@ -37,7 +35,7 @@ void ctui_wm_markup_hit_index(CTUI_WM_MARKUP *m) {
 }
 
 /* the innermost element whose spans hold span s, -1 none */
-static int holding(const CTUI_WM_MARKUP *m, int32_t s) {
+static int holding(const CMARKUP_MARKUP *m, int32_t s) {
   return m->span_el && s >= 0 && s < m->nspans ? m->span_el[s] : -1;
 }
 
@@ -56,15 +54,15 @@ static int width_n(const char *s, size_t n) {
   return w;
 }
 
-int ctui_wm_markup_node_at(const CTUI_WM_MARKUP *m,
-                           const CTUI_WM_MARKUP_LINES *l, int li, int col) {
+int cmarkup_node_at(const CMARKUP_MARKUP *m, const CMARKUP_LINES *l, int li,
+                    int col) {
   if (!m || !m->dom || !m->dom_span || li < 0 || li >= l->nlines) {
     return -1;
   }
-  const CTUI_WM_MARKUP_LINE *line = &l->lines[li];
+  const CMARKUP_LINE *line = &l->lines[li];
   int at = 0, hit = -1, near = -1, gap = 0;
   for (uint32_t r = line->run; r < line->run + line->nrun; r++) {
-    const CTUI_WM_MARKUP_RUN *x = &l->runs[r];
+    const CMARKUP_RUN *x = &l->runs[r];
     int w = width_n(l->text + x->off, x->len);
     if (x->span >= 0) {
       if (col >= at && col < at + w) {
@@ -83,12 +81,12 @@ int ctui_wm_markup_node_at(const CTUI_WM_MARKUP *m,
   return s >= 0 ? holding(m, s) : -1;
 }
 
-int ctui_wm_markup_link_node(const CTUI_WM_MARKUP *m,
-                             const CTUI_WM_MARKUP_LINES *l, int link) {
+int cmarkup_link_node(const CMARKUP_MARKUP *m, const CMARKUP_LINES *l,
+                      int link) {
   if (!m || !m->dom || !m->dom_span || link < 0 || link >= l->nlinks) {
     return -1;
   }
-  int c = ctui_wm_markup_control(m, link);
+  int c = cmarkup_control(m, link);
   if (c > 0) {
     return c;
   }
@@ -96,15 +94,15 @@ int ctui_wm_markup_link_node(const CTUI_WM_MARKUP *m,
   if (li < 0 || li >= l->nlines) {
     return -1;
   }
-  const CTUI_WM_MARKUP_LINE *line = &l->lines[li];
+  const CMARKUP_LINE *line = &l->lines[li];
   for (uint32_t r = line->run; r < line->run + line->nrun; r++) {
-    const CTUI_WM_MARKUP_RUN *x = &l->runs[r];
+    const CMARKUP_RUN *x = &l->runs[r];
     if (x->link != link || x->span < 0) {
       continue;
     }
     int e = holding(m, x->span);
-    for (int a = e; a > 0; a = ctui_wm_dom_parent_elem(m->dom, a)) {
-      const char *nm = ctui_wm_dom_name(m->dom, a);
+    for (int a = e; a > 0; a = cmarkup_dom_parent_elem(m->dom, a)) {
+      const char *nm = cmarkup_dom_name(m->dom, a);
       if (!strcmp(nm, "a") || !strcmp(nm, "area")) {
         return a;
       }

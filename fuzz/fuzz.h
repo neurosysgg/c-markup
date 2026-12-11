@@ -1,5 +1,5 @@
-#ifndef CTUI_WM_FUZZ_H
-#define CTUI_WM_FUZZ_H
+#ifndef CMARKUP_FUZZ_H
+#define CMARKUP_FUZZ_H
 
 /* libFuzzer harnesses for the parsers that read what other programs
  * write (`make FUZZ=1 fuzz-NAME`, tools/fuzz.py, which documents them).
