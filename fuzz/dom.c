@@ -39,179 +39,211 @@ static const char *const VALUES[] = {"a",
 #define N(a) ((int)(sizeof(a) / sizeof *(a)))
 
 /* a listener: the edit its byte says, made as it hears */
-static void ear(void *ctx, CMARKUP_DOM *d, CMARKUP_DOM_EVENT *ev) {
-  uint8_t b = (uint8_t)(uintptr_t)ctx;
-  int n = (int)b % d->nnodes;
-  switch (b % 7) {
+static void ear(void *ctx, CMARKUP_DOM *dom, CMARKUP_DOM_EVENT *event) {
+  uint8_t byte = (uint8_t)(uintptr_t)ctx;
+  int node = (int)byte % dom->nnodes;
+
+  switch (byte % 7) {
   case 0:
-    cmarkup_dom_remove(d, n);
+    cmarkup_dom_remove(dom, node);
     break;
   case 1:
-    cmarkup_dom_set_text(d, ev->node, "heard");
+    cmarkup_dom_set_text(dom, event->node, "heard");
     break;
   case 2:
-    ev->stop = 1;
+    event->stop = 1;
     break;
   case 3:
-    ev->cancel = 1;
+    event->cancel = 1;
     break;
   case 4:
-    cmarkup_dom_listen(d, n, ev->type, ear, ctx);
+    cmarkup_dom_listen(dom, node, event->type, ear, ctx);
     break;
   case 5:
-    cmarkup_dom_unlisten(d, ev->node, ev->type, ear, ctx);
+    cmarkup_dom_unlisten(dom, event->node, event->type, ear, ctx);
     break;
   default:
-    cmarkup_dom_insert(d, cmarkup_dom_create(d, "b"), n, -1);
+    cmarkup_dom_insert(dom, cmarkup_dom_create(dom, "b"), node, -1);
   }
 }
 
-/* a node of d's from a byte: any slot (a free one too: the calls must
+/* a node of dom's from a byte: any slot (a free one too: the calls must
  * refuse it), now and then -1 */
-static int pick(const CMARKUP_DOM *d, uint8_t b) {
-  return b == 255 ? -1 : (int)b % d->nnodes;
+static int pick(const CMARKUP_DOM *dom, uint8_t byte) {
+  return byte == 255 ? -1 : (int)byte % dom->nnodes;
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   if (size < 1) {
     return 0;
   }
+
   size_t nops = data[0] % 32;
   if (size < 1 + nops * 4) {
     return 0;
   }
+
   const uint8_t *ops = data + 1;
   size_t at = 1 + nops * 4;
   char *buf = malloc(size - at + 1);
   memcpy(buf, data + at, size - at);
-  CMARKUP_STATE st = {0};
-  CMARKUP_MARKUP *m = cmarkup_page_as(buf, size - at, 0, NULL, NULL, &st);
+  CMARKUP_STATE state = {0};
+  CMARKUP_MARKUP *markup =
+      cmarkup_page_as(buf, size - at, 0, NULL, NULL, &state);
   /* the tree is the document's to change here (the inspector goes
    * through the state; a script, later, will change it so) */
-  CMARKUP_DOM *d = m ? (CMARKUP_DOM *)cmarkup_dom(m) : NULL;
+  CMARKUP_DOM *dom = markup ? (CMARKUP_DOM *)cmarkup_dom(markup) : NULL;
   CMARKUP_DOM_REF refs[32];
   int nrefs = 0;
-  for (size_t i = 0; d && i < nops; i++) {
-    const uint8_t *o = ops + i * 4;
-    int a = pick(d, o[1]), b = pick(d, o[2]), c = pick(d, o[3]);
-    switch (o[0] & 7) {
+
+  for (size_t i = 0; dom && i < nops; i++) {
+    const uint8_t *op = ops + i * 4;
+    int node = pick(dom, op[1]);
+    int parent = pick(dom, op[2]);
+    int before = pick(dom, op[3]);
+
+    switch (op[0] & 7) {
     case 0:
-      a = cmarkup_dom_create(d, NAMES[o[1] % N(NAMES)]);
+      node = cmarkup_dom_create(dom, NAMES[op[1] % N(NAMES)]);
       break;
     case 1:
-      a = cmarkup_dom_create_text(d, VALUES[o[1] % N(VALUES)]);
+      node = cmarkup_dom_create_text(dom, VALUES[op[1] % N(VALUES)]);
       break;
     case 2:
-      if (a >= 0 && b >= 0) {
-        cmarkup_dom_insert(d, a, b, c);
+      if (node >= 0 && parent >= 0) {
+        cmarkup_dom_insert(dom, node, parent, before);
       }
+
       break;
     case 3:
-      if (a >= 0) {
-        cmarkup_dom_detach(d, a);
+      if (node >= 0) {
+        cmarkup_dom_detach(dom, node);
       }
+
       break;
     case 4:
-      if (a >= 0) {
-        cmarkup_dom_remove(d, a);
+      if (node >= 0) {
+        cmarkup_dom_remove(dom, node);
       }
+
       break;
     case 5:
-      if (a >= 0) {
-        cmarkup_dom_set_text(d, a, VALUES[o[2] % N(VALUES)]);
+      if (node >= 0) {
+        cmarkup_dom_set_text(dom, node, VALUES[op[2] % N(VALUES)]);
       }
+
       break;
     case 6:
-      if (a >= 0) {
-        cmarkup_dom_set_attr(d, a, ATTRS[o[2] % N(ATTRS)],
-                             o[3] & 1 ? NULL : VALUES[o[3] % N(VALUES)]);
+      if (node >= 0) {
+        cmarkup_dom_set_attr(dom, node, ATTRS[op[2] % N(ATTRS)],
+                             op[3] & 1 ? NULL : VALUES[op[3] % N(VALUES)]);
       }
+
       break;
     case 7:
       /* an edit as the inspector makes it: through the state */
-      if (a >= 0) {
-        cmarkup_state_edit(&st, d, o[2] % 3, a, ATTRS[o[3] % N(ATTRS)],
-                           VALUES[o[3] % N(VALUES)]);
+      if (node >= 0) {
+        cmarkup_state_edit(&state, dom, op[2] % 3, node,
+                           ATTRS[op[3] % N(ATTRS)], VALUES[op[3] % N(VALUES)]);
       }
+
       break;
     }
+
     /* now and then a listener, now and then an event */
-    if (o[0] & 0x10 && a >= 0) {
-      cmarkup_dom_listen(d, a, o[0] & 0x20 ? "click" : "focus", ear,
-                         (void *)(uintptr_t)o[3]);
+    if (op[0] & 0x10 && node >= 0) {
+      cmarkup_dom_listen(dom, node, op[0] & 0x20 ? "click" : "focus", ear,
+                         (void *)(uintptr_t)op[3]);
     }
-    if (o[0] & 0x40 && b >= 0) {
-      CMARKUP_DOM_EVENT ev = {.target = b};
-      snprintf(ev.type, sizeof ev.type, "%s", o[0] & 0x80 ? "click" : "focus");
-      cmarkup_dom_dispatch(d, &ev);
+
+    if (op[0] & 0x40 && parent >= 0) {
+      CMARKUP_DOM_EVENT event = {.target = parent};
+      snprintf(event.type, sizeof event.type, "%s",
+               op[0] & 0x80 ? "click" : "focus");
+      cmarkup_dom_dispatch(dom, &event);
     }
-    if (a >= 0 && nrefs < 32) {
-      refs[nrefs++] = cmarkup_dom_ref(d, a);
+
+    if (node >= 0 && nrefs < 32) {
+      refs[nrefs++] = cmarkup_dom_ref(dom, node);
     }
   }
-  if (d) {
+
+  if (dom) {
     /* the tree's links agree with each other, and stay inside it */
-    for (int n = 0; n < d->nnodes; n++) {
-      const CMARKUP_DOM_NODE *x = &d->nodes[n];
-      if (x->type == CMARKUP_DOM_FREE) {
+    for (int node = 0; node < dom->nnodes; node++) {
+      const CMARKUP_DOM_NODE *record = &dom->nodes[node];
+      if (record->type == CMARKUP_DOM_FREE) {
         continue;
       }
-      FUZZ_CHECK(x->parent >= -1 && x->parent < d->nnodes && x->first >= -1 &&
-                     x->first < d->nnodes && x->next >= -1 &&
-                     x->next < d->nnodes,
-                 "node %d's links out of the tree", n);
-      FUZZ_CHECK(x->next < 0 || d->nodes[x->next].prev == n,
-                 "node %d's next doesn't come back", n);
-      FUZZ_CHECK(x->first < 0 || d->nodes[x->first].parent == n,
-                 "node %d's first child isn't its", n);
+
+      FUZZ_CHECK(record->parent >= -1 && record->parent < dom->nnodes &&
+                     record->first >= -1 && record->first < dom->nnodes &&
+                     record->next >= -1 && record->next < dom->nnodes,
+                 "node %d's links out of the tree", node);
+      FUZZ_CHECK(record->next < 0 || dom->nodes[record->next].prev == node,
+                 "node %d's next doesn't come back", node);
+      FUZZ_CHECK(record->first < 0 || dom->nodes[record->first].parent == node,
+                 "node %d's first child isn't its", node);
     }
+
     for (int i = 0; i < nrefs; i++) {
-      int n = cmarkup_dom_deref(d, refs[i]);
-      FUZZ_CHECK(n < 0 || d->nodes[n].type != CMARKUP_DOM_FREE,
+      int node = cmarkup_dom_deref(dom, refs[i]);
+      FUZZ_CHECK(node < 0 || dom->nodes[node].type != CMARKUP_DOM_FREE,
                  "a ref names a free slot");
     }
-    CTUI_BUF b = {0};
-    cmarkup_dom_html(d, 0, &b);
-    cmarkup_dom_text(d, 0, &b, 0);
-    for (int n = 1; n < d->nnodes; n += 7) {
-      if (d->nodes[n].type == CMARKUP_DOM_ELEM) {
-        cmarkup_dom_path(d, n, &b);
+
+    CTUI_BUF written = {0};
+    cmarkup_dom_html(dom, 0, &written);
+    cmarkup_dom_text(dom, 0, &written, 0);
+
+    for (int node = 1; node < dom->nnodes; node += 7) {
+      if (dom->nodes[node].type == CMARKUP_DOM_ELEM) {
+        cmarkup_dom_path(dom, node, &written);
       }
     }
-    free(b.s);
+
+    free(written.s);
   }
-  CMARKUP_MARKUP *again = m ? cmarkup_restyle(m, NULL, &st) : NULL;
+
+  CMARKUP_MARKUP *again = markup ? cmarkup_restyle(markup, NULL, &state) : NULL;
   if (again) {
-    cmarkup_free(m);
-    m = again;
+    cmarkup_free(markup);
+    markup = again;
   }
-  if (m) {
-    CMARKUP_LINES l = {0};
-    cmarkup_layout_as(m, 40, CMARKUP_LAYOUT_CHIPS | CMARKUP_LAYOUT_FRAMES, &l);
+
+  if (markup) {
+    CMARKUP_LINES lines = {0};
+    cmarkup_layout_as(markup, 40, CMARKUP_LAYOUT_CHIPS | CMARKUP_LAYOUT_FRAMES,
+                      &lines);
     /* what's where (hit.c): each cell's element, each link's */
-    const CMARKUP_DOM *t = cmarkup_dom(m);
-    for (int li = 0; li < l.nlines && li < 64; li++) {
+    const CMARKUP_DOM *tree = cmarkup_dom(markup);
+
+    for (int li = 0; li < lines.nlines && li < 64; li++) {
       for (int col = -1; col <= 41; col += 3) {
-        int e = cmarkup_node_at(m, &l, li, col);
-        FUZZ_CHECK(e == -1 || (t && e > 0 && e < t->nnodes &&
-                               t->nodes[e].type == CMARKUP_DOM_ELEM),
-                   "line %d col %d: element %d", li, col, e);
+        int elem = cmarkup_node_at(markup, &lines, li, col);
+        FUZZ_CHECK(elem == -1 || (tree && elem > 0 && elem < tree->nnodes &&
+                                  tree->nodes[elem].type == CMARKUP_DOM_ELEM),
+                   "line %d col %d: element %d", li, col, elem);
       }
     }
-    for (int k = 0; k < l.nlinks; k++) {
-      int e = cmarkup_link_node(m, &l, k);
-      FUZZ_CHECK(e == -1 || (t && e > 0 && e < t->nnodes &&
-                             t->nodes[e].type == CMARKUP_DOM_ELEM),
-                 "link %d: element %d", k, e);
+
+    for (int k = 0; k < lines.nlinks; k++) {
+      int elem = cmarkup_link_node(markup, &lines, k);
+      FUZZ_CHECK(elem == -1 || (tree && elem > 0 && elem < tree->nnodes &&
+                                tree->nodes[elem].type == CMARKUP_DOM_ELEM),
+                 "link %d: element %d", k, elem);
     }
-    cmarkup_layout(m, 7, &l);
-    cmarkup_lines_free(&l);
-    cmarkup_free(m);
+
+    cmarkup_layout(markup, 7, &lines);
+    cmarkup_lines_free(&lines);
+    cmarkup_free(markup);
   }
+
   /* parsed again, the state's edits made in order */
-  m = cmarkup_page_as(buf, size - at, 0, NULL, NULL, &st);
-  cmarkup_free(m);
-  cmarkup_state_clear(&st);
+  markup = cmarkup_page_as(buf, size - at, 0, NULL, NULL, &state);
+  cmarkup_free(markup);
+  cmarkup_state_clear(&state);
   free(buf);
+
   return 0;
 }

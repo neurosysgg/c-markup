@@ -31,5 +31,10 @@ sessions). local-llm uses it for its web tool's page text
   `-I`, and c-serve's `kit/markup.h` exists: flat names would collide).
 - **Style**: ctui's (its CLAUDE.md): C11, `.clang-format` (`make format`),
   comments that say why, tests through `tests/test.h`.
+- **Parameters and locals say what they hold** (`layout`, `nlines`,
+  `out_len`). The same thing has the same name everywhere: `markup`, `dom`,
+  `elem`, `node`, `style`, `sheet`, `lex`, `token`, `lines`, `html`. The
+  colour formulas keep CSS's letters; those and the other short names are
+  explained in `NAMES.md`: a new one goes there too, in plain words.
 - **Commit when asked**; ctui-wm pins a commit, so a change here is
   followed by a bump there (`git -C c-markup pull`, its `make check`).

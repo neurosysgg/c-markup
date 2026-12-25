@@ -51,20 +51,20 @@ typedef struct {
   size_t room_cap;
 } MU_HTML;
 
-/* s[0..n) as text of the open leaf (one made where there's none), in the
+/* text[0..len) as text of the open leaf (one made where there's none), in the
  * styles open */
-void cmarkup_html_add(MU_HTML *h, const char *s, size_t n);
+void cmarkup_html_add(MU_HTML *html, const char *text, size_t len);
 /* text between tags: entities decoded, white space collapsed (kept in a
  * <pre>) */
-void cmarkup_html_text(MU_HTML *h, const char *s, size_t n);
-/* s as its own words: a control's or a placeholder's, in role */
-void cmarkup_html_word(MU_HTML *h, const char *s, size_t n, int role);
+void cmarkup_html_text(MU_HTML *html, const char *text, size_t len);
+/* text as its own words: a control's or a placeholder's, in role */
+void cmarkup_html_word(MU_HTML *html, const char *text, size_t len, int role);
 /* the spans added from now on are part of a new form control
  * (CMARKUP_CTL_* bits), or of none (0) */
-void cmarkup_html_ctl(MU_HTML *h, int ctl);
+void cmarkup_html_ctl(MU_HTML *html, int ctl);
 /* an element drawn as a whole, its children not walked (a form control,
- * a video, an svg's title): 1 if e is one */
-int cmarkup_html_replaced(MU_HTML *h, const CMARKUP_DOM *d, int e);
+ * a video, an svg's title): 1 if elem is one */
+int cmarkup_html_replaced(MU_HTML *html, const CMARKUP_DOM *dom, int elem);
 
 /* what an element's computed style does to the walk */
 enum {
@@ -93,29 +93,33 @@ enum {
 extern const char *const cmarkup_html_skipped[];
 extern const char *const cmarkup_html_blocks[];
 int cmarkup_html_in_list(const char *name, const char *const *list);
-void cmarkup_html_leaf_close(MU_HTML *h);
-MU_NODE *cmarkup_html_leaf_open(MU_HTML *h, int type, int level);
-void cmarkup_html_pop_to(MU_HTML *h, MU_NODE *n);
-MU_NODE *cmarkup_html_push(MU_HTML *h, int type);
-void cmarkup_html_tag(MU_HTML *h, const MU_TAG *t);
+void cmarkup_html_leaf_close(MU_HTML *html);
+MU_NODE *cmarkup_html_leaf_open(MU_HTML *html, int type, int level);
+void cmarkup_html_pop_to(MU_HTML *html, MU_NODE *node);
+MU_NODE *cmarkup_html_push(MU_HTML *html, int type);
+void cmarkup_html_tag(MU_HTML *html, const MU_TAG *tag);
 
 /* html_box.c */
-int cmarkup_html_box_kind(const MU_HTML *h, const CMARKUP_DOM *d, int e,
+int cmarkup_html_box_kind(const MU_HTML *html, const CMARKUP_DOM *dom, int elem,
                           int mode);
-void cmarkup_html_box_push(MU_HTML *h, const CMARKUP_DOM *d, int e);
-void cmarkup_html_box_on(MU_HTML *h, const CMARKUP_DOM *d, int e, MU_NODE *n);
-void cmarkup_html_box_pop(MU_HTML *h, int e);
-void cmarkup_html_spacer(MU_HTML *h, const CMARKUP_CSS_BOX *b, int side);
-int cmarkup_html_inline_chip(const MU_HTML *h, const CMARKUP_DOM *d, int e);
-void cmarkup_html_chip_edge(MU_HTML *h, int right);
-void cmarkup_html_generated(MU_HTML *h, uint32_t off);
-int cmarkup_html_button_kind(const CMARKUP_DOM *d, int e);
-int cmarkup_html_alert_of(const CMARKUP_DOM *d, int e);
-int cmarkup_html_hr_styled(const MU_HTML *h, const CMARKUP_DOM *d, int e);
-int cmarkup_html_cell_valign(const MU_HTML *h, const CMARKUP_DOM *d, int e);
-int cmarkup_html_spaced(const MU_HTML *h, const CMARKUP_DOM *d, int e,
+void cmarkup_html_box_push(MU_HTML *html, const CMARKUP_DOM *dom, int elem);
+void cmarkup_html_box_on(MU_HTML *html, const CMARKUP_DOM *dom, int elem,
+                         MU_NODE *node);
+void cmarkup_html_box_pop(MU_HTML *html, int elem);
+void cmarkup_html_spacer(MU_HTML *html, const CMARKUP_CSS_BOX *box, int side);
+int cmarkup_html_inline_chip(const MU_HTML *html, const CMARKUP_DOM *dom,
+                             int elem);
+void cmarkup_html_chip_edge(MU_HTML *html, int right);
+void cmarkup_html_generated(MU_HTML *html, uint32_t off);
+int cmarkup_html_button_kind(const CMARKUP_DOM *dom, int elem);
+int cmarkup_html_alert_of(const CMARKUP_DOM *dom, int elem);
+int cmarkup_html_hr_styled(const MU_HTML *html, const CMARKUP_DOM *dom,
+                           int elem);
+int cmarkup_html_cell_valign(const MU_HTML *html, const CMARKUP_DOM *dom,
+                             int elem);
+int cmarkup_html_spaced(const MU_HTML *html, const CMARKUP_DOM *dom, int elem,
                         int mode);
-int cmarkup_html_vspace(const MU_HTML *h, const CMARKUP_DOM *d, int e,
+int cmarkup_html_vspace(const MU_HTML *html, const CMARKUP_DOM *dom, int elem,
                         int side);
 
 /* html.c */

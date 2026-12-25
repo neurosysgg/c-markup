@@ -120,7 +120,7 @@ typedef struct {
   uint8_t hue;         /* CMARKUP_CSS_HUE_* (html.c's) */
   uint8_t ctl, ctl_id; /* a form control's (CMARKUP_RUN's) */
   uint8_t bg;          /* CMARKUP_RUN's */
-  int16_t img;         /* the picture it stands for (its alt text: m's
+  int16_t img;         /* the picture it stands for (its alt text: the markup's
                         * images), -1 none */
 } MU_SPAN;
 
@@ -190,58 +190,60 @@ struct CMARKUP_MARKUP {
 
 /* --- markup.c --- */
 
-/* a picture (<img>) with src (n bytes, as written): its index, -1
+/* a picture (<img>) with src (len bytes, as written): its index, -1
  * without memory */
-int cmarkup_image(CMARKUP_MARKUP *m, const char *src, size_t n);
+int cmarkup_image(CMARKUP_MARKUP *markup, const char *src, size_t len);
 
 CMARKUP_MARKUP *cmarkup_new(void);
 /* a new last child of parent (NULL: a root); NULL without memory */
 MU_NODE *cmarkup_node(MU_NODE *parent, int type);
-void cmarkup_node_free(MU_NODE *n);
-int cmarkup_depth(const MU_NODE *n);
+void cmarkup_node_free(MU_NODE *node);
+int cmarkup_depth(const MU_NODE *node);
 
 /* a leaf starts taking spans: their first index */
-int cmarkup_leaf(CMARKUP_MARKUP *m);
-/* s[0..n) as a span (joined to the leaf's last one when its style
+int cmarkup_leaf(CMARKUP_MARKUP *markup);
+/* text[0..len) as a span (joined to the leaf's last one when its style
  * matches) */
-void cmarkup_span(CMARKUP_MARKUP *m, const char *s, size_t n, int role,
-                  int attr, int link);
+void cmarkup_span(CMARKUP_MARKUP *markup, const char *text, size_t len,
+                  int role, int attr, int link);
 /* the same in a CSS colour's hue (CMARKUP_CSS_HUE_*) */
-void cmarkup_span_hue(CMARKUP_MARKUP *m, const char *s, size_t n, int role,
-                      int attr, int link, int hue);
-void cmarkup_break(CMARKUP_MARKUP *m);
-/* a link's index (URL s[0..n)), -1 without memory or past INT16_MAX */
-int cmarkup_link(CMARKUP_MARKUP *m, const char *s, size_t n);
-/* an <img>'s width= / height= (s[0..n), quotes allowed): its pixels, or
+void cmarkup_span_hue(CMARKUP_MARKUP *markup, const char *text, size_t len,
+                      int role, int attr, int link, int hue);
+void cmarkup_break(CMARKUP_MARKUP *markup);
+/* a link's index (URL text[0..len)), -1 without memory or past INT16_MAX */
+int cmarkup_link(CMARKUP_MARKUP *markup, const char *text, size_t len);
+/* an <img>'s width= / height= (text[0..len), quotes allowed): its pixels, or
  * a percentage (*pct set, at most 100); 0 when it isn't a number */
-int cmarkup_px_attr(const char *s, size_t n, int *pct);
-/* link's title (title= s[0..n), entities decoded, blanks folded; the first
+int cmarkup_px_attr(const char *text, size_t len, int *pct);
+/* link's title (title= text[0..len), entities decoded, blanks folded; the first
  * said stays, an empty one is none) */
-void cmarkup_link_title(CMARKUP_MARKUP *m, int link, const char *s, size_t n);
-/* link's target= (s[0..n), entities decoded; empty: none) */
-void cmarkup_link_target(CMARKUP_MARKUP *m, int link, const char *s, size_t n);
+void cmarkup_link_title(CMARKUP_MARKUP *markup, int link, const char *text,
+                        size_t len);
+/* link's target= (text[0..len), entities decoded; empty: none) */
+void cmarkup_link_target(CMARKUP_MARKUP *markup, int link, const char *text,
+                         size_t len);
 
-/* an anchor (id s[0..n), entities decoded) before the next span; a
+/* an anchor (id text[0..len), entities decoded) before the next span; a
  * repeated id keeps its first place */
-void cmarkup_anchor(CMARKUP_MARKUP *m, const char *s, size_t n);
-/* a heading's GitHub slug (spans sp.. to the last) as an anchor: lower
+void cmarkup_anchor(CMARKUP_MARKUP *markup, const char *text, size_t len);
+/* a heading's GitHub slug (spans first_span.. to the last) as an anchor: lower
  * case, spaces to '-', punctuation dropped, "-1", "-2" after repeats */
-void cmarkup_slug(CMARKUP_MARKUP *m, int sp);
+void cmarkup_slug(CMARKUP_MARKUP *markup, int first_span);
 
-/* an HTML tag (or comment, doctype, ...) at s */
+/* an HTML tag (or comment, doctype, ...) at the start of a text */
 typedef struct {
   char name[12]; /* lower case; "" for a comment/doctype/unknown */
   int close;     /* </x> */
   int self;      /* <x/> */
-  /* attribute values, in s (still with their entities) */
+  /* attribute values, in the text (still with their entities) */
   const char *href, *src, *alt, *align, *id, *nm, *role, *cls, *equiv, *content,
       *width, *height, *title, *direction, *behavior, *target;
   size_t href_len, src_len, alt_len, align_len, id_len, nm_len, role_len,
       cls_len, equiv_len, content_len, width_len, height_len, title_len,
       direction_len, behavior_len, target_len;
 } MU_TAG;
-/* its length, 0 if s doesn't start one */
-size_t cmarkup_tag(const char *s, size_t n, MU_TAG *t);
+/* its length, 0 if text doesn't start one */
+size_t cmarkup_tag(const char *text, size_t len, MU_TAG *tag);
 
 /* what an inline tag does to text: CTUI_ATTR_* bits, *role set to CODE
  * for code/kbd/tt/samp; 0 and role untouched for anything else */
@@ -251,40 +253,42 @@ int cmarkup_tag_style(const char *name, int *role);
 
 /* a link (URL "") standing for element node, a control (form.c's
  * cmarkup_control()): its index, -1 without memory */
-int cmarkup_control_link(CMARKUP_MARKUP *m, int node);
+int cmarkup_control_link(CMARKUP_MARKUP *markup, int node);
 /* select sel's options that can be chosen (not disabled), in order, into
- * opts: how many (at most cap) */
-int cmarkup_select_options(const CMARKUP_DOM *d, int sel, int *opts, int cap);
-/* state's edits made to d (those out of its range left out) */
-void cmarkup_state_apply(CMARKUP_DOM *d, const CMARKUP_STATE *state);
-/* node's attribute name as state has it now: its latest edit, else d's */
-const char *cmarkup_state_attr(const CMARKUP_DOM *d, const CMARKUP_STATE *st,
-                               int node, const char *name);
+ * options: how many (at most cap) */
+int cmarkup_select_options(const CMARKUP_DOM *dom, int sel, int *options,
+                           int cap);
+/* state's edits made to dom (those out of its range left out) */
+void cmarkup_state_apply(CMARKUP_DOM *dom, const CMARKUP_STATE *state);
+/* node's attribute name as state has it now: its latest edit, else dom's */
+const char *cmarkup_state_attr(const CMARKUP_DOM *dom,
+                               const CMARKUP_STATE *state, int node,
+                               const char *name);
 
 /* --- hit.c --- */
 
-/* m's span_el made from its dom_span (after the walk) */
-void cmarkup_hit_index(CMARKUP_MARKUP *m);
+/* markup's span_el made from its dom_span (after the walk) */
+void cmarkup_hit_index(CMARKUP_MARKUP *markup);
 
 /* --- widgets.c: sites' collapsibles and tab views (web v2's k1, k2) --- */
-/* e is a site widget's activator (a link its script takes): its row + 1,
+/* elem is a site widget's activator (a link its script takes): its row + 1,
  * 0 not one */
-int cmarkup_widget(const CMARKUP_DOM *d, int e);
-/* e a part of a widget (a collapsible's halves, a tab bar, a tab's panel:
+int cmarkup_widget(const CMARKUP_DOM *dom, int elem);
+/* elem a part of a widget (a collapsible's halves, a tab bar, a tab's panel:
  * hidden or shown by the widget, not chrome): the widget's element, -1
  * not one */
-int cmarkup_widget_part(const CMARKUP_DOM *d, int e);
-/* the outermost widget e is (in), -1 none */
-int cmarkup_widget_around(const CMARKUP_DOM *d, int e);
-/* activator e followed: the widget's change made in st (CHANGED), or
+int cmarkup_widget_part(const CMARKUP_DOM *dom, int elem);
+/* the outermost widget elem is (in), -1 none */
+int cmarkup_widget_around(const CMARKUP_DOM *dom, int elem);
+/* activator elem followed: the widget's change made in state (CHANGED), or
  * NONE */
-int cmarkup_widget_do(const CMARKUP_DOM *d, CMARKUP_STATE *st, int e);
+int cmarkup_widget_do(const CMARKUP_DOM *dom, CMARKUP_STATE *state, int elem);
 
-/* --- md_inline.c: s[0..n) (a paragraph, heading or cell) as spans --- */
-void cmarkup_md_inline(CMARKUP_MARKUP *m, const char *s, size_t n, int role,
-                       int attr);
+/* --- md_inline.c: src[0..src_len) (a paragraph's, a cell's) as spans --- */
+void cmarkup_md_inline(CMARKUP_MARKUP *markup, const char *src, size_t src_len,
+                       int role, int attr);
 
-/* --- html.c: s[0..n) as blocks under parent --- */
+/* --- html.c: text[0..len) as blocks under parent --- */
 /* markup_html() with the sheets the page links to (NULL: none) */
 CMARKUP_MARKUP *cmarkup_html_linked(const char *text, size_t len,
                                     const CMARKUP_CSS_LINKED *linked);
@@ -292,10 +296,11 @@ CMARKUP_MARKUP *cmarkup_html_linked(const char *text, size_t len,
 CMARKUP_MARKUP *cmarkup_html_state(const char *text, size_t len,
                                    const CMARKUP_CSS_LINKED *linked,
                                    const CMARKUP_STATE *state);
-void cmarkup_html_into(CMARKUP_MARKUP *m, MU_NODE *parent, const char *s,
-                       size_t n);
+void cmarkup_html_into(CMARKUP_MARKUP *markup, MU_NODE *parent,
+                       const char *text, size_t len);
 
 /* --- md.c: link reference definitions --- */
-const char *cmarkup_ref(const CMARKUP_MARKUP *m, const char *s, size_t n);
+const char *cmarkup_ref(const CMARKUP_MARKUP *markup, const char *text,
+                        size_t len);
 
 #endif

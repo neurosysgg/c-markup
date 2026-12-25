@@ -10,52 +10,65 @@
 
 #include "core/cell.h"
 
-static void check(const CMARKUP_LINES *l) {
+static void check(const CMARKUP_LINES *lines) {
   size_t next = 0;
-  for (int i = 0; i < l->nlines; i++) {
-    FUZZ_CHECK(l->lines[i].run == next, "line %d's runs don't follow on", i);
-    next += l->lines[i].nrun;
+  for (int i = 0; i < lines->nlines; i++) {
+    FUZZ_CHECK(lines->lines[i].run == next, "line %d's runs don't follow on",
+               i);
+    next += lines->lines[i].nrun;
   }
-  FUZZ_CHECK(next == l->nruns, "runs outside the lines");
-  for (size_t r = 0; r < l->nruns; r++) {
-    FUZZ_CHECK(l->runs[r].hue <= CMARKUP_CSS_HUE_MAGENTA &&
-                   l->runs[r].role == CMARKUP_TEXT && l->runs[r].link >= -1 &&
-                   l->runs[r].link < l->nlinks &&
-                   (l->runs[r].link < 0) ==
-                       !(l->runs[r].attr & CTUI_ATTR_UNDERLINE) &&
-                   (size_t)l->runs[r].off + l->runs[r].len <= strlen(l->text),
-               "run %zu: hue %d, role %d", r, l->runs[r].hue, l->runs[r].role);
+
+  FUZZ_CHECK(next == lines->nruns, "runs outside the lines");
+  for (size_t r = 0; r < lines->nruns; r++) {
+    FUZZ_CHECK(
+        lines->runs[r].hue <= CMARKUP_CSS_HUE_MAGENTA &&
+            lines->runs[r].role == CMARKUP_TEXT && lines->runs[r].link >= -1 &&
+            lines->runs[r].link < lines->nlinks &&
+            (lines->runs[r].link < 0) ==
+                !(lines->runs[r].attr & CTUI_ATTR_UNDERLINE) &&
+            (size_t)lines->runs[r].off + lines->runs[r].len <=
+                strlen(lines->text),
+        "run %zu: hue %d, role %d", r, lines->runs[r].hue, lines->runs[r].role);
   }
-  for (int i = 0; i < l->nlinks; i++) {
-    FUZZ_CHECK(l->link_line[i] >= -1 && l->link_line[i] < l->nlines &&
-                   l->links[i] && l->links[i][0],
-               "link %d: line %d", i, l->link_line[i]);
+
+  for (int i = 0; i < lines->nlinks; i++) {
+    FUZZ_CHECK(lines->link_line[i] >= -1 &&
+                   lines->link_line[i] < lines->nlines && lines->links[i] &&
+                   lines->links[i][0],
+               "link %d: line %d", i, lines->link_line[i]);
   }
-  FUZZ_CHECK(l->nframes == 0, "a source has no frames (%d)", l->nframes);
+
+  FUZZ_CHECK(lines->nframes == 0, "a source has no frames (%d)",
+             lines->nframes);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   if (size == 0) {
     return 0;
   }
+
   int lang = data[0] & 3;
   lang = lang == 3 ? CMARKUP_SOURCE_HTML : lang;
   int width = (data[0] >> 2) % 64 + 1;
   /* its own allocation, so reading past it is caught */
   char *buf = malloc(size);
   memcpy(buf, data + 1, size - 1);
-  CMARKUP_MARKUP *m = cmarkup_source(buf, size - 1, lang);
-  if (m) {
-    CMARKUP_LINES l = {0};
-    if (cmarkup_layout(m, width, &l) == 0) {
-      check(&l);
+  CMARKUP_MARKUP *markup = cmarkup_source(buf, size - 1, lang);
+
+  if (markup) {
+    CMARKUP_LINES lines = {0};
+    if (cmarkup_layout(markup, width, &lines) == 0) {
+      check(&lines);
     }
-    if (cmarkup_layout_as(m, width, CMARKUP_LAYOUT_FRAMES, &l) == 0) {
-      check(&l);
+
+    if (cmarkup_layout_as(markup, width, CMARKUP_LAYOUT_FRAMES, &lines) == 0) {
+      check(&lines);
     }
-    cmarkup_lines_free(&l);
-    cmarkup_free(m);
+
+    cmarkup_lines_free(&lines);
+    cmarkup_free(markup);
   }
+
   free(buf);
   return 0;
 }

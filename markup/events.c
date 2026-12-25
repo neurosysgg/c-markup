@@ -22,91 +22,104 @@ struct CMARKUP_DOM_EARS {
 /* deeper than this, an event stops going up (a tree is no deeper) */
 #define EV_MAX_PATH 300
 
-static int same(const EAR *x, CMARKUP_DOM_REF at, const char *type,
+static int same(const EAR *ear, CMARKUP_DOM_REF at, const char *type,
                 CMARKUP_DOM_LISTENER fn, void *ctx) {
-  return !x->dead && x->at.node == at.node && x->at.gen == at.gen &&
-         x->fn == fn && x->ctx == ctx && !strcmp(x->type, type);
+  return !ear->dead && ear->at.node == at.node && ear->at.gen == at.gen &&
+         ear->fn == fn && ear->ctx == ctx && !strcmp(ear->type, type);
 }
 
-int cmarkup_dom_listen(CMARKUP_DOM *d, int node, const char *type,
+int cmarkup_dom_listen(CMARKUP_DOM *dom, int node, const char *type,
                        CMARKUP_DOM_LISTENER fn, void *ctx) {
-  CMARKUP_DOM_REF at = cmarkup_dom_ref(d, node);
+  CMARKUP_DOM_REF at = cmarkup_dom_ref(dom, node);
   if (!fn || !type || !*type || strlen(type) >= sizeof((EAR){0}).type ||
-      cmarkup_dom_deref(d, at) != node) {
+      cmarkup_dom_deref(dom, at) != node) {
     return -1;
   }
-  if (!d->ears && !(d->ears = calloc(1, sizeof *d->ears))) {
+
+  if (!dom->ears && !(dom->ears = calloc(1, sizeof *dom->ears))) {
     return -1;
   }
-  struct CMARKUP_DOM_EARS *s = d->ears;
-  for (int i = 0; i < s->n; i++) {
-    if (same(&s->e[i], at, type, fn, ctx)) {
+
+  struct CMARKUP_DOM_EARS *ears = dom->ears;
+  for (int i = 0; i < ears->n; i++) {
+    if (same(&ears->e[i], at, type, fn, ctx)) {
       return 0;
     }
   }
-  if (s->n == s->cap) {
-    int cap = s->cap ? s->cap * 2 : 8;
-    EAR *e = realloc(s->e, sizeof *e * (size_t)cap);
-    if (!e) {
+
+  if (ears->n == ears->cap) {
+    int cap = ears->cap ? ears->cap * 2 : 8;
+    EAR *grown = realloc(ears->e, sizeof *grown * (size_t)cap);
+
+    if (!grown) {
       return -1;
     }
-    s->e = e;
-    s->cap = cap;
+
+    ears->e = grown;
+    ears->cap = cap;
   }
-  EAR *x = &s->e[s->n++];
-  *x = (EAR){.at = at, .fn = fn, .ctx = ctx};
-  strcpy(x->type, type);
+
+  EAR *ear = &ears->e[ears->n++];
+  *ear = (EAR){.at = at, .fn = fn, .ctx = ctx};
+  strcpy(ear->type, type);
+
   return 0;
 }
 
 /* the dead ones (and those on removed nodes) dropped, when nothing goes
  * up the tree */
-static void sweep(CMARKUP_DOM *d) {
-  struct CMARKUP_DOM_EARS *s = d->ears;
-  if (!s || s->busy) {
+static void sweep(CMARKUP_DOM *dom) {
+  struct CMARKUP_DOM_EARS *ears = dom->ears;
+  if (!ears || ears->busy) {
     return;
   }
-  int k = 0;
-  for (int i = 0; i < s->n; i++) {
-    if (!s->e[i].dead && cmarkup_dom_deref(d, s->e[i].at) >= 0) {
-      s->e[k++] = s->e[i];
+
+  int kept = 0;
+  for (int i = 0; i < ears->n; i++) {
+    if (!ears->e[i].dead && cmarkup_dom_deref(dom, ears->e[i].at) >= 0) {
+      ears->e[kept++] = ears->e[i];
     }
   }
-  s->n = k;
+
+  ears->n = kept;
 }
 
-void cmarkup_dom_unlisten(CMARKUP_DOM *d, int node, const char *type,
+void cmarkup_dom_unlisten(CMARKUP_DOM *dom, int node, const char *type,
                           CMARKUP_DOM_LISTENER fn, void *ctx) {
-  struct CMARKUP_DOM_EARS *s = d->ears;
-  CMARKUP_DOM_REF at = cmarkup_dom_ref(d, node);
-  for (int i = 0; s && i < s->n; i++) {
-    if (same(&s->e[i], at, type, fn, ctx)) {
-      s->e[i].dead = 1;
+  struct CMARKUP_DOM_EARS *ears = dom->ears;
+  CMARKUP_DOM_REF at = cmarkup_dom_ref(dom, node);
+
+  for (int i = 0; ears && i < ears->n; i++) {
+    if (same(&ears->e[i], at, type, fn, ctx)) {
+      ears->e[i].dead = 1;
     }
   }
-  sweep(d);
+
+  sweep(dom);
 }
 
-int cmarkup_dom_heard_at(const CMARKUP_DOM *d, int node, const char *type) {
-  const struct CMARKUP_DOM_EARS *s = d->ears;
-  for (int i = 0; s && i < s->n; i++) {
-    if (!s->e[i].dead && s->e[i].at.node == node &&
-        !strcmp(s->e[i].type, type) &&
-        cmarkup_dom_deref(d, s->e[i].at) == node) {
+int cmarkup_dom_heard_at(const CMARKUP_DOM *dom, int node, const char *type) {
+  const struct CMARKUP_DOM_EARS *ears = dom->ears;
+  for (int i = 0; ears && i < ears->n; i++) {
+    if (!ears->e[i].dead && ears->e[i].at.node == node &&
+        !strcmp(ears->e[i].type, type) &&
+        cmarkup_dom_deref(dom, ears->e[i].at) == node) {
       return 1;
     }
   }
+
   return 0;
 }
 
-int cmarkup_dom_heard(const CMARKUP_DOM *d, const char *type) {
-  const struct CMARKUP_DOM_EARS *s = d->ears;
-  for (int i = 0; s && i < s->n; i++) {
-    if (!s->e[i].dead && !strcmp(s->e[i].type, type) &&
-        cmarkup_dom_deref(d, s->e[i].at) >= 0) {
+int cmarkup_dom_heard(const CMARKUP_DOM *dom, const char *type) {
+  const struct CMARKUP_DOM_EARS *ears = dom->ears;
+  for (int i = 0; ears && i < ears->n; i++) {
+    if (!ears->e[i].dead && !strcmp(ears->e[i].type, type) &&
+        cmarkup_dom_deref(dom, ears->e[i].at) >= 0) {
       return 1;
     }
   }
+
   return 0;
 }
 
@@ -121,51 +134,58 @@ static int flat(const char *type) {
       return 1;
     }
   }
+
   return 0;
 }
 
-int cmarkup_dom_dispatch(CMARKUP_DOM *d, CMARKUP_DOM_EVENT *ev) {
-  struct CMARKUP_DOM_EARS *s = d->ears;
-  if (!s || ev->target < 0 || ev->target >= d->nnodes ||
-      d->nodes[ev->target].type == CMARKUP_DOM_FREE) {
-    return !ev->cancel;
+int cmarkup_dom_dispatch(CMARKUP_DOM *dom, CMARKUP_DOM_EVENT *event) {
+  struct CMARKUP_DOM_EARS *ears = dom->ears;
+  if (!ears || event->target < 0 || event->target >= dom->nnodes ||
+      dom->nodes[event->target].type == CMARKUP_DOM_FREE) {
+    return !event->cancel;
   }
+
   static unsigned serial; /* the process's events (frames' documents too) */
-  ev->serial = ++serial ? serial : ++serial;
+  event->serial = ++serial ? serial : ++serial;
   /* the way up, taken before anyone hears it */
   CMARKUP_DOM_REF path[EV_MAX_PATH];
-  int np = 0;
-  int up = !flat(ev->type);
-  for (int n = ev->target; n >= 0 && np < EV_MAX_PATH;
-       n = up ? d->nodes[n].parent : -1) {
-    path[np++] = cmarkup_dom_ref(d, n);
+  int path_len = 0;
+  int bubbles = !flat(event->type);
+
+  for (int at = event->target; at >= 0 && path_len < EV_MAX_PATH;
+       at = bubbles ? dom->nodes[at].parent : -1) {
+    path[path_len++] = cmarkup_dom_ref(dom, at);
   }
-  s->busy++;
-  for (int k = 0; k < np && !ev->stop; k++) {
-    int node = cmarkup_dom_deref(d, path[k]);
+
+  ears->busy++;
+  for (int k = 0; k < path_len && !event->stop; k++) {
+    int node = cmarkup_dom_deref(dom, path[k]);
     if (node < 0) {
       continue;
     }
-    ev->node = node;
+
+    event->node = node;
     /* those listening when it got here (one added now hears the next) */
-    int n = s->n;
-    for (int i = 0; i < n; i++) {
-      EAR x = d->ears->e[i];
-      if (!x.dead && x.at.node == node && x.at.gen == path[k].gen &&
-          !strcmp(x.type, ev->type)) {
-        x.fn(x.ctx, d, ev);
+    int listening = ears->n;
+
+    for (int i = 0; i < listening; i++) {
+      EAR ear = dom->ears->e[i];
+      if (!ear.dead && ear.at.node == node && ear.at.gen == path[k].gen &&
+          !strcmp(ear.type, event->type)) {
+        ear.fn(ear.ctx, dom, event);
       }
     }
   }
-  s->busy--;
-  sweep(d);
-  return !ev->cancel;
+
+  ears->busy--;
+  sweep(dom);
+  return !event->cancel;
 }
 
-void cmarkup_dom_ears_free(CMARKUP_DOM *d) {
-  if (d->ears) {
-    free(d->ears->e);
-    free(d->ears);
-    d->ears = NULL;
+void cmarkup_dom_ears_free(CMARKUP_DOM *dom) {
+  if (dom->ears) {
+    free(dom->ears->e);
+    free(dom->ears);
+    dom->ears = NULL;
   }
 }

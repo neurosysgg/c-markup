@@ -53,15 +53,15 @@ typedef struct {
   size_t n, at;
 } CSS_LEX;
 
-/* the next token from lx (comments skipped): its type */
-int cmarkup_css_lex(CSS_LEX *lx, CSS_TOK *t);
-/* the next token's type without taking it (t filled anyway) */
-int cmarkup_css_peek(CSS_LEX *lx, CSS_TOK *t);
+/* the next token from lex (comments skipped): its type */
+int cmarkup_css_lex(CSS_LEX *lex, CSS_TOK *token);
+/* the next token's type without taking it (token filled anyway) */
+int cmarkup_css_peek(CSS_LEX *lex, CSS_TOK *token);
 /* white space taken */
-void cmarkup_css_skip_ws(CSS_LEX *lx);
+void cmarkup_css_skip_ws(CSS_LEX *lex);
 /* after an opening '(' / '[' / '{' (or a function's): everything up to
  * and with its closing one taken, nested blocks and all */
-void cmarkup_css_skip_block(CSS_LEX *lx, int close);
+void cmarkup_css_skip_block(CSS_LEX *lex, int close);
 
 /* --- select.c: a compiled selector list --- */
 
@@ -118,33 +118,33 @@ struct CMARKUP_CSS_SEL {
 };
 
 /* one complex selector of a list, matched on node: 1 if it does */
-int cmarkup_css_complex_match(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
-                              int node);
+int cmarkup_css_complex_match(const SEL_COMPLEX *complex,
+                              const CMARKUP_DOM *dom, int node);
 /* the same with :hover / :focus / :focus-within matching everything
  * (otherwise never) */
-int cmarkup_css_complex_match_hover(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
-                                    int node);
+int cmarkup_css_complex_match_hover(const SEL_COMPLEX *complex,
+                                    const CMARKUP_DOM *dom, int node);
 /* the same with them matching nowhere (the DOM's hover and focus left
  * out) */
-int cmarkup_css_complex_match_still(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
-                                    int node);
-/* x needs one of them somewhere (in :is(), :not(), ... too) */
-int cmarkup_css_complex_hover(const SEL_COMPLEX *x);
-/* which of x's compounds with :hover (CMARKUP_CSS_LIVE_HOVER) or :focus /
+int cmarkup_css_complex_match_still(const SEL_COMPLEX *complex,
+                                    const CMARKUP_DOM *dom, int node);
+/* complex needs one of them somewhere (in :is(), :not(), ... too) */
+int cmarkup_css_complex_hover(const SEL_COMPLEX *complex);
+/* which of complex's compounds with :hover (CMARKUP_CSS_LIVE_HOVER) or :focus /
  * :focus-within (_FOCUS) node matches (inside :is(), :has(), ... too;
  * the simple selectors needing them left out): the elements whose hover
- * or focus coming or going can change what x matches (css.h's live) */
-int cmarkup_css_complex_live(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
+ * or focus coming or going can change what it matches (css.h's live) */
+int cmarkup_css_complex_live(const SEL_COMPLEX *complex, const CMARKUP_DOM *dom,
                              int node);
-/* x needs :target or :target-within somewhere */
-int cmarkup_css_complex_target(const SEL_COMPLEX *x);
-/* x written out as a selector ("ul.nav > li:nth-child(2n+1)"), appended
- * to b */
-void cmarkup_css_complex_text(const SEL_COMPLEX *x, CTUI_BUF *b);
-/* a selector list parsed from lx up to (not with) a token of type stop
+/* complex needs :target or :target-within somewhere */
+int cmarkup_css_complex_target(const SEL_COMPLEX *complex);
+/* complex written out as a selector ("ul.nav > li:nth-child(2n+1)"), appended
+ * to buf */
+void cmarkup_css_complex_text(const SEL_COMPLEX *complex, CTUI_BUF *buf);
+/* a selector list parsed from lex up to (not with) a token of type stop
  * (CSS_EOF, CSS_LBRACE, CSS_RPAREN); relative: :has()'s, each may start
  * with a combinator. NULL with err filled on a mistake */
-CMARKUP_CSS_SEL *cmarkup_css_sel_read(CSS_LEX *lx, int stop, int relative,
+CMARKUP_CSS_SEL *cmarkup_css_sel_read(CSS_LEX *lex, int stop, int relative,
                                       int depth, char *err, size_t cap);
 
 /* --- css.c: stylesheets --- */
@@ -288,17 +288,17 @@ struct CMARKUP_CSS_SHEET {
 /* a property's name ("text-decoration"), "?" for none */
 const char *cmarkup_css_prop_name(int prop);
 
-/* a declaration list (a block's inside, a style attribute) into sh's
- * decls: the first one's index (their count in *n) */
-uint32_t cmarkup_css_decls(CMARKUP_CSS_SHEET *sh, const char *s, size_t len,
-                           uint32_t *n);
+/* a declaration list (a block's inside, a style attribute) into sheet's
+ * decls: the first one's index (their count in *count) */
+uint32_t cmarkup_css_decls(CMARKUP_CSS_SHEET *sheet, const char *text,
+                           size_t len, uint32_t *count);
 
 /* --- box.c: the box's values --- */
 
 /* a length token in px against the font size (em) and the viewport: 1 if
  * it's one we read */
-int cmarkup_css_length(const CSS_TOK *t, float font, const CMARKUP_CSS_MEDIA *m,
-                       float *out);
+int cmarkup_css_length(const CSS_TOK *token, float font,
+                       const CMARKUP_CSS_MEDIA *media, float *out);
 
 /* a calc()'s value: a length, px plus pct percent of what the property's
  * percentages are of; or a plain number (num, in px) */
@@ -307,32 +307,33 @@ typedef struct {
   int num;
 } CSS_CALC;
 
-/* calc() / min() / max() / clamp() named name, lx just past its '(': 1
+/* calc() / min() / max() / clamp() named name, lex just past its '(': 1
  * with *out, its ')' taken (a percentage in min() / max() is compared as
  * one of the viewport's width); 0 for any other name or what isn't read */
-int cmarkup_css_calc(CSS_LEX *lx, const char *name, float font,
-                     const CMARKUP_CSS_MEDIA *m, CSS_CALC *out);
+int cmarkup_css_calc(CSS_LEX *lex, const char *name, float font,
+                     const CMARKUP_CSS_MEDIA *media, CSS_CALC *out);
 /* a value's first word as a length in px, a calc() of px only too: 1 if
  * read */
-int cmarkup_css_length_of(const char *s, float font, const CMARKUP_CSS_MEDIA *m,
-                          float *out);
-/* the box from the words its properties won (v: P_COUNT values, NULL
+int cmarkup_css_length_of(const char *text, float font,
+                          const CMARKUP_CSS_MEDIA *media, float *out);
+/* the box from the words its properties won (values: P_COUNT values, NULL
  * unset; var() already substituted), font: the element's font size */
-void cmarkup_css_box(const char *const *v, float font,
-                     const CMARKUP_CSS_MEDIA *m, CMARKUP_CSS_BOX *b);
-/* a grid container's columns from the same words: 1 with g filled
+void cmarkup_css_box(const char *const *values, float font,
+                     const CMARKUP_CSS_MEDIA *media, CMARKUP_CSS_BOX *box);
+/* a grid container's columns from the same words: 1 with grid filled
  * (display grid or inline-grid, its columns said, more than one or an
  * auto-fill / auto-fit repeat), else 0 */
-int cmarkup_css_grid(const char *const *v, float font,
-                     const CMARKUP_CSS_MEDIA *m, CMARKUP_CSS_GRID *g);
+int cmarkup_css_grid(const char *const *values, float font,
+                     const CMARKUP_CSS_MEDIA *media, CMARKUP_CSS_GRID *grid);
 /* a grid item's place from the same words (grid-column, -start, -end,
- * grid-area): b's col_start, col_end, col_span, col_name */
-void cmarkup_css_grid_item(const char *const *v, CMARKUP_CSS_BOX *b);
+ * grid-area): box's col_start, col_end, col_span, col_name */
+void cmarkup_css_grid_item(const char *const *values, CMARKUP_CSS_BOX *box);
 /* rows of inline boxes (inline-block, ...) that hold blocks or have a
  * width -- cards, a gallery's pictures with their captions -- as a
  * wrapping flex row of their parent's: the row by its text-align, the
  * boxes by their vertical-align, each one a block in it */
-void cmarkup_css_inline_rows(const CMARKUP_DOM *d, CMARKUP_CSS_STYLES *st);
+void cmarkup_css_inline_rows(const CMARKUP_DOM *dom,
+                             CMARKUP_CSS_STYLES *styles);
 
 /* --- content.c: generated content, CSS counters along the cascade's walk
  * --- */
@@ -348,23 +349,25 @@ typedef struct {
   int n, cap;
 } CSS_COUNTERS;
 
-/* element e reached in document order: the counters out of its scope gone */
-void cmarkup_css_counters_enter(CSS_COUNTERS *k, const CMARKUP_DOM *d, int e);
+/* elem reached in document order: the counters out of its scope gone */
+void cmarkup_css_counters_enter(CSS_COUNTERS *counters, const CMARKUP_DOM *dom,
+                                int elem);
 /* counter-reset, -increment, -set's values (NULL: not set) applied, new
  * instances covering scope's subtree */
-void cmarkup_css_counters_apply(CSS_COUNTERS *k, int scope, const char *reset,
-                                const char *incr, const char *set);
+void cmarkup_css_counters_apply(CSS_COUNTERS *counters, int scope,
+                                const char *reset, const char *incr,
+                                const char *set);
 /* counter(name, style) (sep NULL) or counters(name, sep, style) as text,
  * appended to out; style NULL: decimal */
-void cmarkup_css_counter_text(const CSS_COUNTERS *k, const char *name,
+void cmarkup_css_counter_text(const CSS_COUNTERS *counters, const char *name,
                               const char *sep, const char *style,
                               CTUI_BUF *out);
-/* ::before / ::after's content value v as text into out (appended): 1 if
+/* ::before / ::after's content value as text into out (appended): 1 if
  * there is some. node: the element (attr()); quotes: its quotes value,
- * depth: quotes open around it; *opened: 1 if it opens a quote; k: the
+ * depth: quotes open around it; *opened: 1 if it opens a quote; counters: those
  * counters in scope */
-int cmarkup_css_content(const char *v, const CMARKUP_DOM *d, int node,
+int cmarkup_css_content(const char *value, const CMARKUP_DOM *dom, int node,
                         const char *quotes, int depth, int *opened,
-                        const CSS_COUNTERS *k, CTUI_BUF *out);
+                        const CSS_COUNTERS *counters, CTUI_BUF *out);
 
 #endif

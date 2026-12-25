@@ -23,285 +23,354 @@ typedef struct {
   int prev_blank;
 } MD_P;
 
-static MU_NODE *last_open(const MU_NODE *n) {
-  if (n->nkids == 0) {
+static MU_NODE *last_open(const MU_NODE *node) {
+  if (node->nkids == 0) {
     return NULL;
   }
-  MU_NODE *k = n->kids[n->nkids - 1];
-  return k->open ? k : NULL;
+
+  MU_NODE *last = node->kids[node->nkids - 1];
+  return last->open ? last : NULL;
 }
 
-static void add_line(MU_NODE *n, const char *s) {
-  ctui_buf_add(&n->text, s, strlen(s));
-  ctui_buf_add(&n->text, "\n", 1);
+static void add_line(MU_NODE *node, const char *text) {
+  ctui_buf_add(&node->text, text, strlen(text));
+  ctui_buf_add(&node->text, "\n", 1);
 }
 
-static int spaces(const char *s) {
+static int spaces(const char *text) {
   int i = 0;
-  while (s[i] == ' ') {
+  while (text[i] == ' ') {
     i++;
   }
+
   return i;
 }
 
-static int is_blank(const char *s) { return s[spaces(s)] == '\0'; }
+static int is_blank(const char *text) { return text[spaces(text)] == '\0'; }
 
 /* a thematic break: three or more of one of -*_, spaces between */
-static int is_hr(const char *s) {
-  char c = *s;
-  if (c != '-' && c != '*' && c != '_') {
+static int is_hr(const char *text) {
+  char ch = *text;
+  if (ch != '-' && ch != '*' && ch != '_') {
     return 0;
   }
+
   int count = 0;
-  for (; *s; s++) {
-    if (*s == c) {
+  for (; *text; text++) {
+    if (*text == ch) {
       count++;
-    } else if (*s != ' ') {
+    }
+
+    else if (*text != ' ') {
       return 0;
     }
   }
+
   return count >= 3;
 }
 
-/* a list marker at s: its length (1 for "-", 3 for "12."), 0 if none */
-static int list_marker(const char *s, int *ordered, long *num, char *mch) {
-  if ((*s == '-' || *s == '+' || *s == '*') && (s[1] == ' ' || !s[1])) {
+/* a list marker at text: its length (1 for "-", 3 for "12."), 0 if none */
+static int list_marker(const char *text, int *ordered, long *num,
+                       char *marker) {
+  if ((*text == '-' || *text == '+' || *text == '*') &&
+      (text[1] == ' ' || !text[1])) {
     *ordered = 0;
-    *mch = *s;
+    *marker = *text;
     return 1;
   }
-  int d = 0;
-  long v = 0;
-  while (isdigit((unsigned char)s[d]) && d < 9) {
-    v = v * 10 + (s[d] - '0');
-    d++;
+
+  int ndigits = 0;
+  long value = 0;
+
+  while (isdigit((unsigned char)text[ndigits]) && ndigits < 9) {
+    value = value * 10 + (text[ndigits] - '0');
+    ndigits++;
   }
-  if (d > 0 && (s[d] == '.' || s[d] == ')') && (s[d + 1] == ' ' || !s[d + 1])) {
+
+  if (ndigits > 0 && (text[ndigits] == '.' || text[ndigits] == ')') &&
+      (text[ndigits + 1] == ' ' || !text[ndigits + 1])) {
     *ordered = 1;
-    *num = v;
-    *mch = s[d];
-    return d + 1;
+    *num = value;
+    *marker = text[ndigits];
+
+    return ndigits + 1;
   }
+
   return 0;
 }
 
-/* an opening code fence at s: its length, the char in *c */
-static int fence_open(const char *s, char *c) {
-  if (*s != '`' && *s != '~') {
+/* an opening code fence at text: its length, the char in *fence_char */
+static int fence_open(const char *text, char *fence_char) {
+  if (*text != '`' && *text != '~') {
     return 0;
   }
-  int n = 0;
-  while (s[n] == *s) {
-    n++;
+
+  int len = 0;
+  while (text[len] == *text) {
+    len++;
   }
-  if (n < 3 || (*s == '`' && strchr(s + n, '`'))) {
+
+  if (len < 3 || (*text == '`' && strchr(text + len, '`'))) {
     return 0;
   }
-  *c = *s;
-  return n;
+
+  *fence_char = *text;
+  return len;
 }
 
-static int atx_level(const char *s) {
-  int n = 0;
-  while (s[n] == '#') {
-    n++;
+static int atx_level(const char *text) {
+  int level = 0;
+  while (text[level] == '#') {
+    level++;
   }
-  return n >= 1 && n <= 6 && (s[n] == ' ' || !s[n]) ? n : 0;
+
+  return level >= 1 && level <= 6 && (text[level] == ' ' || !text[level])
+             ? level
+             : 0;
 }
 
-/* would s start a block other than a paragraph (ends a lazy
+/* would text start a block other than a paragraph (ends a lazy
  * continuation, a table) */
-static int starts_block(const char *s) {
-  int ind = spaces(s);
-  if (ind > 3) {
+static int starts_block(const char *text) {
+  int lead = spaces(text);
+  if (lead > 3) {
     return 0;
   }
-  s += ind;
+
+  text += lead;
   int ordered;
   long num;
-  char c;
-  return *s == '>' || is_hr(s) || atx_level(s) || fence_open(s, &c) ||
-         list_marker(s, &ordered, &num, &c);
+  char ch;
+
+  return *text == '>' || is_hr(text) || atx_level(text) ||
+         fence_open(text, &ch) || list_marker(text, &ordered, &num, &ch);
 }
 
-/* a delimiter row's columns ("| :-- | --: |"), 0 if s isn't one */
-static int table_delims(const char *s, unsigned char *align) {
-  int n = 0, pipes = 0;
-  s += spaces(s);
-  if (*s == '|') {
-    s++;
+/* a delimiter row's columns ("| :-- | --: |"), 0 if text isn't one */
+static int table_delims(const char *text, unsigned char *align) {
+  int ncols = 0;
+  int pipes = 0;
+
+  text += spaces(text);
+  if (*text == '|') {
+    text++;
     pipes++;
   }
-  while (*s) {
-    s += spaces(s);
-    if (!*s) {
+
+  while (*text) {
+    text += spaces(text);
+    if (!*text) {
       break;
     }
-    int left = *s == ':';
+
+    int left = *text == ':';
     if (left) {
-      s++;
+      text++;
     }
+
     int dashes = 0;
-    while (*s == '-') {
-      s++;
+    while (*text == '-') {
+      text++;
       dashes++;
     }
-    int right = *s == ':';
+
+    int right = *text == ':';
     if (right) {
-      s++;
+      text++;
     }
-    s += spaces(s);
-    if (!dashes || (*s && *s != '|') || n == MU_MAX_COLS) {
+
+    text += spaces(text);
+    if (!dashes || (*text && *text != '|') || ncols == MU_MAX_COLS) {
       return 0;
     }
-    align[n++] = left && right ? MU_ALIGN_CENTER
-                 : right       ? MU_ALIGN_RIGHT
-                 : left        ? MU_ALIGN_LEFT
-                               : MU_ALIGN_NONE;
-    if (*s == '|') {
-      s++;
+
+    align[ncols++] = left && right ? MU_ALIGN_CENTER
+                     : right       ? MU_ALIGN_RIGHT
+                     : left        ? MU_ALIGN_LEFT
+                                   : MU_ALIGN_NONE;
+    if (*text == '|') {
+      text++;
       pipes++;
     }
   }
-  return pipes || n > 1 ? n : 0;
+
+  return pipes || ncols > 1 ? ncols : 0;
 }
 
 /* the cells of a table row (unescaped pipes; an outer pair dropped) */
-static int table_cells(const char *s, size_t n) {
+static int table_cells(const char *text, size_t len) {
   size_t i = 0;
-  while (i < n && s[i] == ' ') {
+  while (i < len && text[i] == ' ') {
     i++;
   }
-  while (n > i && (s[n - 1] == ' ' || s[n - 1] == '\n')) {
-    n--;
+
+  while (len > i && (text[len - 1] == ' ' || text[len - 1] == '\n')) {
+    len--;
   }
-  if (i < n && s[i] == '|') {
+
+  if (i < len && text[i] == '|') {
     i++;
   }
+
   int cells = 1;
-  for (size_t k = i; k < n; k++) {
-    if (s[k] == '\\' && k + 1 < n) {
+  for (size_t k = i; k < len; k++) {
+    if (text[k] == '\\' && k + 1 < len) {
       k++;
-    } else if (s[k] == '|' && k + 1 < n) {
+    }
+
+    else if (text[k] == '|' && k + 1 < len) {
       cells++;
     }
   }
+
   return cells;
 }
 
-static char *ref_label(const char *s, size_t n) {
-  char *out = malloc(n + 1);
+static char *ref_label(const char *text, size_t len) {
+  char *out = malloc(len + 1);
   if (out == NULL) {
     return NULL;
   }
-  size_t k = 0;
-  int sp = 0;
-  for (size_t i = 0; i < n; i++) {
-    unsigned char c = (unsigned char)s[i];
-    if (c == ' ' || c == '\t' || c == '\n') {
-      sp = k > 0;
+
+  size_t out_len = 0;
+  int has_space = 0;
+
+  for (size_t i = 0; i < len; i++) {
+    unsigned char ch = (unsigned char)text[i];
+    if (ch == ' ' || ch == '\t' || ch == '\n') {
+      has_space = out_len > 0;
       continue;
     }
-    if (sp) {
-      out[k++] = ' ';
-      sp = 0;
+
+    if (has_space) {
+      out[out_len++] = ' ';
+      has_space = 0;
     }
-    out[k++] = (char)tolower(c);
+
+    out[out_len++] = (char)tolower(ch);
   }
-  out[k] = '\0';
+
+  out[out_len] = '\0';
   return out;
 }
 
-const char *cmarkup_ref(const CMARKUP_MARKUP *md, const char *s, size_t n) {
-  char *label = ref_label(s, n);
+const char *cmarkup_ref(const CMARKUP_MARKUP *markup, const char *text,
+                        size_t len) {
+  char *label = ref_label(text, len);
   const char *url = NULL;
-  for (int i = 0; label && i < md->nrefs && !url; i++) {
-    if (strcmp(md->refs[i].label, label) == 0) {
-      url = md->refs[i].url;
+
+  for (int i = 0; label && i < markup->nrefs && !url; i++) {
+    if (strcmp(markup->refs[i].label, label) == 0) {
+      url = markup->refs[i].url;
     }
   }
+
   free(label);
   return url;
 }
 
-/* "[label]: url 'title'" at the start of s (one line): its length, 0 if
+/* "[label]: url 'title'" at the start of text (one line): its length, 0 if
  * it isn't one; the first definition of a label counts */
-static size_t ref_def(CMARKUP_MARKUP *md, const char *s) {
-  const char *p = s + spaces(s);
-  if (*p != '[') {
+static size_t ref_def(CMARKUP_MARKUP *markup, const char *text) {
+  const char *cur = text + spaces(text);
+  if (*cur != '[') {
     return 0;
   }
-  const char *lb = ++p;
-  while (*p && *p != ']' && *p != '\n' && *p != '[') {
-    p += *p == '\\' && p[1] && p[1] != '\n' ? 2 : 1;
+
+  const char *label_begin = ++cur;
+  while (*cur && *cur != ']' && *cur != '\n' && *cur != '[') {
+    cur += *cur == '\\' && cur[1] && cur[1] != '\n' ? 2 : 1;
   }
-  if (*p != ']' || p == lb || p[1] != ':') {
+
+  if (*cur != ']' || cur == label_begin || cur[1] != ':') {
     return 0;
   }
-  const char *le = p;
-  p += 2;
-  while (*p == ' ') {
-    p++;
+
+  const char *label_end = cur;
+  cur += 2;
+
+  while (*cur == ' ') {
+    cur++;
   }
-  const char *u = p, *ue;
-  if (*p == '<') {
-    u = ++p;
-    while (*p && *p != '>' && *p != '\n') {
-      p++;
+
+  const char *url_begin = cur;
+  const char *url_end;
+
+  if (*cur == '<') {
+    url_begin = ++cur;
+    while (*cur && *cur != '>' && *cur != '\n') {
+      cur++;
     }
-    if (*p != '>') {
+
+    if (*cur != '>') {
       return 0;
     }
-    ue = p++;
-  } else {
-    while (*p && *p != ' ' && *p != '\n') {
-      p++;
+
+    url_end = cur++;
+  }
+
+  else {
+    while (*cur && *cur != ' ' && *cur != '\n') {
+      cur++;
     }
-    ue = p;
-    if (ue == u) {
+
+    url_end = cur;
+    if (url_end == url_begin) {
       return 0;
     }
   }
-  while (*p == ' ') {
-    p++;
+
+  while (*cur == ' ') {
+    cur++;
   }
-  if (*p == '"' || *p == '\'' || *p == '(') {
-    char close = *p == '(' ? ')' : *p;
-    p++;
-    while (*p && *p != close && *p != '\n') {
-      p++;
+
+  if (*cur == '"' || *cur == '\'' || *cur == '(') {
+    char close = *cur == '(' ? ')' : *cur;
+    cur++;
+
+    while (*cur && *cur != close && *cur != '\n') {
+      cur++;
     }
-    if (*p != close) {
+
+    if (*cur != close) {
       return 0;
     }
-    p++;
-    while (*p == ' ') {
-      p++;
+
+    cur++;
+    while (*cur == ' ') {
+      cur++;
     }
   }
-  if (*p && *p != '\n') {
+
+  if (*cur && *cur != '\n') {
     return 0;
   }
-  char *label = ref_label(lb, (size_t)(le - lb));
-  if (label && !cmarkup_ref(md, lb, (size_t)(le - lb))) {
-    if (md->nrefs == md->refs_cap) {
-      int cap = md->refs_cap ? md->refs_cap * 2 : 8;
-      MU_REF *r = realloc(md->refs, (size_t)cap * sizeof *r);
-      if (r) {
-        md->refs = r;
-        md->refs_cap = cap;
+
+  char *label = ref_label(label_begin, (size_t)(label_end - label_begin));
+  if (label &&
+      !cmarkup_ref(markup, label_begin, (size_t)(label_end - label_begin))) {
+    if (markup->nrefs == markup->refs_cap) {
+      int cap = markup->refs_cap ? markup->refs_cap * 2 : 8;
+      MU_REF *grown = realloc(markup->refs, (size_t)cap * sizeof *grown);
+
+      if (grown) {
+        markup->refs = grown;
+        markup->refs_cap = cap;
       }
     }
-    char *url = strndup(u, (size_t)(ue - u));
-    if (md->nrefs < md->refs_cap && url) {
-      md->refs[md->nrefs++] = (MU_REF){label, url};
+
+    char *url = strndup(url_begin, (size_t)(url_end - url_begin));
+    if (markup->nrefs < markup->refs_cap && url) {
+      markup->refs[markup->nrefs++] = (MU_REF){label, url};
       label = NULL;
       url = NULL;
     }
+
     free(url);
   }
+
   free(label);
-  return (size_t)(p - s) + (*p == '\n');
+  return (size_t)(cur - text) + (*cur == '\n');
 }
 
 static const struct {
@@ -313,47 +382,55 @@ static const struct {
     {"[!CAUTION]", CMARKUP_CAUTION},
 };
 
-static void node_close(CMARKUP_MARKUP *md, MU_NODE *n) {
-  MU_NODE *k = last_open(n);
-  if (k) {
-    node_close(md, k);
+static void node_close(CMARKUP_MARKUP *markup, MU_NODE *node) {
+  MU_NODE *last = last_open(node);
+  if (last) {
+    node_close(markup, last);
   }
-  n->open = 0;
-  if (n->type == MU_PARA && n->text.s) {
-    size_t at = 0, d;
-    while ((d = ref_def(md, n->text.s + at)) > 0) {
-      at += d;
+
+  node->open = 0;
+  if (node->type == MU_PARA && node->text.s) {
+    size_t at = 0;
+    size_t def_len;
+
+    while ((def_len = ref_def(markup, node->text.s + at)) > 0) {
+      at += def_len;
     }
+
     if (at) {
-      memmove(n->text.s, n->text.s + at, n->text.len - at + 1);
-      n->text.len -= at;
+      memmove(node->text.s, node->text.s + at, node->text.len - at + 1);
+      node->text.len -= at;
     }
-  } else if (n->type == MU_CODE && !n->fence && n->text.s) {
+  }
+
+  else if (node->type == MU_CODE && !node->fence && node->text.s) {
     /* an indented block's blank lines at its end aren't its */
-    while (n->text.len >= 2 && n->text.s[n->text.len - 2] == '\n') {
-      n->text.s[--n->text.len] = '\0';
+    while (node->text.len >= 2 && node->text.s[node->text.len - 2] == '\n') {
+      node->text.s[--node->text.len] = '\0';
     }
-  } else if (n->type == MU_QUOTE && n->nkids && n->kids[0]->type == MU_PARA &&
-             n->kids[0]->text.s) {
-    CTUI_BUF *t = &n->kids[0]->text;
+  }
+
+  else if (node->type == MU_QUOTE && node->nkids &&
+           node->kids[0]->type == MU_PARA && node->kids[0]->text.s) {
+    CTUI_BUF *text = &node->kids[0]->text;
     for (size_t i = 0; i < sizeof alerts / sizeof *alerts; i++) {
       size_t len = strlen(alerts[i].tag);
-      if (strncasecmp(t->s, alerts[i].tag, len) == 0 &&
-          (t->s[len] == '\n' || t->s[len] == ' ')) {
-        n->alert = alerts[i].role;
-        len += t->s[len] == '\n' ? 1 : spaces(t->s + len);
-        memmove(t->s, t->s + len, t->len - len + 1);
-        t->len -= len;
+      if (strncasecmp(text->s, alerts[i].tag, len) == 0 &&
+          (text->s[len] == '\n' || text->s[len] == ' ')) {
+        node->alert = alerts[i].role;
+        len += text->s[len] == '\n' ? 1 : spaces(text->s + len);
+        memmove(text->s, text->s + len, text->len - len + 1);
+        text->len -= len;
         break;
       }
     }
   }
 }
 
-static void close_kids(CMARKUP_MARKUP *md, MU_NODE *c) {
-  MU_NODE *k = last_open(c);
-  if (k) {
-    node_close(md, k);
+static void close_kids(CMARKUP_MARKUP *markup, MU_NODE *container) {
+  MU_NODE *last = last_open(container);
+  if (last) {
+    node_close(markup, last);
   }
 }
 
@@ -367,497 +444,628 @@ typedef struct {
   int all;
 } MD_LINE;
 
-/* c's last open child unless it's a container: the leaf a line goes on */
-static MU_NODE *open_leaf(const MU_NODE *c) {
-  MU_NODE *k = last_open(c);
-  return k && (k->type == MU_QUOTE || k->type == MU_LIST || k->type == MU_ITEM)
+/* container's last open child unless it's one itself: the leaf a line goes on
+ * */
+static MU_NODE *open_leaf(const MU_NODE *container) {
+  MU_NODE *last = last_open(container);
+  return last && (last->type == MU_QUOTE || last->type == MU_LIST ||
+                  last->type == MU_ITEM)
              ? NULL
-             : k;
+             : last;
 }
 
 /* 1: the open containers this line continues */
-static void md_continue(MD_LINE *x) {
-  const char *l = x->l;
+static void md_continue(MD_LINE *line) {
+  const char *text = line->l;
   for (;;) {
-    MU_NODE *k = last_open(x->c);
-    if (k == NULL) {
+    MU_NODE *last = last_open(line->c);
+    if (last == NULL) {
       break;
     }
-    if (k->type == MU_QUOTE) {
-      int ind = spaces(l + x->pos);
-      if (ind <= 3 && l[x->pos + ind] == '>') {
-        x->pos += (size_t)ind + 1;
-        x->pos += l[x->pos] == ' ';
-        x->c = k;
+
+    if (last->type == MU_QUOTE) {
+      int lead = spaces(text + line->pos);
+      if (lead <= 3 && text[line->pos + lead] == '>') {
+        line->pos += (size_t)lead + 1;
+        line->pos += text[line->pos] == ' ';
+        line->c = last;
         continue;
       }
-      x->all = 0;
+
+      line->all = 0;
       break;
     }
-    if (k->type == MU_LIST) {
-      x->c = k;
+
+    if (last->type == MU_LIST) {
+      line->c = last;
       continue;
     }
-    if (k->type == MU_ITEM) {
-      if (is_blank(l + x->pos)) {
-        x->pos += strlen(l + x->pos);
-        x->c = k;
+
+    if (last->type == MU_ITEM) {
+      if (is_blank(text + line->pos)) {
+        line->pos += strlen(text + line->pos);
+        line->c = last;
         continue;
       }
-      if (spaces(l + x->pos) >= k->indent) {
-        x->pos += (size_t)k->indent;
-        x->c = k;
+
+      if (spaces(text + line->pos) >= last->indent) {
+        line->pos += (size_t)last->indent;
+        line->c = last;
         continue;
       }
-      x->all = 0;
+
+      line->all = 0;
     }
+
     break;
   }
-  x->leaf = open_leaf(x->c);
+
+  line->leaf = open_leaf(line->c);
 }
 
 /* the line as it is, if it can only go on what's open: code and HTML
  * when every container went on, a paragraph's lazy continuation when
  * some didn't (but the line would only be more paragraph); 1 if it went
  * so */
-static int md_verbatim(MD_P *p, const MD_LINE *x) {
-  MU_NODE *leaf = x->leaf;
-  const char *rest = x->l + x->pos;
-  if (x->all && leaf && leaf->type == MU_CODE && leaf->fence) {
-    int ind = spaces(rest);
-    const char *s = rest + ind;
-    int n = 0;
-    while (s[n] == leaf->fence) {
-      n++;
+static int md_verbatim(MD_P *parser, const MD_LINE *line) {
+  MU_NODE *leaf = line->leaf;
+  const char *rest = line->l + line->pos;
+
+  if (line->all && leaf && leaf->type == MU_CODE && leaf->fence) {
+    int lead = spaces(rest);
+    const char *text = rest + lead;
+    int run_len = 0;
+
+    while (text[run_len] == leaf->fence) {
+      run_len++;
     }
-    if (ind <= 3 && n >= leaf->fence_len && is_blank(s + n)) {
-      node_close(p->md, leaf);
-    } else {
-      int strip = ind < leaf->fence_indent ? ind : leaf->fence_indent;
+
+    if (lead <= 3 && run_len >= leaf->fence_len && is_blank(text + run_len)) {
+      node_close(parser->md, leaf);
+    }
+
+    else {
+      int strip = lead < leaf->fence_indent ? lead : leaf->fence_indent;
       add_line(leaf, rest + strip);
     }
-    p->prev_blank = 0;
+
+    parser->prev_blank = 0;
     return 1;
   }
-  if (x->all && leaf && leaf->type == MU_RAW && leaf->html) {
+
+  if (line->all && leaf && leaf->type == MU_RAW && leaf->html) {
     if (is_blank(rest)) {
-      node_close(p->md, leaf);
-      p->prev_blank = 1;
-    } else {
+      node_close(parser->md, leaf);
+      parser->prev_blank = 1;
+    }
+
+    else {
       add_line(leaf, rest);
     }
+
     return 1;
   }
-  MU_NODE *tip = p->md->root;
+
+  MU_NODE *tip = parser->md->root;
   while (last_open(tip)) {
     tip = last_open(tip);
   }
-  if (!x->all && tip->type == MU_PARA && !is_blank(rest) &&
+
+  if (!line->all && tip->type == MU_PARA && !is_blank(rest) &&
       !starts_block(rest)) {
     add_line(tip, rest + spaces(rest));
-    p->prev_blank = 0;
+    parser->prev_blank = 0;
     return 1;
   }
+
   return 0;
 }
 
 /* 2: new containers (quotes, list items): 0, or -1 without memory */
-static int md_open(MD_P *p, MD_LINE *x) {
-  const char *l = x->l;
-  MU_NODE *c = x->c;
-  size_t pos = x->pos;
+static int md_open(MD_P *parser, MD_LINE *line) {
+  const char *text = line->l;
+  MU_NODE *container = line->c;
+  size_t pos = line->pos;
+
   for (;;) {
-    int ind = spaces(l + pos);
-    const char *s = l + pos + ind;
-    if (ind > 3 || cmarkup_depth(c) > MU_MAX_DEPTH) {
+    int lead = spaces(text + pos);
+    const char *rest = text + pos + lead;
+
+    if (lead > 3 || cmarkup_depth(container) > MU_MAX_DEPTH) {
       break;
     }
-    if (*s == '>') {
-      close_kids(p->md, c);
-      MU_NODE *q = cmarkup_node(c, MU_QUOTE);
-      if (q == NULL) {
+
+    if (*rest == '>') {
+      close_kids(parser->md, container);
+      MU_NODE *quote = cmarkup_node(container, MU_QUOTE);
+
+      if (quote == NULL) {
         return -1;
       }
-      c = q;
-      pos += (size_t)ind + 1;
-      pos += l[pos] == ' ';
-      x->leaf = NULL;
+
+      container = quote;
+      pos += (size_t)lead + 1;
+      pos += text[pos] == ' ';
+      line->leaf = NULL;
       continue;
     }
+
     int ordered;
     long num = 0;
-    char mch;
-    int mlen = list_marker(s, &ordered, &num, &mch);
-    if (mlen == 0 || is_hr(s)) {
+    char marker;
+    int marker_len = list_marker(rest, &ordered, &num, &marker);
+
+    if (marker_len == 0 || is_hr(rest)) {
       break;
     }
-    MU_NODE *open_para = last_open(c);
-    int after = spaces(s + mlen);
-    int empty = !s[mlen + after];
+
+    MU_NODE *open_para = last_open(container);
+    int after = spaces(rest + marker_len);
+    int empty = !rest[marker_len + after];
+
     if (open_para && open_para->type == MU_PARA &&
         ((ordered && num != 1) || empty)) {
       break; /* can't interrupt a paragraph */
     }
-    int indent = ind + mlen + (empty || after > 4 ? 1 : after);
-    if (c->type == MU_LIST && (c->ordered != ordered || c->marker != mch)) {
-      node_close(p->md, c); /* another kind of marker: another list */
-      c = c->parent;
+
+    int indent = lead + marker_len + (empty || after > 4 ? 1 : after);
+    if (container->type == MU_LIST &&
+        (container->ordered != ordered || container->marker != marker)) {
+      node_close(parser->md,
+                 container); /* another kind of marker: another list */
+      container = container->parent;
     }
-    MU_NODE *list = c->type == MU_LIST ? c : last_open(c);
+
+    MU_NODE *list =
+        container->type == MU_LIST ? container : last_open(container);
     if (list && list->type == MU_LIST && list->ordered == ordered &&
-        list->marker == mch) {
-      close_kids(p->md, list);
-      if (p->prev_blank) {
+        list->marker == marker) {
+      close_kids(parser->md, list);
+      if (parser->prev_blank) {
         list->loose = 1;
       }
-    } else {
-      close_kids(p->md, c);
-      list = cmarkup_node(c, MU_LIST);
+    }
+
+    else {
+      close_kids(parser->md, container);
+      list = cmarkup_node(container, MU_LIST);
+
       if (list == NULL) {
         return -1;
       }
+
       list->ordered = ordered;
       list->start = num;
-      list->marker = mch;
+      list->marker = marker;
     }
+
     MU_NODE *item = cmarkup_node(list, MU_ITEM);
     if (item == NULL) {
       return -1;
     }
+
     item->indent = indent;
-    size_t line_len = strlen(l + pos);
+    size_t line_len = strlen(text + pos);
     pos += (size_t)indent < line_len ? (size_t)indent : line_len;
-    const char *t = l + pos;
-    if (t[0] == '[' && (t[1] == ' ' || t[1] == 'x' || t[1] == 'X') &&
-        t[2] == ']' && (t[3] == ' ' || !t[3])) {
-      item->task = t[1] != ' ';
-      pos += t[3] ? 4 : 3;
+    const char *box = text + pos;
+
+    if (box[0] == '[' && (box[1] == ' ' || box[1] == 'x' || box[1] == 'X') &&
+        box[2] == ']' && (box[3] == ' ' || !box[3])) {
+      item->task = box[1] != ' ';
+      pos += box[3] ? 4 : 3;
     }
-    c = item;
-    x->leaf = NULL;
-    p->prev_blank = 0;
+
+    container = item;
+    line->leaf = NULL;
+    parser->prev_blank = 0;
   }
-  x->c = c;
-  x->pos = pos;
+
+  line->c = container;
+  line->pos = pos;
   return 0;
 }
 
-/* an ATX heading (s at its first '#', level of them) in c */
-static void atx_heading(MD_P *p, MU_NODE *c, const char *s, int level) {
-  close_kids(p->md, c);
-  MU_NODE *h = cmarkup_node(c, MU_HEADING);
-  if (h == NULL) {
+/* an ATX heading (text at its first '#', level of them) in container */
+static void atx_heading(MD_P *parser, MU_NODE *container, const char *text,
+                        int level) {
+  close_kids(parser->md, container);
+  MU_NODE *heading = cmarkup_node(container, MU_HEADING);
+
+  if (heading == NULL) {
     return;
   }
-  h->level = level;
-  const char *t = s + level;
-  t += spaces(t);
-  size_t n = strlen(t);
-  while (n > 0 && t[n - 1] == ' ') {
-    n--;
+
+  heading->level = level;
+  const char *title = text + level;
+  title += spaces(title);
+  size_t title_len = strlen(title);
+
+  while (title_len > 0 && title[title_len - 1] == ' ') {
+    title_len--;
   }
-  size_t k = n;
-  while (k > 0 && t[k - 1] == '#') {
-    k--;
+
+  size_t before_hashes = title_len;
+  while (before_hashes > 0 && title[before_hashes - 1] == '#') {
+    before_hashes--;
   }
-  if (k == 0 || t[k - 1] == ' ') {
-    n = k;
-    while (n > 0 && t[n - 1] == ' ') {
-      n--;
+
+  if (before_hashes == 0 || title[before_hashes - 1] == ' ') {
+    title_len = before_hashes;
+    while (title_len > 0 && title[title_len - 1] == ' ') {
+      title_len--;
     }
   }
-  ctui_buf_add(&h->text, t, n);
-  ctui_buf_add(&h->text, "\n", 1);
-  h->open = 0;
+
+  ctui_buf_add(&heading->text, title, title_len);
+  ctui_buf_add(&heading->text, "\n", 1);
+  heading->open = 0;
 }
 
-/* a line's text s (indented less than 4) in c, the open leaf there leaf:
+/* a line's text (indented less than 4) in container, the open leaf there leaf:
  * the block it starts, or more of leaf */
-static void md_block(MD_P *p, MU_NODE *c, MU_NODE *leaf, const char *s,
-                     int ind) {
-  int para = leaf && leaf->type == MU_PARA;
-  char fc;
-  int flen = fence_open(s, &fc);
-  if (flen) {
-    close_kids(p->md, c);
-    MU_NODE *code = cmarkup_node(c, MU_CODE);
+static void md_block(MD_P *parser, MU_NODE *container, MU_NODE *leaf,
+                     const char *text, int lead) {
+  int is_para = leaf && leaf->type == MU_PARA;
+  char fence_char;
+  int fence_len = fence_open(text, &fence_char);
+
+  if (fence_len) {
+    close_kids(parser->md, container);
+    MU_NODE *code = cmarkup_node(container, MU_CODE);
+
     if (code == NULL) {
       return;
     }
-    code->fence = fc;
-    code->fence_len = flen;
-    code->fence_indent = ind;
-    const char *info = s + flen + spaces(s + flen);
-    size_t il = 0;
-    while (info[il] && info[il] != ' ' && il + 1 < sizeof code->info) {
-      il++;
+
+    code->fence = fence_char;
+    code->fence_len = fence_len;
+    code->fence_indent = lead;
+    const char *info = text + fence_len + spaces(text + fence_len);
+    size_t info_len = 0;
+
+    while (info[info_len] && info[info_len] != ' ' &&
+           info_len + 1 < sizeof code->info) {
+      info_len++;
     }
-    memcpy(code->info, info, il);
+
+    memcpy(code->info, info, info_len);
     return;
   }
-  int level = atx_level(s);
+
+  int level = atx_level(text);
   if (level) {
-    atx_heading(p, c, s, level);
+    atx_heading(parser, container, text, level);
     return;
   }
-  if (para && (*s == '=' || *s == '-')) {
-    size_t n = 0;
-    while (s[n] == *s) {
-      n++;
+
+  if (is_para && (*text == '=' || *text == '-')) {
+    size_t run_len = 0;
+    while (text[run_len] == *text) {
+      run_len++;
     }
-    if (is_blank(s + n)) {
-      node_close(p->md, leaf); /* reference definitions go first */
+
+    if (is_blank(text + run_len)) {
+      node_close(parser->md, leaf); /* reference definitions go first */
       if (leaf->text.len > 0) {
         leaf->type = MU_HEADING;
-        leaf->level = *s == '=' ? 1 : 2;
+        leaf->level = *text == '=' ? 1 : 2;
         return;
       }
-      if (*s == '=') {
+
+      if (*text == '=') {
         leaf = NULL;
-        para = 0;
+        is_para = 0;
       }
     }
   }
-  if (is_hr(s)) {
-    close_kids(p->md, c);
-    MU_NODE *hr = cmarkup_node(c, MU_HR);
+
+  if (is_hr(text)) {
+    close_kids(parser->md, container);
+    MU_NODE *hr = cmarkup_node(container, MU_HR);
+
     if (hr) {
       hr->open = 0;
     }
+
     return;
   }
-  if (para && !strchr(leaf->text.s, '\n')[1] && strchr(leaf->text.s, '|')) {
+
+  if (is_para && !strchr(leaf->text.s, '\n')[1] && strchr(leaf->text.s, '|')) {
     unsigned char align[MU_MAX_COLS];
-    int cols = table_delims(s, align);
+    int cols = table_delims(text, align);
+
     if (cols && cols == table_cells(leaf->text.s, leaf->text.len)) {
       leaf->type = MU_RAW;
       leaf->ncols = cols;
       memcpy(leaf->align, align, (size_t)cols);
+
       return;
     }
   }
+
   if (leaf && leaf->type == MU_RAW && !leaf->html) {
-    add_line(leaf, s);
+    add_line(leaf, text);
     return;
   }
-  if (!para && *s == '<' &&
-      (isalpha((unsigned char)s[1]) || s[1] == '/' || s[1] == '!')) {
-    close_kids(p->md, c);
-    MU_NODE *h = cmarkup_node(c, MU_RAW);
-    if (h) {
-      h->html = 1;
-      add_line(h, s);
+
+  if (!is_para && *text == '<' &&
+      (isalpha((unsigned char)text[1]) || text[1] == '/' || text[1] == '!')) {
+    close_kids(parser->md, container);
+    MU_NODE *html = cmarkup_node(container, MU_RAW);
+
+    if (html) {
+      html->html = 1;
+      add_line(html, text);
     }
+
     return;
   }
-  if (!para) {
-    close_kids(p->md, c);
-    leaf = cmarkup_node(c, MU_PARA);
+
+  if (!is_para) {
+    close_kids(parser->md, container);
+    leaf = cmarkup_node(container, MU_PARA);
+
     if (leaf == NULL) {
       return;
     }
   }
-  add_line(leaf, s);
+
+  add_line(leaf, text);
 }
 
 /* 3: the leaf -- what's open that the line didn't continue closed, a
  * blank line ending it, indented code, else the block it starts */
-static void md_leaf(MD_P *p, MD_LINE *x) {
-  MU_NODE *c = x->c, *leaf = x->leaf;
-  if (c->type == MU_LIST) {
+static void md_leaf(MD_P *parser, MD_LINE *line) {
+  MU_NODE *container = line->c;
+  MU_NODE *leaf = line->leaf;
+
+  if (container->type == MU_LIST) {
     /* none of its items went on, and no new one came */
-    node_close(p->md, c);
-    c = c->parent;
+    node_close(parser->md, container);
+    container = container->parent;
     leaf = NULL;
   }
-  const char *rest = x->l + x->pos;
+
+  const char *rest = line->l + line->pos;
   if (leaf == NULL) {
-    leaf = open_leaf(c);
+    leaf = open_leaf(container);
   }
-  MU_NODE *ck = last_open(c);
-  if (ck && ck != leaf) {
-    close_kids(p->md, c); /* a container this line didn't continue */
+
+  MU_NODE *last = last_open(container);
+  if (last && last != leaf) {
+    close_kids(parser->md,
+               container); /* a container this line didn't continue */
     leaf = NULL;
   }
+
   if (is_blank(rest)) {
     if (leaf && leaf->type == MU_CODE && !leaf->fence) {
       add_line(leaf, "");
-    } else if (leaf) {
-      node_close(p->md, leaf);
     }
-    p->prev_blank = 1;
+
+    else if (leaf) {
+      node_close(parser->md, leaf);
+    }
+
+    parser->prev_blank = 1;
     return;
   }
-  if (p->prev_blank && c->type == MU_ITEM && c->nkids > 0 && c->parent) {
-    c->parent->loose = 1;
-  }
-  p->prev_blank = 0;
 
-  int ind = spaces(rest);
-  int para = leaf && leaf->type == MU_PARA;
-  if (ind >= 4 && !para) {
+  if (parser->prev_blank && container->type == MU_ITEM &&
+      container->nkids > 0 && container->parent) {
+    container->parent->loose = 1;
+  }
+
+  parser->prev_blank = 0;
+
+  int lead = spaces(rest);
+  int is_para = leaf && leaf->type == MU_PARA;
+
+  if (lead >= 4 && !is_para) {
     if (!(leaf && leaf->type == MU_CODE && !leaf->fence)) {
-      close_kids(p->md, c);
-      leaf = cmarkup_node(c, MU_CODE);
+      close_kids(parser->md, container);
+      leaf = cmarkup_node(container, MU_CODE);
+
       if (leaf == NULL) {
         return;
       }
     }
+
     add_line(leaf, rest + 4);
     return;
   }
-  if (ind >= 4) {
-    add_line(leaf, rest + ind);
+
+  if (lead >= 4) {
+    add_line(leaf, rest + lead);
     return;
   }
-  md_block(p, c, leaf, rest + ind, ind);
+
+  md_block(parser, container, leaf, rest + lead, lead);
 }
 
-static void md_line(MD_P *p, char *l) {
-  MD_LINE x = {.l = l, .c = p->md->root, .all = 1};
-  md_continue(&x);
-  if (md_verbatim(p, &x) || md_open(p, &x) != 0) {
+static void md_line(MD_P *parser, char *text) {
+  MD_LINE line = {.l = text, .c = parser->md->root, .all = 1};
+  md_continue(&line);
+
+  if (md_verbatim(parser, &line) || md_open(parser, &line) != 0) {
     return;
   }
-  md_leaf(p, &x);
+
+  md_leaf(parser, &line);
 }
 
 /* one table row's cells (split at unescaped pipes, an outer pair
  * dropped) as cells of row, each a paragraph */
-static void table_row(CMARKUP_MARKUP *m, MU_NODE *row, const char *s, size_t n,
-                      int ncols) {
+static void table_row(CMARKUP_MARKUP *markup, MU_NODE *row, const char *text,
+                      size_t len, int ncols) {
   size_t i = 0;
-  while (i < n && s[i] == ' ') {
+  while (i < len && text[i] == ' ') {
     i++;
   }
-  while (n > i && s[n - 1] == ' ') {
-    n--;
+
+  while (len > i && text[len - 1] == ' ') {
+    len--;
   }
-  if (i < n && s[i] == '|') {
+
+  if (i < len && text[i] == '|') {
     i++;
   }
-  if (n > i && s[n - 1] == '|' && (n < 2 || s[n - 2] != '\\')) {
-    n--;
+
+  if (len > i && text[len - 1] == '|' && (len < 2 || text[len - 2] != '\\')) {
+    len--;
   }
+
   for (int col = 0; col < ncols; col++) {
-    size_t e = i;
-    while (e < n && s[e] != '|') {
-      e += s[e] == '\\' && e + 1 < n ? 2 : 1;
+    size_t cell_end = i;
+    while (cell_end < len && text[cell_end] != '|') {
+      cell_end += text[cell_end] == '\\' && cell_end + 1 < len ? 2 : 1;
     }
+
     MU_NODE *cell = cmarkup_node(row, MU_CELL);
     if (cell == NULL) {
       return;
     }
-    size_t a = i, b = e < n ? e : n;
-    while (a < b && s[a] == ' ') {
-      a++;
+
+    size_t begin = i;
+    size_t end = cell_end < len ? cell_end : len;
+
+    while (begin < end && text[begin] == ' ') {
+      begin++;
     }
-    while (b > a && s[b - 1] == ' ') {
-      b--;
+
+    while (end > begin && text[end - 1] == ' ') {
+      end--;
     }
+
     MU_NODE *para = cmarkup_node(cell, MU_PARA);
     if (para == NULL) {
       return;
     }
+
     para->open = cell->open = 0;
-    para->sp = cmarkup_leaf(m);
-    cmarkup_md_inline(m, s + a, b - a, CMARKUP_TEXT,
+    para->sp = cmarkup_leaf(markup);
+    cmarkup_md_inline(markup, text + begin, end - begin, CMARKUP_TEXT,
                       row->header ? CTUI_ATTR_BOLD : 0);
-    para->nsp = m->nspans - para->sp;
-    i = e < n ? e + 1 : n;
+    para->nsp = markup->nspans - para->sp;
+    i = cell_end < len ? cell_end + 1 : len;
   }
 }
 
 /* after the blocks: every leaf's text parsed inline (reference links may
  * point forward, so not before), tables split into rows and cells, HTML
  * blocks through html.c */
-static void finish(CMARKUP_MARKUP *m, MU_NODE *n) {
-  if (n->type == MU_PARA || n->type == MU_HEADING) {
-    int role = n->type == MU_PARA ? CMARKUP_TEXT
-               : n->level <= 2    ? CMARKUP_HEADING
-                                  : CMARKUP_HEADING3;
-    n->sp = cmarkup_leaf(m);
-    if (n->text.s) {
-      size_t len = n->text.len;
+static void finish(CMARKUP_MARKUP *markup, MU_NODE *node) {
+  if (node->type == MU_PARA || node->type == MU_HEADING) {
+    int role = node->type == MU_PARA ? CMARKUP_TEXT
+               : node->level <= 2    ? CMARKUP_HEADING
+                                     : CMARKUP_HEADING3;
+    node->sp = cmarkup_leaf(markup);
+
+    if (node->text.s) {
+      size_t len = node->text.len;
       while (len > 0 &&
-             (n->text.s[len - 1] == '\n' || n->text.s[len - 1] == ' ')) {
+             (node->text.s[len - 1] == '\n' || node->text.s[len - 1] == ' ')) {
         len--;
       }
-      cmarkup_md_inline(m, n->text.s, len, role,
-                        n->type == MU_HEADING ? CTUI_ATTR_BOLD : 0);
+
+      cmarkup_md_inline(markup, node->text.s, len, role,
+                        node->type == MU_HEADING ? CTUI_ATTR_BOLD : 0);
     }
-    n->nsp = m->nspans - n->sp;
-    if (n->type == MU_HEADING) {
-      cmarkup_slug(m, n->sp);
+
+    node->nsp = markup->nspans - node->sp;
+    if (node->type == MU_HEADING) {
+      cmarkup_slug(markup, node->sp);
     }
-    free(n->text.s);
-    n->text = (CTUI_BUF){0};
-  } else if (n->type == MU_RAW && n->html) {
-    n->type = MU_DIV;
-    if (n->text.s) {
-      cmarkup_html_into(m, n, n->text.s, n->text.len);
+
+    free(node->text.s);
+    node->text = (CTUI_BUF){0};
+  }
+
+  else if (node->type == MU_RAW && node->html) {
+    node->type = MU_DIV;
+    if (node->text.s) {
+      cmarkup_html_into(markup, node, node->text.s, node->text.len);
     }
-    free(n->text.s);
-    n->text = (CTUI_BUF){0};
-  } else if (n->type == MU_RAW) {
-    n->type = MU_TABLE;
-    const char *s = n->text.s;
-    for (int r = 0; s && *s; r++) {
-      const char *e = strchr(s, '\n');
-      size_t len = e ? (size_t)(e - s) : strlen(s);
-      MU_NODE *row = cmarkup_node(n, MU_ROW);
+
+    free(node->text.s);
+    node->text = (CTUI_BUF){0};
+  }
+
+  else if (node->type == MU_RAW) {
+    node->type = MU_TABLE;
+    const char *text = node->text.s;
+
+    for (int r = 0; text && *text; r++) {
+      const char *row_end = strchr(text, '\n');
+      size_t len = row_end ? (size_t)(row_end - text) : strlen(text);
+      MU_NODE *row = cmarkup_node(node, MU_ROW);
+
       if (row == NULL) {
         break;
       }
+
       row->header = r == 0;
-      table_row(m, row, s, len, n->ncols);
-      s += len + (e != NULL);
+      table_row(markup, row, text, len, node->ncols);
+      text += len + (row_end != NULL);
     }
-    free(n->text.s);
-    n->text = (CTUI_BUF){0};
-  } else {
-    for (int i = 0; i < n->nkids; i++) {
-      finish(m, n->kids[i]);
+
+    free(node->text.s);
+    node->text = (CTUI_BUF){0};
+  }
+
+  else {
+    for (int i = 0; i < node->nkids; i++) {
+      finish(markup, node->kids[i]);
     }
   }
 }
 
 CMARKUP_MARKUP *cmarkup_md(const char *text, size_t len) {
-  CMARKUP_MARKUP *md = cmarkup_new();
-  if (md == NULL) {
+  CMARKUP_MARKUP *markup = cmarkup_new();
+  if (markup == NULL) {
     return NULL;
   }
-  MD_P p = {.md = md};
+
+  MD_P parser = {.md = markup};
   CTUI_BUF line = {0};
   size_t i = 0;
+
   while (i < len) {
     /* one line, tabs to the next multiple of 4, a NUL as U+FFFD */
     line.len = 0;
     ctui_buf_add(&line, "", 0);
     int col = 0;
+
     for (; i < len && text[i] != '\n'; i++) {
       char ch = text[i];
       if (ch == '\t') {
         do {
           ctui_buf_add(&line, " ", 1);
         } while (++col % 4);
-      } else if (ch == '\0') {
+      }
+
+      else if (ch == '\0') {
         ctui_buf_add(&line, "\xef\xbf\xbd", 3);
         col++;
-      } else if (!(ch == '\r' && (i + 1 == len || text[i + 1] == '\n'))) {
+      }
+
+      else if (!(ch == '\r' && (i + 1 == len || text[i + 1] == '\n'))) {
         ctui_buf_add(&line, &ch, 1);
         col += ((unsigned char)ch & 0xc0) != 0x80;
       }
     }
+
     i++;
-    md_line(&p, line.s);
+    md_line(&parser, line.s);
   }
+
   free(line.s);
-  node_close(md, md->root);
-  finish(md, md->root);
+  node_close(markup, markup->root);
+  finish(markup, markup->root);
   cmarkup_logf(CMARKUP_LOG_DEBUG,
                "markdown: %zu bytes, %d spans, %d links, "
                "%d refs",
-               len, md->nspans, md->nlinks, md->nrefs);
-  return md;
+               len, markup->nspans, markup->nlinks, markup->nrefs);
+
+  return markup;
 }

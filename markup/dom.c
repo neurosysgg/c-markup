@@ -30,6 +30,7 @@ static int in(const char *name, const char *const *list) {
       return 1;
     }
   }
+
   return 0;
 }
 
@@ -57,710 +58,892 @@ static const char *const scopes[] = {"table",  "td",       "th",      "caption",
 static const char *const table_parts[] = {
     "table", "tbody", "thead", "tfoot", "tr", "td", "th", "caption", NULL};
 
-static const char *name_of(const CMARKUP_DOM *d, int node) {
-  return d->pool.s + d->nodes[node].name;
+static const char *name_of(const CMARKUP_DOM *dom, int node) {
+  return dom->pool.s + dom->nodes[node].name;
 }
 
-static uint32_t pool_add(B *b, const char *s, size_t n) {
-  CTUI_BUF *p = &b->d->pool;
-  size_t at = p->len;
-  ctui_buf_add(p, s, n);
-  ctui_buf_add(p, "", 1);
-  if (p->s == NULL || at > UINT32_MAX - n - 2) {
-    b->failed = 1;
+static uint32_t pool_add(B *builder, const char *text, size_t len) {
+  CTUI_BUF *pool = &builder->d->pool;
+  size_t at = pool->len;
+
+  ctui_buf_add(pool, text, len);
+  ctui_buf_add(pool, "", 1);
+
+  if (pool->s == NULL || at > UINT32_MAX - len - 2) {
+    builder->failed = 1;
     return 0;
   }
+
   return (uint32_t)at;
 }
 
-static int node_new(B *b, int type, size_t off) {
-  CMARKUP_DOM *d = b->d;
-  if (d->nnodes == d->cap) {
-    int cap = d->cap ? d->cap * 2 : 64;
-    CMARKUP_DOM_NODE *n = realloc(d->nodes, (size_t)cap * sizeof *n);
-    if (n == NULL) {
-      b->failed = 1;
+static int node_new(B *builder, int type, size_t offset) {
+  CMARKUP_DOM *dom = builder->d;
+  if (dom->nnodes == dom->cap) {
+    int cap = dom->cap ? dom->cap * 2 : 64;
+    CMARKUP_DOM_NODE *grown = realloc(dom->nodes, (size_t)cap * sizeof *grown);
+
+    if (grown == NULL) {
+      builder->failed = 1;
       return -1;
     }
-    d->nodes = n;
-    d->cap = cap;
+
+    dom->nodes = grown;
+    dom->cap = cap;
   }
-  int i = d->nnodes++;
-  int parent = b->stack[b->depth - 1];
-  CMARKUP_DOM_NODE *p = &d->nodes[parent];
-  d->nodes[i] = (CMARKUP_DOM_NODE){.type = (uint8_t)type,
-                                   .parent = parent,
-                                   .first = -1,
-                                   .last = -1,
-                                   .prev = p->last,
-                                   .next = -1,
-                                   .off = (uint32_t)off};
-  if (p->last >= 0) {
-    d->nodes[p->last].next = i;
-  } else {
-    p->first = i;
+
+  int i = dom->nnodes++;
+  int parent = builder->stack[builder->depth - 1];
+  CMARKUP_DOM_NODE *parent_record = &dom->nodes[parent];
+
+  dom->nodes[i] = (CMARKUP_DOM_NODE){.type = (uint8_t)type,
+                                     .parent = parent,
+                                     .first = -1,
+                                     .last = -1,
+                                     .prev = parent_record->last,
+                                     .next = -1,
+                                     .off = (uint32_t)offset};
+  if (parent_record->last >= 0) {
+    dom->nodes[parent_record->last].next = i;
   }
-  p->last = i;
+
+  else {
+    parent_record->first = i;
+  }
+
+  parent_record->last = i;
   return i;
 }
 
-/* the open elements down to stack depth k closed: k's own ending at end
+/* the open elements down to depth closed: that one's own ending at end
  * (after its end tag), the ones inside it at at (where that tag starts) */
-static void pop_to(B *b, int k, size_t at, size_t end) {
-  while (b->depth > k) {
-    int e = b->stack[--b->depth];
-    CMARKUP_DOM_NODE *n = &b->d->nodes[e];
-    n->len = (uint32_t)((b->depth == k ? end : at) - n->off);
-    const char *nm = name_of(b->d, e);
-    if (b->foreign > 0 && (!strcmp(nm, "svg") || !strcmp(nm, "math"))) {
-      b->foreign--;
+static void pop_to(B *builder, int depth, size_t at, size_t end) {
+  while (builder->depth > depth) {
+    int elem = builder->stack[--builder->depth];
+    CMARKUP_DOM_NODE *record = &builder->d->nodes[elem];
+    record->len =
+        (uint32_t)((builder->depth == depth ? end : at) - record->off);
+    const char *name = name_of(builder->d, elem);
+
+    if (builder->foreign > 0 &&
+        (!strcmp(name, "svg") || !strcmp(name, "math"))) {
+      builder->foreign--;
     }
   }
 }
 
 /* the depth of the nearest open element named name, looking no further
  * than an element in stop (nor a scope element, when scope); 0 = none */
-static int find_open(B *b, const char *name, const char *const *stop,
+static int find_open(B *builder, const char *name, const char *const *stop,
                      int scope) {
-  for (int k = b->depth - 1; k > 0; k--) {
-    const char *nm = name_of(b->d, b->stack[k]);
-    if (!strcmp(nm, name)) {
+  for (int k = builder->depth - 1; k > 0; k--) {
+    const char *open_name = name_of(builder->d, builder->stack[k]);
+    if (!strcmp(open_name, name)) {
       return k;
     }
-    if ((stop && in(nm, stop)) || (scope && in(nm, scopes))) {
+
+    if ((stop && in(open_name, stop)) || (scope && in(open_name, scopes))) {
       return 0;
     }
   }
+
   return 0;
 }
 
-static void close_named(B *b, const char *name, const char *const *stop,
+static void close_named(B *builder, const char *name, const char *const *stop,
                         int scope, size_t at) {
-  int k = find_open(b, name, stop, scope);
-  if (k) {
-    pop_to(b, k, at, at);
+  int depth = find_open(builder, name, stop, scope);
+  if (depth) {
+    pop_to(builder, depth, at, at);
   }
 }
 
 /* what a start tag closes first: the end tags people leave out */
-static void implied(B *b, const char *nm, size_t at) {
+static void implied(B *builder, const char *name, size_t at) {
   static const char *const in_list[] = {"ul", "ol", "menu", "table", NULL};
   static const char *const in_dl[] = {"dl", "table", NULL};
   static const char *const in_row[] = {"tr", "table", NULL};
   static const char *const in_table[] = {"table", NULL};
   static const char *const in_select[] = {"select", "table", NULL};
-  if (in(nm, p_closers)) {
-    close_named(b, "p", NULL, 1, at);
+
+  if (in(name, p_closers)) {
+    close_named(builder, "p", NULL, 1, at);
   }
-  if (!strcmp(nm, "li")) {
-    close_named(b, "li", in_list, 1, at);
-  } else if (!strcmp(nm, "dt") || !strcmp(nm, "dd")) {
-    close_named(b, "dt", in_dl, 1, at);
-    close_named(b, "dd", in_dl, 1, at);
-  } else if (!strcmp(nm, "td") || !strcmp(nm, "th")) {
-    close_named(b, "td", in_row, 0, at);
-    close_named(b, "th", in_row, 0, at);
-  } else if (!strcmp(nm, "tr")) {
-    close_named(b, "tr", in_table, 0, at);
-  } else if (!strcmp(nm, "tbody") || !strcmp(nm, "thead") ||
-             !strcmp(nm, "tfoot")) {
-    close_named(b, "tbody", in_table, 0, at);
-    close_named(b, "thead", in_table, 0, at);
-    close_named(b, "tfoot", in_table, 0, at);
-  } else if (!strcmp(nm, "option") || !strcmp(nm, "optgroup")) {
-    close_named(b, "option", in_select, 0, at);
-    if (!strcmp(nm, "optgroup")) {
-      close_named(b, "optgroup", in_select, 0, at);
+
+  if (!strcmp(name, "li")) {
+    close_named(builder, "li", in_list, 1, at);
+  }
+
+  else if (!strcmp(name, "dt") || !strcmp(name, "dd")) {
+    close_named(builder, "dt", in_dl, 1, at);
+    close_named(builder, "dd", in_dl, 1, at);
+  }
+
+  else if (!strcmp(name, "td") || !strcmp(name, "th")) {
+    close_named(builder, "td", in_row, 0, at);
+    close_named(builder, "th", in_row, 0, at);
+  }
+
+  else if (!strcmp(name, "tr")) {
+    close_named(builder, "tr", in_table, 0, at);
+  }
+
+  else if (!strcmp(name, "tbody") || !strcmp(name, "thead") ||
+           !strcmp(name, "tfoot")) {
+    close_named(builder, "tbody", in_table, 0, at);
+    close_named(builder, "thead", in_table, 0, at);
+    close_named(builder, "tfoot", in_table, 0, at);
+  }
+
+  else if (!strcmp(name, "option") || !strcmp(name, "optgroup")) {
+    close_named(builder, "option", in_select, 0, at);
+    if (!strcmp(name, "optgroup")) {
+      close_named(builder, "optgroup", in_select, 0, at);
     }
-  } else if (nm[0] == 'h' && nm[1] >= '1' && nm[1] <= '6' && !nm[2]) {
-    const char *cur = name_of(b->d, b->stack[b->depth - 1]);
+  }
+
+  else if (name[0] == 'h' && name[1] >= '1' && name[1] <= '6' && !name[2]) {
+    const char *cur = name_of(builder->d, builder->stack[builder->depth - 1]);
     if (cur[0] == 'h' && cur[1] >= '1' && cur[1] <= '6' && !cur[2]) {
-      pop_to(b, b->depth - 1, at, at);
+      pop_to(builder, builder->depth - 1, at, at);
     }
-  } else if (!strcmp(nm, "a")) {
-    close_named(b, "a", NULL, 1, at);
+  }
+
+  else if (!strcmp(name, "a")) {
+    close_named(builder, "a", NULL, 1, at);
   }
 }
 
-static int is_ws(char c) {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+static int is_ws(char ch) {
+  return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f';
 }
 
-static void add_attr(B *b, int e, const char *s, size_t an, size_t alen,
-                     size_t v, size_t vlen) {
-  CMARKUP_DOM *d = b->d;
-  if (d->nattrs == d->acap) {
-    int cap = d->acap ? d->acap * 2 : 64;
-    CMARKUP_DOM_ATTR *a = realloc(d->attrs, (size_t)cap * sizeof *a);
-    if (a == NULL) {
-      b->failed = 1;
+static void add_attr(B *builder, int elem, const char *text, size_t name_at,
+                     size_t name_len, size_t value_at, size_t value_len) {
+  CMARKUP_DOM *dom = builder->d;
+  if (dom->nattrs == dom->acap) {
+    int cap = dom->acap ? dom->acap * 2 : 64;
+    CMARKUP_DOM_ATTR *attr = realloc(dom->attrs, (size_t)cap * sizeof *attr);
+
+    if (attr == NULL) {
+      builder->failed = 1;
       return;
     }
-    d->attrs = a;
-    d->acap = cap;
+
+    dom->attrs = attr;
+    dom->acap = cap;
   }
+
   char name[64];
-  if (alen >= sizeof name) {
-    alen = sizeof name - 1;
+  if (name_len >= sizeof name) {
+    name_len = sizeof name - 1;
   }
-  for (size_t i = 0; i < alen; i++) {
-    name[i] = (char)tolower((unsigned char)s[an + i]);
+
+  for (size_t i = 0; i < name_len; i++) {
+    name[i] = (char)tolower((unsigned char)text[name_at + i]);
   }
-  CMARKUP_DOM_ATTR *a = &d->attrs[d->nattrs];
-  a->name = pool_add(b, name, alen);
-  a->raw = (uint32_t)v;
-  a->raw_len = (uint32_t)vlen;
-  CTUI_BUF dec = {0};
-  ctui_buf_add(&dec, "", 0);
-  for (size_t i = v; i < v + vlen;) {
-    char ent[8];
-    size_t k = s[i] == '&' ? cmarkup_entity(s + i, v + vlen - i, ent) : 0;
-    if (k) {
-      ctui_buf_add(&dec, ent, strlen(ent));
-      i += k;
-    } else {
-      ctui_buf_add(&dec, s + i, 1);
+
+  CMARKUP_DOM_ATTR *attr = &dom->attrs[dom->nattrs];
+  attr->name = pool_add(builder, name, name_len);
+  attr->raw = (uint32_t)value_at;
+  attr->raw_len = (uint32_t)value_len;
+  CTUI_BUF decoded = {0};
+
+  ctui_buf_add(&decoded, "", 0);
+  for (size_t i = value_at; i < value_at + value_len;) {
+    char entity[8];
+    size_t entity_len =
+        text[i] == '&'
+            ? cmarkup_entity(text + i, value_at + value_len - i, entity)
+            : 0;
+
+    if (entity_len) {
+      ctui_buf_add(&decoded, entity, strlen(entity));
+      i += entity_len;
+    }
+
+    else {
+      ctui_buf_add(&decoded, text + i, 1);
       i++;
     }
   }
-  a->value = pool_add(b, dec.s ? dec.s : "", dec.len);
-  free(dec.s);
-  if (d->nodes[e].nattr == 0) {
-    d->nodes[e].attr = (uint32_t)d->nattrs;
+
+  attr->value = pool_add(builder, decoded.s ? decoded.s : "", decoded.len);
+  free(decoded.s);
+
+  if (dom->nodes[elem].nattr == 0) {
+    dom->nodes[elem].attr = (uint32_t)dom->nattrs;
   }
-  d->nodes[e].nattr++;
-  d->nattrs++;
+
+  dom->nodes[elem].nattr++;
+  dom->nattrs++;
 }
 
-/* a start tag's attributes from i (after its name) into element e, up to
+/* a start tag's attributes from i (after its name) into elem, up to
  * its '>': the offset after it, 0 if the tag never ends (then it's text) */
-static size_t attrs(B *b, int e, const char *s, size_t n, size_t i, int *self) {
-  *self = 0;
-  while (i < n) {
-    while (i < n && is_ws(s[i])) {
+static size_t attrs(B *builder, int elem, const char *text, size_t len,
+                    size_t i, int *self_closing) {
+  *self_closing = 0;
+  while (i < len) {
+    while (i < len && is_ws(text[i])) {
       i++;
     }
-    if (i < n && s[i] == '>') {
+
+    if (i < len && text[i] == '>') {
       return i + 1;
     }
-    if (i + 1 < n && s[i] == '/' && s[i + 1] == '>') {
-      *self = 1;
+
+    if (i + 1 < len && text[i] == '/' && text[i + 1] == '>') {
+      *self_closing = 1;
       return i + 2;
     }
-    size_t an = i;
-    while (i < n && s[i] != '=' && s[i] != '>' && !is_ws(s[i]) &&
-           !(s[i] == '/' && (i == an || (i + 1 < n && s[i + 1] == '>')))) {
+
+    size_t name_at = i;
+    while (i < len && text[i] != '=' && text[i] != '>' && !is_ws(text[i]) &&
+           !(text[i] == '/' &&
+             (i == name_at || (i + 1 < len && text[i + 1] == '>')))) {
       i++;
     }
-    if (i == an) {
+
+    if (i == name_at) {
       i++; /* a stray '/' or '=' */
       continue;
     }
-    size_t alen = i - an;
-    while (i < n && is_ws(s[i])) {
+
+    size_t name_len = i - name_at;
+    while (i < len && is_ws(text[i])) {
       i++;
     }
-    size_t v = i, vlen = 0;
-    if (i < n && s[i] == '=') {
+
+    size_t value_at = i;
+    size_t value_len = 0;
+
+    if (i < len && text[i] == '=') {
       i++;
-      while (i < n && is_ws(s[i])) {
+      while (i < len && is_ws(text[i])) {
         i++;
       }
-      if (i < n && (s[i] == '"' || s[i] == '\'')) {
-        char q = s[i++];
-        v = i;
-        while (i < n && s[i] != q) {
+
+      if (i < len && (text[i] == '"' || text[i] == '\'')) {
+        char quote = text[i++];
+        value_at = i;
+
+        while (i < len && text[i] != quote) {
           i++;
         }
-        if (i >= n) {
+
+        if (i >= len) {
           return 0;
         }
-        vlen = i - v;
+
+        value_len = i - value_at;
         i++;
-      } else {
-        v = i;
-        while (i < n && !is_ws(s[i]) && s[i] != '>') {
+      }
+
+      else {
+        value_at = i;
+        while (i < len && !is_ws(text[i]) && text[i] != '>') {
           i++;
         }
-        vlen = i - v;
+
+        value_len = i - value_at;
       }
     }
-    if (e >= 0 && b->d->nodes[e].nattr < 256) {
-      add_attr(b, e, s, an, alen, v, vlen);
+
+    if (elem >= 0 && builder->d->nodes[elem].nattr < 256) {
+      add_attr(builder, elem, text, name_at, name_len, value_at, value_len);
     }
   }
+
   return 0;
 }
 
-static int name_char(char c) {
-  return isalnum((unsigned char)c) || c == '-' || c == ':' || c == '_' ||
-         c == '.' || (unsigned char)c >= 0x80;
+static int name_char(char ch) {
+  return isalnum((unsigned char)ch) || ch == '-' || ch == ':' || ch == '_' ||
+         ch == '.' || (unsigned char)ch >= 0x80;
 }
 
 /* where raw text for name ends from i: the start of its "</name" */
-static size_t raw_end(const char *s, size_t n, size_t i, const char *name) {
-  size_t k = strlen(name);
+static size_t raw_end(const char *text, size_t len, size_t i,
+                      const char *name) {
+  size_t name_len = strlen(name);
   if (!strcmp(name, "plaintext")) {
-    return n;
+    return len;
   }
-  for (; i < n; i++) {
-    if (s[i] == '<' && i + 2 + k <= n && s[i + 1] == '/' &&
-        strncasecmp(s + i + 2, name, k) == 0 &&
-        (i + 2 + k == n || is_ws(s[i + 2 + k]) || s[i + 2 + k] == '>' ||
-         s[i + 2 + k] == '/')) {
+
+  for (; i < len; i++) {
+    if (text[i] == '<' && i + 2 + name_len <= len && text[i + 1] == '/' &&
+        strncasecmp(text + i + 2, name, name_len) == 0 &&
+        (i + 2 + name_len == len || is_ws(text[i + 2 + name_len]) ||
+         text[i + 2 + name_len] == '>' || text[i + 2 + name_len] == '/')) {
       return i;
     }
   }
-  return n;
+
+  return len;
 }
 
-/* a tag at s[i] ('<'): the offset after it, 0 if it's no tag (text) */
-static size_t tag(B *b, const char *s, size_t n, size_t i) {
-  if (i + 3 < n && !memcmp(s + i, "<!--", 4)) {
-    const char *e = NULL;
-    for (size_t k = i + 4; k + 2 < n && !e; k++) {
-      if (!memcmp(s + k, "-->", 3)) {
-        e = s + k;
+/* a tag at text[i] ('<'): the offset after it, 0 if it's no tag (text) */
+static size_t tag(B *builder, const char *text, size_t len, size_t i) {
+  if (i + 3 < len && !memcmp(text + i, "<!--", 4)) {
+    const char *comment_end = NULL;
+    for (size_t k = i + 4; k + 2 < len && !comment_end; k++) {
+      if (!memcmp(text + k, "-->", 3)) {
+        comment_end = text + k;
       }
     }
-    return e ? (size_t)(e - s) + 3 : n;
+
+    return comment_end ? (size_t)(comment_end - text) + 3 : len;
   }
-  if (i + 1 < n && (s[i + 1] == '!' || s[i + 1] == '?')) {
-    const char *e = memchr(s + i, '>', n - i);
-    return e ? (size_t)(e - s) + 1 : n;
+
+  if (i + 1 < len && (text[i + 1] == '!' || text[i + 1] == '?')) {
+    const char *decl_end = memchr(text + i, '>', len - i);
+    return decl_end ? (size_t)(decl_end - text) + 1 : len;
   }
-  int close = i + 1 < n && s[i + 1] == '/';
+
+  int close = i + 1 < len && text[i + 1] == '/';
   size_t at = i + 1 + (size_t)close;
-  if (at >= n || !isalpha((unsigned char)s[at])) {
+
+  if (at >= len || !isalpha((unsigned char)text[at])) {
     return 0;
   }
+
   char name[64];
-  size_t k = 0;
-  for (; at < n && name_char(s[at]); at++) {
-    if (k + 1 < sizeof name) {
-      name[k++] = (char)tolower((unsigned char)s[at]);
+  size_t name_len = 0;
+
+  for (; at < len && name_char(text[at]); at++) {
+    if (name_len + 1 < sizeof name) {
+      name[name_len++] = (char)tolower((unsigned char)text[at]);
     }
   }
-  name[k] = '\0';
-  if (at < n && !is_ws(s[at]) && s[at] != '/' && s[at] != '>') {
+
+  name[name_len] = '\0';
+  if (at < len && !is_ws(text[at]) && text[at] != '/' && text[at] != '>') {
     return 0;
   }
+
   if (close) {
-    const char *e = memchr(s + at, '>', n - at);
-    if (e == NULL) {
+    const char *tag_end = memchr(text + at, '>', len - at);
+    if (tag_end == NULL) {
       return 0;
     }
-    size_t end = (size_t)(e - s) + 1;
+
+    size_t end = (size_t)(tag_end - text) + 1;
     if (!strcmp(name, "body") || !strcmp(name, "html")) {
       return end;
     }
+
     /* as browsers do: a stray </p> is an empty paragraph, </br> a break */
-    if ((!strcmp(name, "p") && !find_open(b, "p", NULL, 1)) ||
+    if ((!strcmp(name, "p") && !find_open(builder, "p", NULL, 1)) ||
         !strcmp(name, "br")) {
-      int ni = node_new(b, CMARKUP_DOM_ELEM, i);
-      if (ni >= 0) {
-        b->d->nodes[ni].name = pool_add(b, name, k);
-        b->d->nodes[ni].len = (uint32_t)(end - i);
+      int empty = node_new(builder, CMARKUP_DOM_ELEM, i);
+      if (empty >= 0) {
+        builder->d->nodes[empty].name = pool_add(builder, name, name_len);
+        builder->d->nodes[empty].len = (uint32_t)(end - i);
       }
+
       return end;
     }
+
     /* a table's parts only close inside their table ("</td>" not an
      * outer one's), anything else not past a table cell or the like */
-    static const char *const tab[] = {"table", NULL};
-    int tp = in(name, table_parts);
-    int k2 = find_open(b, name, tp && strcmp(name, "table") ? tab : NULL, !tp);
-    if (k2) {
-      pop_to(b, k2, i, end);
+    static const char *const table_only[] = {"table", NULL};
+    int is_part = in(name, table_parts);
+    int depth = find_open(builder, name,
+                          is_part && strcmp(name, "table") ? table_only : NULL,
+                          !is_part);
+
+    if (depth) {
+      pop_to(builder, depth, i, end);
     }
+
     return end;
   }
-  implied(b, name, i);
-  int e = node_new(b, CMARKUP_DOM_ELEM, i);
-  if (e < 0) {
-    return n;
+
+  implied(builder, name, i);
+  int elem = node_new(builder, CMARKUP_DOM_ELEM, i);
+
+  if (elem < 0) {
+    return len;
   }
-  b->d->nodes[e].name = pool_add(b, name, k);
-  int self;
-  size_t end = attrs(b, e, s, n, at, &self);
+
+  builder->d->nodes[elem].name = pool_add(builder, name, name_len);
+  int self_closing;
+  size_t end = attrs(builder, elem, text, len, at, &self_closing);
+
   if (end == 0) {
     /* a tag that never ends: text after all, the element undone */
-    CMARKUP_DOM *d = b->d;
-    CMARKUP_DOM_NODE *p = &d->nodes[d->nodes[e].parent];
-    d->nattrs -= (int)d->nodes[e].nattr;
-    p->last = d->nodes[e].prev;
-    if (p->last >= 0) {
-      d->nodes[p->last].next = -1;
-    } else {
-      p->first = -1;
+    CMARKUP_DOM *dom = builder->d;
+    CMARKUP_DOM_NODE *parent = &dom->nodes[dom->nodes[elem].parent];
+
+    dom->nattrs -= (int)dom->nodes[elem].nattr;
+    parent->last = dom->nodes[elem].prev;
+
+    if (parent->last >= 0) {
+      dom->nodes[parent->last].next = -1;
     }
-    d->nnodes--;
+
+    else {
+      parent->first = -1;
+    }
+
+    dom->nnodes--;
     return 0;
   }
-  CMARKUP_DOM_NODE *node = &b->d->nodes[e];
+
+  CMARKUP_DOM_NODE *record = &builder->d->nodes[elem];
   int foreign_root = !strcmp(name, "svg") || !strcmp(name, "math");
-  if (in(name, voids) || (self && (b->foreign || foreign_root))) {
-    node->len = (uint32_t)(end - i);
+
+  if (in(name, voids) || (self_closing && (builder->foreign || foreign_root))) {
+    record->len = (uint32_t)(end - i);
     return end;
   }
+
   /* svg's <title> is an element like any other */
-  if (in(name, raws) &&
-      (!b->foreign || !strcmp(name, "script") || !strcmp(name, "style"))) {
-    size_t stop = raw_end(s, n, end, name);
-    node->raw = 1;
-    if (stop > end && b->depth < DOM_MAX_DEPTH) {
-      b->stack[b->depth++] = e;
-      node_new(b, CMARKUP_DOM_TEXT, end);
-      int t = b->d->nodes[e].last;
-      if (t >= 0) {
-        b->d->nodes[t].len = (uint32_t)(stop - end);
+  if (in(name, raws) && (!builder->foreign || !strcmp(name, "script") ||
+                         !strcmp(name, "style"))) {
+    size_t stop = raw_end(text, len, end, name);
+    record->raw = 1;
+
+    if (stop > end && builder->depth < DOM_MAX_DEPTH) {
+      builder->stack[builder->depth++] = elem;
+      node_new(builder, CMARKUP_DOM_TEXT, end);
+      int text_node = builder->d->nodes[elem].last;
+
+      if (text_node >= 0) {
+        builder->d->nodes[text_node].len = (uint32_t)(stop - end);
       }
-      b->depth--;
+
+      builder->depth--;
     }
-    const char *gt = stop < n ? memchr(s + stop, '>', n - stop) : NULL;
-    size_t after = gt ? (size_t)(gt - s) + 1 : n;
-    b->d->nodes[e].len = (uint32_t)(after - i);
+
+    const char *tag_end =
+        stop < len ? memchr(text + stop, '>', len - stop) : NULL;
+    size_t after = tag_end ? (size_t)(tag_end - text) + 1 : len;
+
+    builder->d->nodes[elem].len = (uint32_t)(after - i);
     return after;
   }
-  if (b->depth < DOM_MAX_DEPTH) {
-    b->stack[b->depth++] = e;
-    b->foreign += foreign_root;
-  } else {
-    node->len = (uint32_t)(end - i);
+
+  if (builder->depth < DOM_MAX_DEPTH) {
+    builder->stack[builder->depth++] = elem;
+    builder->foreign += foreign_root;
   }
+
+  else {
+    record->len = (uint32_t)(end - i);
+  }
+
   return end;
 }
 
-/* p's children's nth and its nelems counted */
-static void count(CMARKUP_DOM *d, int p) {
+/* parent's children's nth and its nelems counted */
+static void count(CMARKUP_DOM *dom, int parent) {
   int nth = 0;
-  for (int c = d->nodes[p].first; c >= 0; c = d->nodes[c].next) {
-    if (d->nodes[c].type == CMARKUP_DOM_ELEM) {
-      d->nodes[c].nth = ++nth;
+  for (int child = dom->nodes[parent].first; child >= 0;
+       child = dom->nodes[child].next) {
+    if (dom->nodes[child].type == CMARKUP_DOM_ELEM) {
+      dom->nodes[child].nth = ++nth;
     }
   }
-  d->nodes[p].nelems = nth;
+
+  dom->nodes[parent].nelems = nth;
 }
 
-static void counts(CMARKUP_DOM *d) {
-  for (int p = 0; p < d->nnodes; p++) {
-    count(d, p);
+static void counts(CMARKUP_DOM *dom) {
+  for (int parent = 0; parent < dom->nnodes; parent++) {
+    count(dom, parent);
   }
 }
 
-void cmarkup_dom_free(CMARKUP_DOM *d) {
-  if (d == NULL) {
+void cmarkup_dom_free(CMARKUP_DOM *dom) {
+  if (dom == NULL) {
     return;
   }
-  free(d->src);
-  free(d->nodes);
-  free(d->attrs);
-  free(d->pool.s);
-  cmarkup_dom_ears_free(d);
-  free(d);
+
+  free(dom->src);
+  free(dom->nodes);
+  free(dom->attrs);
+  free(dom->pool.s);
+  cmarkup_dom_ears_free(dom);
+  free(dom);
 }
 
-CMARKUP_DOM *cmarkup_dom_parse(const char *s, size_t n) {
-  CMARKUP_DOM *d = calloc(1, sizeof *d);
-  if (d == NULL || n > UINT32_MAX - 1 || (d->src = malloc(n + 1)) == NULL) {
-    free(d);
+CMARKUP_DOM *cmarkup_dom_parse(const char *text, size_t len) {
+  CMARKUP_DOM *dom = calloc(1, sizeof *dom);
+  if (dom == NULL || len > UINT32_MAX - 1 ||
+      (dom->src = malloc(len + 1)) == NULL) {
+    free(dom);
     return NULL;
   }
-  memcpy(d->src, s, n);
-  d->src[n] = '\0';
-  d->len = n;
-  s = d->src;
-  B b = {.d = d};
-  pool_add(&b, "", 0);
-  b.depth = 1;
-  b.stack[0] = 0;
-  d->nodes = calloc(64, sizeof *d->nodes);
-  if (d->nodes == NULL) {
-    cmarkup_dom_free(d);
+
+  memcpy(dom->src, text, len);
+  dom->src[len] = '\0';
+  dom->len = len;
+  text = dom->src;
+  B builder = {.d = dom};
+
+  pool_add(&builder, "", 0);
+  builder.depth = 1;
+  builder.stack[0] = 0;
+  dom->nodes = calloc(64, sizeof *dom->nodes);
+
+  if (dom->nodes == NULL) {
+    cmarkup_dom_free(dom);
     return NULL;
   }
-  d->cap = 64;
-  d->nnodes = 1;
-  d->free = -1;
-  d->nodes[0] = (CMARKUP_DOM_NODE){.type = CMARKUP_DOM_DOC,
-                                   .parent = -1,
-                                   .first = -1,
-                                   .last = -1,
-                                   .prev = -1,
-                                   .next = -1,
-                                   .len = (uint32_t)n};
+
+  dom->cap = 64;
+  dom->nnodes = 1;
+  dom->free = -1;
+  dom->nodes[0] = (CMARKUP_DOM_NODE){.type = CMARKUP_DOM_DOC,
+                                     .parent = -1,
+                                     .first = -1,
+                                     .last = -1,
+                                     .prev = -1,
+                                     .next = -1,
+                                     .len = (uint32_t)len};
   size_t i = 0;
-  while (i < n && !b.failed) {
-    if (s[i] == '<') {
-      size_t end = tag(&b, s, n, i);
+
+  while (i < len && !builder.failed) {
+    if (text[i] == '<') {
+      size_t end = tag(&builder, text, len, i);
       if (end) {
         i = end;
         continue;
       }
     }
-    size_t e = i + 1;
-    while (e < n && s[e] != '<') {
-      e++;
+
+    size_t text_end = i + 1;
+    while (text_end < len && text[text_end] != '<') {
+      text_end++;
     }
+
     /* text that goes on from a text node just before joins it */
-    int cur = b.stack[b.depth - 1];
-    int last = d->nodes[cur].last;
-    if (last >= 0 && d->nodes[last].type == CMARKUP_DOM_TEXT &&
-        d->nodes[last].off + d->nodes[last].len == i) {
-      d->nodes[last].len += (uint32_t)(e - i);
-    } else {
-      int t = node_new(&b, CMARKUP_DOM_TEXT, i);
-      if (t >= 0) {
-        d->nodes[t].len = (uint32_t)(e - i);
+    int cur = builder.stack[builder.depth - 1];
+    int last = dom->nodes[cur].last;
+
+    if (last >= 0 && dom->nodes[last].type == CMARKUP_DOM_TEXT &&
+        dom->nodes[last].off + dom->nodes[last].len == i) {
+      dom->nodes[last].len += (uint32_t)(text_end - i);
+    }
+
+    else {
+      int text_node = node_new(&builder, CMARKUP_DOM_TEXT, i);
+      if (text_node >= 0) {
+        dom->nodes[text_node].len = (uint32_t)(text_end - i);
       }
     }
-    i = e;
+
+    i = text_end;
   }
-  pop_to(&b, 1, n, n);
-  if (b.failed) {
-    cmarkup_dom_free(d);
+
+  pop_to(&builder, 1, len, len);
+  if (builder.failed) {
+    cmarkup_dom_free(dom);
     return NULL;
   }
-  counts(d);
-  cmarkup_logf(CMARKUP_LOG_DEBUG, "dom: %zu bytes, %d nodes, %d attributes", n,
-               d->nnodes, d->nattrs);
-  return d;
+
+  counts(dom);
+  cmarkup_logf(CMARKUP_LOG_DEBUG, "dom: %zu bytes, %d nodes, %d attributes",
+               len, dom->nnodes, dom->nattrs);
+  return dom;
 }
 
 /* --- reading it --- */
 
-const char *cmarkup_dom_name(const CMARKUP_DOM *d, int node) {
-  return d->nodes[node].type == CMARKUP_DOM_ELEM ? name_of(d, node) : "";
+const char *cmarkup_dom_name(const CMARKUP_DOM *dom, int node) {
+  return dom->nodes[node].type == CMARKUP_DOM_ELEM ? name_of(dom, node) : "";
 }
 
-const char *cmarkup_dom_attr(const CMARKUP_DOM *d, int node, const char *name) {
-  const CMARKUP_DOM_NODE *n = &d->nodes[node];
-  for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
-    if (!strcmp(d->pool.s + d->attrs[a].name, name)) {
-      return d->pool.s + d->attrs[a].value;
+const char *cmarkup_dom_attr(const CMARKUP_DOM *dom, int node,
+                             const char *name) {
+  const CMARKUP_DOM_NODE *record = &dom->nodes[node];
+  for (uint32_t i = record->attr; i < record->attr + record->nattr; i++) {
+    if (!strcmp(dom->pool.s + dom->attrs[i].name, name)) {
+      return dom->pool.s + dom->attrs[i].value;
     }
   }
+
   return NULL;
 }
 
-/* s in d's pool: its offset, 0 (the empty string's) without memory */
-static uint32_t pool_put(CMARKUP_DOM *d, const char *s) {
-  size_t at = d->pool.len, n = strlen(s);
-  if (at > UINT32_MAX - n - 2) {
+/* text in dom's pool: its offset, 0 (the empty string's) without memory */
+static uint32_t pool_put(CMARKUP_DOM *dom, const char *text) {
+  size_t at = dom->pool.len;
+  size_t len = strlen(text);
+
+  if (at > UINT32_MAX - len - 2) {
     return 0;
   }
-  ctui_buf_add(&d->pool, s, n);
-  ctui_buf_add(&d->pool, "", 1);
-  return d->pool.s ? (uint32_t)at : 0;
+
+  ctui_buf_add(&dom->pool, text, len);
+  ctui_buf_add(&dom->pool, "", 1);
+  return dom->pool.s ? (uint32_t)at : 0;
 }
 
-int cmarkup_dom_set_attr(CMARKUP_DOM *d, int node, const char *name,
+int cmarkup_dom_set_attr(CMARKUP_DOM *dom, int node, const char *name,
                          const char *value) {
-  CMARKUP_DOM_NODE *n = &d->nodes[node];
-  if (n->type != CMARKUP_DOM_ELEM) {
+  CMARKUP_DOM_NODE *record = &dom->nodes[node];
+  if (record->type != CMARKUP_DOM_ELEM) {
     return -1;
   }
-  d->changed = 1;
-  d->version++;
-  for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
-    if (strcmp(d->pool.s + d->attrs[a].name, name)) {
+
+  dom->changed = 1;
+  dom->version++;
+
+  for (uint32_t i = record->attr; i < record->attr + record->nattr; i++) {
+    if (strcmp(dom->pool.s + dom->attrs[i].name, name)) {
       continue;
     }
+
     if (!value) {
       /* the ones after it in the element's moved up */
-      memmove(&d->attrs[a], &d->attrs[a + 1],
-              (n->attr + n->nattr - a - 1) * sizeof *d->attrs);
-      n->nattr--;
+      memmove(&dom->attrs[i], &dom->attrs[i + 1],
+              (record->attr + record->nattr - i - 1) * sizeof *dom->attrs);
+      record->nattr--;
       return 0;
     }
-    uint32_t v = pool_put(d, value);
-    if (!v && *value) {
+
+    uint32_t value_at = pool_put(dom, value);
+    if (!value_at && *value) {
       return -1;
     }
-    d->attrs[a].value = v;
-    d->attrs[a].raw = d->attrs[a].raw_len = 0;
+
+    dom->attrs[i].value = value_at;
+    dom->attrs[i].raw = dom->attrs[i].raw_len = 0;
     return 0;
   }
+
   if (!value) {
     return 0;
   }
+
   /* a new one: the element's attributes moved to the end, it after them */
-  int need = d->nattrs + (int)n->nattr + 1;
-  if (need > d->acap) {
-    int cap = d->acap ? d->acap : 64;
+  int need = dom->nattrs + (int)record->nattr + 1;
+  if (need > dom->acap) {
+    int cap = dom->acap ? dom->acap : 64;
     while (cap < need) {
       cap *= 2;
     }
-    CMARKUP_DOM_ATTR *x = realloc(d->attrs, (size_t)cap * sizeof *x);
-    if (!x) {
+
+    CMARKUP_DOM_ATTR *grown = realloc(dom->attrs, (size_t)cap * sizeof *grown);
+    if (!grown) {
       return -1;
     }
-    d->attrs = x;
-    d->acap = cap;
+
+    dom->attrs = grown;
+    dom->acap = cap;
   }
-  uint32_t nm = pool_put(d, name), v = pool_put(d, value);
-  if (!nm || (!v && *value)) {
+
+  uint32_t name_at = pool_put(dom, name);
+  uint32_t value_at = pool_put(dom, value);
+
+  if (!name_at || (!value_at && *value)) {
     return -1;
   }
-  if (n->nattr && n->attr + n->nattr != (uint32_t)d->nattrs) {
-    memcpy(&d->attrs[d->nattrs], &d->attrs[n->attr],
-           n->nattr * sizeof *d->attrs);
-    n->attr = (uint32_t)d->nattrs;
-    d->nattrs += (int)n->nattr;
-  } else if (!n->nattr) {
-    n->attr = (uint32_t)d->nattrs;
+
+  if (record->nattr && record->attr + record->nattr != (uint32_t)dom->nattrs) {
+    memcpy(&dom->attrs[dom->nattrs], &dom->attrs[record->attr],
+           record->nattr * sizeof *dom->attrs);
+    record->attr = (uint32_t)dom->nattrs;
+    dom->nattrs += (int)record->nattr;
   }
-  d->attrs[d->nattrs++] = (CMARKUP_DOM_ATTR){.name = nm, .value = v};
-  n->nattr++;
+
+  else if (!record->nattr) {
+    record->attr = (uint32_t)dom->nattrs;
+  }
+
+  dom->attrs[dom->nattrs++] =
+      (CMARKUP_DOM_ATTR){.name = name_at, .value = value_at};
+  record->nattr++;
   return 0;
 }
 
-int cmarkup_dom_has_class(const CMARKUP_DOM *d, int node, const char *word) {
-  const char *c = cmarkup_dom_attr(d, node, "class");
-  size_t wl = strlen(word);
-  if (c == NULL || wl == 0) {
+int cmarkup_dom_has_class(const CMARKUP_DOM *dom, int node, const char *word) {
+  const char *cur = cmarkup_dom_attr(dom, node, "class");
+  size_t word_len = strlen(word);
+
+  if (cur == NULL || word_len == 0) {
     return 0;
   }
-  while (*c) {
-    while (is_ws(*c)) {
-      c++;
+
+  while (*cur) {
+    while (is_ws(*cur)) {
+      cur++;
     }
-    const char *e = c;
-    while (*e && !is_ws(*e)) {
-      e++;
+
+    const char *word_end = cur;
+    while (*word_end && !is_ws(*word_end)) {
+      word_end++;
     }
-    if ((size_t)(e - c) == wl && !memcmp(c, word, wl)) {
+
+    if ((size_t)(word_end - cur) == word_len && !memcmp(cur, word, word_len)) {
       return 1;
     }
-    c = e;
+
+    cur = word_end;
   }
+
   return 0;
 }
 
-int cmarkup_dom_next(const CMARKUP_DOM *d, int node, int root, int skip) {
-  if (!skip && d->nodes[node].first >= 0) {
-    return d->nodes[node].first;
+int cmarkup_dom_next(const CMARKUP_DOM *dom, int node, int root, int skip) {
+  if (!skip && dom->nodes[node].first >= 0) {
+    return dom->nodes[node].first;
   }
-  for (int n = node; n >= 0 && n != root; n = d->nodes[n].parent) {
-    if (d->nodes[n].next >= 0) {
-      return d->nodes[n].next;
+
+  for (int up = node; up >= 0 && up != root; up = dom->nodes[up].parent) {
+    if (dom->nodes[up].next >= 0) {
+      return dom->nodes[up].next;
     }
   }
+
   return -1;
 }
 
-int cmarkup_dom_parent_elem(const CMARKUP_DOM *d, int node) {
-  int p = d->nodes[node].parent;
-  return p >= 0 && d->nodes[p].type == CMARKUP_DOM_ELEM ? p : -1;
+int cmarkup_dom_parent_elem(const CMARKUP_DOM *dom, int node) {
+  int parent = dom->nodes[node].parent;
+  return parent >= 0 && dom->nodes[parent].type == CMARKUP_DOM_ELEM ? parent
+                                                                    : -1;
 }
 
-int cmarkup_dom_prev_elem(const CMARKUP_DOM *d, int node) {
-  for (int n = d->nodes[node].prev; n >= 0; n = d->nodes[n].prev) {
-    if (d->nodes[n].type == CMARKUP_DOM_ELEM) {
-      return n;
+int cmarkup_dom_prev_elem(const CMARKUP_DOM *dom, int node) {
+  for (int sibling = dom->nodes[node].prev; sibling >= 0;
+       sibling = dom->nodes[sibling].prev) {
+    if (dom->nodes[sibling].type == CMARKUP_DOM_ELEM) {
+      return sibling;
     }
   }
+
   return -1;
 }
 
-int cmarkup_dom_next_elem(const CMARKUP_DOM *d, int node) {
-  for (int n = d->nodes[node].next; n >= 0; n = d->nodes[n].next) {
-    if (d->nodes[n].type == CMARKUP_DOM_ELEM) {
-      return n;
+int cmarkup_dom_next_elem(const CMARKUP_DOM *dom, int node) {
+  for (int sibling = dom->nodes[node].next; sibling >= 0;
+       sibling = dom->nodes[sibling].next) {
+    if (dom->nodes[sibling].type == CMARKUP_DOM_ELEM) {
+      return sibling;
     }
   }
+
   return -1;
 }
 
-/* s[0..n) decoded, blanks collapsed, onto b (*space: b ends in one) */
-static void text_add(CTUI_BUF *b, const char *s, size_t n, int *space,
+/* text[0..len) decoded, blanks collapsed, onto buf (*space: buf ends in one) */
+static void text_add(CTUI_BUF *buf, const char *text, size_t len, int *space,
                      size_t max) {
-  for (size_t i = 0; i < n && (!max || b->len < max);) {
-    if (is_ws(s[i])) {
+  for (size_t i = 0; i < len && (!max || buf->len < max);) {
+    if (is_ws(text[i])) {
       if (!*space) {
-        ctui_buf_add(b, " ", 1);
+        ctui_buf_add(buf, " ", 1);
         *space = 1;
       }
+
       i++;
       continue;
     }
-    char ent[8];
-    size_t k = s[i] == '&' ? cmarkup_entity(s + i, n - i, ent) : 0;
-    if (k) {
-      ctui_buf_add(b, ent, strlen(ent));
-      i += k;
-    } else {
-      ctui_buf_add(b, s + i, 1);
+
+    char entity[8];
+    size_t entity_len =
+        text[i] == '&' ? cmarkup_entity(text + i, len - i, entity) : 0;
+
+    if (entity_len) {
+      ctui_buf_add(buf, entity, strlen(entity));
+      i += entity_len;
+    }
+
+    else {
+      ctui_buf_add(buf, text + i, 1);
       i++;
     }
+
     *space = 0;
   }
 }
 
-void cmarkup_dom_text(const CMARKUP_DOM *d, int node, CTUI_BUF *b, size_t max) {
-  size_t start = b->len;
+void cmarkup_dom_text(const CMARKUP_DOM *dom, int node, CTUI_BUF *buf,
+                      size_t max) {
+  size_t start = buf->len;
   int space = 1;
+
   if (max) {
     max += start;
   }
-  for (int n = node; n >= 0 && (!max || b->len < max);) {
-    const CMARKUP_DOM_NODE *x = &d->nodes[n];
+
+  for (int at = node; at >= 0 && (!max || buf->len < max);) {
+    const CMARKUP_DOM_NODE *record = &dom->nodes[at];
     /* a script's or a style's inside isn't text, unless asked for */
-    const char *nm = cmarkup_dom_name(d, n);
-    int skip = n != node && x->raw &&
-               (!strcmp(nm, "script") || !strcmp(nm, "style") ||
-                !strcmp(nm, "template"));
-    if (x->type == CMARKUP_DOM_TEXT) {
+    const char *name = cmarkup_dom_name(dom, at);
+    int skip = at != node && record->raw &&
+               (!strcmp(name, "script") || !strcmp(name, "style") ||
+                !strcmp(name, "template"));
+
+    if (record->type == CMARKUP_DOM_TEXT) {
       size_t len;
-      const char *t = cmarkup_dom_chars(d, n, &len);
-      text_add(b, t, len, &space, max);
+      const char *text = cmarkup_dom_chars(dom, at, &len);
+
+      text_add(buf, text, len, &space, max);
     }
-    if (n == node && x->first < 0) {
+
+    if (at == node && record->first < 0) {
       break;
     }
-    n = cmarkup_dom_next(d, n, node, skip);
+
+    at = cmarkup_dom_next(dom, at, node, skip);
   }
-  if (b->len > start && b->s[b->len - 1] == ' ') {
-    b->s[--b->len] = '\0';
+
+  if (buf->len > start && buf->s[buf->len - 1] == ' ') {
+    buf->s[--buf->len] = '\0';
   }
-  if (max && b->len > max) {
-    b->len = max;
-    b->s[max] = '\0';
+
+  if (max && buf->len > max) {
+    buf->len = max;
+    buf->s[max] = '\0';
   }
-  ctui_buf_add(b, "", 0);
+
+  ctui_buf_add(buf, "", 0);
 }
 
-void cmarkup_dom_tag(const CMARKUP_DOM *d, int node, CTUI_BUF *b) {
-  const CMARKUP_DOM_NODE *n = &d->nodes[node];
-  ctui_buf_printf(b, "<%s", cmarkup_dom_name(d, node));
-  for (uint32_t a = n->attr; a < n->attr + n->nattr; a++) {
-    const char *v = d->pool.s + d->attrs[a].value;
-    ctui_buf_printf(b, " %s", d->pool.s + d->attrs[a].name);
-    if (d->attrs[a].raw_len || *v) {
-      ctui_buf_add(b, "=\"", 2);
-      for (; *v; v++) {
-        if (*v == '"') {
-          ctui_buf_add(b, "&quot;", 6);
-        } else {
-          ctui_buf_add(b, is_ws(*v) ? " " : v, 1);
+void cmarkup_dom_tag(const CMARKUP_DOM *dom, int node, CTUI_BUF *buf) {
+  const CMARKUP_DOM_NODE *record = &dom->nodes[node];
+  ctui_buf_printf(buf, "<%s", cmarkup_dom_name(dom, node));
+
+  for (uint32_t i = record->attr; i < record->attr + record->nattr; i++) {
+    const char *value = dom->pool.s + dom->attrs[i].value;
+    ctui_buf_printf(buf, " %s", dom->pool.s + dom->attrs[i].name);
+
+    if (dom->attrs[i].raw_len || *value) {
+      ctui_buf_add(buf, "=\"", 2);
+      for (; *value; value++) {
+        if (*value == '"') {
+          ctui_buf_add(buf, "&quot;", 6);
+        }
+
+        else {
+          ctui_buf_add(buf, is_ws(*value) ? " " : value, 1);
         }
       }
-      ctui_buf_add(b, "\"", 1);
+
+      ctui_buf_add(buf, "\"", 1);
     }
   }
-  ctui_buf_add(b, ">", 1);
+
+  ctui_buf_add(buf, ">", 1);
 }
 
 /* 1 if no other element has id */
-static int id_unique(const CMARKUP_DOM *d, int node, const char *id) {
-  for (int i = cmarkup_dom_next(d, 0, 0, 0); i >= 0;
-       i = cmarkup_dom_next(d, i, 0, 0)) {
-    if (i != node && d->nodes[i].type == CMARKUP_DOM_ELEM) {
-      const char *x = cmarkup_dom_attr(d, i, "id");
-      if (x && !strcmp(x, id)) {
+static int id_unique(const CMARKUP_DOM *dom, int node, const char *id) {
+  for (int i = cmarkup_dom_next(dom, 0, 0, 0); i >= 0;
+       i = cmarkup_dom_next(dom, i, 0, 0)) {
+    if (i != node && dom->nodes[i].type == CMARKUP_DOM_ELEM) {
+      const char *other_id = cmarkup_dom_attr(dom, i, "id");
+      if (other_id && !strcmp(other_id, id)) {
         return 0;
       }
     }
   }
+
   return 1;
 }
 
@@ -770,439 +953,553 @@ static int plain_id(const char *id) {
       (id[0] == '-' && (isdigit((unsigned char)id[1]) || !id[1]))) {
     return 0;
   }
-  for (const char *c = id; *c; c++) {
-    if (!isalnum((unsigned char)*c) && *c != '-' && *c != '_' &&
-        (unsigned char)*c < 0x80) {
+
+  for (const char *cur = id; *cur; cur++) {
+    if (!isalnum((unsigned char)*cur) && *cur != '-' && *cur != '_' &&
+        (unsigned char)*cur < 0x80) {
       return 0;
     }
   }
+
   return 1;
 }
 
 /* a name as a CSS identifier: what isn't a name character escaped
  * ("p:x" -> "p\\:x"), a leading digit as its code point */
-static void ident(CTUI_BUF *b, const char *s) {
-  for (const char *c = s; *c; c++) {
-    unsigned char u = (unsigned char)*c;
-    if (c == s && isdigit(u)) {
-      ctui_buf_printf(b, "\\%x ", u);
-    } else if (isalnum(u) || u == '-' || u == '_' || u >= 0x80) {
-      ctui_buf_add(b, c, 1);
-    } else {
-      ctui_buf_printf(b, "\\%c", *c);
+static void ident(CTUI_BUF *buf, const char *name) {
+  for (const char *cur = name; *cur; cur++) {
+    unsigned char ch = (unsigned char)*cur;
+    if (cur == name && isdigit(ch)) {
+      ctui_buf_printf(buf, "\\%x ", ch);
+    }
+
+    else if (isalnum(ch) || ch == '-' || ch == '_' || ch >= 0x80) {
+      ctui_buf_add(buf, cur, 1);
+    }
+
+    else {
+      ctui_buf_printf(buf, "\\%c", *cur);
     }
   }
 }
 
-void cmarkup_dom_path(const CMARKUP_DOM *d, int node, CTUI_BUF *b) {
+void cmarkup_dom_path(const CMARKUP_DOM *dom, int node, CTUI_BUF *buf) {
   int steps[DOM_MAX_DEPTH + 1];
-  int n = 0;
+  int nsteps = 0;
   int top = -1;
-  for (int e = node; e > 0 && n <= DOM_MAX_DEPTH; e = d->nodes[e].parent) {
-    if (d->nodes[e].type != CMARKUP_DOM_ELEM) {
+
+  for (int elem = node; elem > 0 && nsteps <= DOM_MAX_DEPTH;
+       elem = dom->nodes[elem].parent) {
+    if (dom->nodes[elem].type != CMARKUP_DOM_ELEM) {
       continue;
     }
-    const char *id = cmarkup_dom_attr(d, e, "id");
-    if (id && plain_id(id) && id_unique(d, e, id)) {
-      top = e;
+
+    const char *id = cmarkup_dom_attr(dom, elem, "id");
+    if (id && plain_id(id) && id_unique(dom, elem, id)) {
+      top = elem;
       break;
     }
-    steps[n++] = e;
+
+    steps[nsteps++] = elem;
   }
+
   if (top >= 0) {
-    ctui_buf_printf(b, "#%s", cmarkup_dom_attr(d, top, "id"));
+    ctui_buf_printf(buf, "#%s", cmarkup_dom_attr(dom, top, "id"));
   }
-  for (int k = n - 1; k >= 0; k--) {
-    int e = steps[k];
-    if (b->len) {
-      ctui_buf_add(b, " > ", 3);
+
+  for (int k = nsteps - 1; k >= 0; k--) {
+    int elem = steps[k];
+    if (buf->len) {
+      ctui_buf_add(buf, " > ", 3);
     }
-    const char *nm = cmarkup_dom_name(d, e);
-    if (d->nodes[e].parent == 0) {
+
+    const char *name = cmarkup_dom_name(dom, elem);
+    if (dom->nodes[elem].parent == 0) {
       /* the top: only one of its name, or said to be at the top */
-      int alone = d->nodes[0].nelems == 1;
-      for (int i = cmarkup_dom_next(d, 0, 0, 0); alone && i >= 0;
-           i = cmarkup_dom_next(d, i, 0, 0)) {
-        alone = i == e || d->nodes[i].type != CMARKUP_DOM_ELEM ||
-                strcmp(cmarkup_dom_name(d, i), nm);
+      int alone = dom->nodes[0].nelems == 1;
+      for (int i = cmarkup_dom_next(dom, 0, 0, 0); alone && i >= 0;
+           i = cmarkup_dom_next(dom, i, 0, 0)) {
+        alone = i == elem || dom->nodes[i].type != CMARKUP_DOM_ELEM ||
+                strcmp(cmarkup_dom_name(dom, i), name);
       }
-      ident(b, nm);
+
+      ident(buf, name);
       if (!alone) {
-        ctui_buf_add(b, ":root", 5);
+        ctui_buf_add(buf, ":root", 5);
       }
-      if (!alone && d->nodes[0].nelems > 1) {
-        ctui_buf_printf(b, ":nth-child(%d)", d->nodes[e].nth);
+
+      if (!alone && dom->nodes[0].nelems > 1) {
+        ctui_buf_printf(buf, ":nth-child(%d)", dom->nodes[elem].nth);
       }
-    } else {
+    }
+
+    else {
       /* (a detached one's top has no parent: its name alone) */
-      int up = d->nodes[e].parent;
-      ident(b, nm);
-      if (up > 0 && d->nodes[up].nelems > 1) {
-        ctui_buf_printf(b, ":nth-child(%d)", d->nodes[e].nth);
+      int parent = dom->nodes[elem].parent;
+      ident(buf, name);
+
+      if (parent > 0 && dom->nodes[parent].nelems > 1) {
+        ctui_buf_printf(buf, ":nth-child(%d)", dom->nodes[elem].nth);
       }
     }
   }
-  ctui_buf_add(b, "", 0);
+
+  ctui_buf_add(buf, "", 0);
 }
 
-const char *cmarkup_dom_chars(const CMARKUP_DOM *d, int node, size_t *n) {
-  const CMARKUP_DOM_NODE *x = &d->nodes[node];
-  if (x->type != CMARKUP_DOM_TEXT) {
-    *n = 0;
+const char *cmarkup_dom_chars(const CMARKUP_DOM *dom, int node, size_t *len) {
+  const CMARKUP_DOM_NODE *record = &dom->nodes[node];
+  if (record->type != CMARKUP_DOM_TEXT) {
+    *len = 0;
     return "";
   }
-  *n = x->len;
-  return (x->own ? d->pool.s : d->src) + x->off;
+
+  *len = record->len;
+  return (record->own ? dom->pool.s : dom->src) + record->off;
 }
 
-void cmarkup_dom_html(const CMARKUP_DOM *d, int node, CTUI_BUF *b) {
+void cmarkup_dom_html(const CMARKUP_DOM *dom, int node, CTUI_BUF *buf) {
   int depth = 0;
-  for (int n = node; n >= 0;) {
-    const CMARKUP_DOM_NODE *x = &d->nodes[n];
-    if (x->type == CMARKUP_DOM_TEXT) {
+  for (int at = node; at >= 0;) {
+    const CMARKUP_DOM_NODE *record = &dom->nodes[at];
+    if (record->type == CMARKUP_DOM_TEXT) {
       size_t len;
-      const char *t = cmarkup_dom_chars(d, n, &len);
-      ctui_buf_add(b, t, len);
-    } else if (x->type == CMARKUP_DOM_ELEM) {
-      cmarkup_dom_tag(d, n, b);
+      const char *text = cmarkup_dom_chars(dom, at, &len);
+
+      ctui_buf_add(buf, text, len);
     }
-    if (x->first >= 0) {
-      n = x->first;
+
+    else if (record->type == CMARKUP_DOM_ELEM) {
+      cmarkup_dom_tag(dom, at, buf);
+    }
+
+    if (record->first >= 0) {
+      at = record->first;
       depth++;
       continue;
     }
+
     /* up past what's done, each element closed (a void one has no end
      * tag) */
     for (;;) {
-      const CMARKUP_DOM_NODE *y = &d->nodes[n];
-      if (y->type == CMARKUP_DOM_ELEM &&
-          (y->first >= 0 || !in(name_of(d, n), voids))) {
-        ctui_buf_printf(b, "</%s>", name_of(d, n));
+      const CMARKUP_DOM_NODE *closing = &dom->nodes[at];
+      if (closing->type == CMARKUP_DOM_ELEM &&
+          (closing->first >= 0 || !in(name_of(dom, at), voids))) {
+        ctui_buf_printf(buf, "</%s>", name_of(dom, at));
       }
+
       if (depth == 0) {
-        n = -1;
+        at = -1;
         break;
       }
-      if (y->next >= 0) {
-        n = y->next;
+
+      if (closing->next >= 0) {
+        at = closing->next;
         break;
       }
-      n = y->parent;
+
+      at = closing->parent;
       depth--;
     }
   }
-  ctui_buf_add(b, "", 0);
+
+  ctui_buf_add(buf, "", 0);
 }
 
 /* --- changing it --- */
 
-static int alive(const CMARKUP_DOM *d, int node) {
-  return node >= 0 && node < d->nnodes &&
-         d->nodes[node].type != CMARKUP_DOM_FREE;
+static int alive(const CMARKUP_DOM *dom, int node) {
+  return node >= 0 && node < dom->nnodes &&
+         dom->nodes[node].type != CMARKUP_DOM_FREE;
 }
 
-CMARKUP_DOM_REF cmarkup_dom_ref(const CMARKUP_DOM *d, int node) {
+CMARKUP_DOM_REF cmarkup_dom_ref(const CMARKUP_DOM *dom, int node) {
   return (CMARKUP_DOM_REF){.node = node,
-                           .gen = alive(d, node) ? d->nodes[node].gen : 0};
+                           .gen = alive(dom, node) ? dom->nodes[node].gen : 0};
 }
 
-int cmarkup_dom_deref(const CMARKUP_DOM *d, CMARKUP_DOM_REF r) {
-  return alive(d, r.node) && d->nodes[r.node].gen == r.gen ? r.node : -1;
+int cmarkup_dom_deref(const CMARKUP_DOM *dom, CMARKUP_DOM_REF ref) {
+  return alive(dom, ref.node) && dom->nodes[ref.node].gen == ref.gen ? ref.node
+                                                                     : -1;
 }
 
-int cmarkup_dom_void(const CMARKUP_DOM *d, int node) {
-  return alive(d, node) && d->nodes[node].type == CMARKUP_DOM_ELEM &&
-         in(name_of(d, node), voids);
+int cmarkup_dom_void(const CMARKUP_DOM *dom, int node) {
+  return alive(dom, node) && dom->nodes[node].type == CMARKUP_DOM_ELEM &&
+         in(name_of(dom, node), voids);
 }
 
-int cmarkup_dom_attached(const CMARKUP_DOM *d, int node) {
-  if (!alive(d, node)) {
+int cmarkup_dom_attached(const CMARKUP_DOM *dom, int node) {
+  if (!alive(dom, node)) {
     return 0;
   }
-  int n = node;
-  for (int k = 0; n > 0 && k <= DOM_MAX_DEPTH; k++) {
-    n = d->nodes[n].parent;
+
+  int at = node;
+  for (int k = 0; at > 0 && k <= DOM_MAX_DEPTH; k++) {
+    at = dom->nodes[at].parent;
   }
-  return n == 0;
+
+  return at == 0;
 }
 
 /* a detached node of type: a free slot's, else a new one; -1 without
  * memory */
-static int slot(CMARKUP_DOM *d, int type) {
-  int i = d->free;
+static int slot(CMARKUP_DOM *dom, int type) {
+  int i = dom->free;
   uint32_t gen = 0;
+
   if (i >= 0) {
-    d->free = d->nodes[i].next;
-    gen = d->nodes[i].gen;
-  } else {
-    if (d->nnodes == d->cap) {
-      int cap = d->cap ? d->cap * 2 : 64;
-      CMARKUP_DOM_NODE *n = realloc(d->nodes, (size_t)cap * sizeof *n);
-      if (n == NULL) {
+    dom->free = dom->nodes[i].next;
+    gen = dom->nodes[i].gen;
+  }
+
+  else {
+    if (dom->nnodes == dom->cap) {
+      int cap = dom->cap ? dom->cap * 2 : 64;
+      CMARKUP_DOM_NODE *grown =
+          realloc(dom->nodes, (size_t)cap * sizeof *grown);
+
+      if (grown == NULL) {
         return -1;
       }
-      d->nodes = n;
-      d->cap = cap;
+
+      dom->nodes = grown;
+      dom->cap = cap;
     }
-    i = d->nnodes++;
+
+    i = dom->nnodes++;
   }
-  d->nodes[i] = (CMARKUP_DOM_NODE){.type = (uint8_t)type,
-                                   .gen = gen,
-                                   .parent = -1,
-                                   .first = -1,
-                                   .last = -1,
-                                   .prev = -1,
-                                   .next = -1};
-  d->changed = 1;
-  d->version++;
+
+  dom->nodes[i] = (CMARKUP_DOM_NODE){.type = (uint8_t)type,
+                                     .gen = gen,
+                                     .parent = -1,
+                                     .first = -1,
+                                     .last = -1,
+                                     .prev = -1,
+                                     .next = -1};
+  dom->changed = 1;
+  dom->version++;
+
   return i;
 }
 
-int cmarkup_dom_create(CMARKUP_DOM *d, const char *name) {
-  size_t k = strlen(name);
-  if (k == 0 || k >= 64 || !isalpha((unsigned char)name[0])) {
+int cmarkup_dom_create(CMARKUP_DOM *dom, const char *name) {
+  size_t name_len = strlen(name);
+  if (name_len == 0 || name_len >= 64 || !isalpha((unsigned char)name[0])) {
     return -1;
   }
-  char low[64];
-  for (size_t i = 0; i <= k; i++) {
+
+  char lower_name[64];
+  for (size_t i = 0; i <= name_len; i++) {
     if (name[i] && !name_char(name[i])) {
       return -1;
     }
-    low[i] = (char)tolower((unsigned char)name[i]);
+
+    lower_name[i] = (char)tolower((unsigned char)name[i]);
   }
-  uint32_t nm = pool_put(d, low);
-  int e = nm ? slot(d, CMARKUP_DOM_ELEM) : -1;
-  if (e >= 0) {
-    d->nodes[e].name = nm;
-    d->nodes[e].raw = (uint8_t)in(low, raws);
+
+  uint32_t name_at = pool_put(dom, lower_name);
+  int elem = name_at ? slot(dom, CMARKUP_DOM_ELEM) : -1;
+
+  if (elem >= 0) {
+    dom->nodes[elem].name = name_at;
+    dom->nodes[elem].raw = (uint8_t)in(lower_name, raws);
   }
-  return e;
+
+  return elem;
 }
 
 /* text as a raw element holds it (raw) or escaped -- & and < as entities
- * -- into d's pool: its offset, *n its length; 0 without memory */
-static uint32_t text_put(CMARKUP_DOM *d, const char *text, int raw,
-                         uint32_t *n) {
-  CTUI_BUF t = {0};
-  ctui_buf_add(&t, "", 0);
-  for (const char *c = text; *c; c++) {
-    if (!raw && *c == '&') {
-      ctui_buf_add(&t, "&amp;", 5);
-    } else if (!raw && *c == '<') {
-      ctui_buf_add(&t, "&lt;", 4);
-    } else {
-      ctui_buf_add(&t, c, 1);
+ * -- into dom's pool: its offset, *len its length; 0 without memory */
+static uint32_t text_put(CMARKUP_DOM *dom, const char *text, int raw,
+                         uint32_t *len) {
+  CTUI_BUF escaped = {0};
+  ctui_buf_add(&escaped, "", 0);
+
+  for (const char *cur = text; *cur; cur++) {
+    if (!raw && *cur == '&') {
+      ctui_buf_add(&escaped, "&amp;", 5);
+    }
+
+    else if (!raw && *cur == '<') {
+      ctui_buf_add(&escaped, "&lt;", 4);
+    }
+
+    else {
+      ctui_buf_add(&escaped, cur, 1);
     }
   }
-  uint32_t at = t.s && t.len < UINT32_MAX ? pool_put(d, t.s) : 0;
-  *n = (uint32_t)t.len;
-  free(t.s);
+
+  uint32_t at =
+      escaped.s && escaped.len < UINT32_MAX ? pool_put(dom, escaped.s) : 0;
+  *len = (uint32_t)escaped.len;
+  free(escaped.s);
+
   return at;
 }
 
 /* a text node of text for a parent that is raw or not */
-static int text_new(CMARKUP_DOM *d, const char *text, int raw) {
-  uint32_t n;
-  uint32_t at = text_put(d, text, raw, &n);
-  int t = at ? slot(d, CMARKUP_DOM_TEXT) : -1;
-  if (t >= 0) {
-    d->nodes[t].own = 1;
-    d->nodes[t].off = at;
-    d->nodes[t].len = n;
+static int text_new(CMARKUP_DOM *dom, const char *text, int raw) {
+  uint32_t len;
+  uint32_t at = text_put(dom, text, raw, &len);
+  int node = at ? slot(dom, CMARKUP_DOM_TEXT) : -1;
+
+  if (node >= 0) {
+    dom->nodes[node].own = 1;
+    dom->nodes[node].off = at;
+    dom->nodes[node].len = len;
   }
-  return t;
+
+  return node;
 }
 
-int cmarkup_dom_create_text(CMARKUP_DOM *d, const char *text) {
-  return text_new(d, text, 0);
+int cmarkup_dom_create_text(CMARKUP_DOM *dom, const char *text) {
+  return text_new(dom, text, 0);
 }
 
 /* how many levels node's subtree goes down below it */
-static int height(const CMARKUP_DOM *d, int node) {
-  int most = 0, depth = 0;
-  for (int n = node; n >= 0;) {
-    if (d->nodes[n].first >= 0) {
-      n = d->nodes[n].first;
+static int height(const CMARKUP_DOM *dom, int node) {
+  int most = 0;
+  int depth = 0;
+
+  for (int at = node; at >= 0;) {
+    if (dom->nodes[at].first >= 0) {
+      at = dom->nodes[at].first;
       most = ++depth > most ? depth : most;
       continue;
     }
-    while (n != node && d->nodes[n].next < 0) {
-      n = d->nodes[n].parent;
+
+    while (at != node && dom->nodes[at].next < 0) {
+      at = dom->nodes[at].parent;
       depth--;
     }
-    n = n == node ? -1 : d->nodes[n].next;
+
+    at = at == node ? -1 : dom->nodes[at].next;
   }
+
   return most;
 }
 
-int cmarkup_dom_detach(CMARKUP_DOM *d, int node) {
-  if (!alive(d, node) || node == 0) {
+int cmarkup_dom_detach(CMARKUP_DOM *dom, int node) {
+  if (!alive(dom, node) || node == 0) {
     return -1;
   }
-  CMARKUP_DOM_NODE *x = &d->nodes[node];
-  int p = x->parent;
-  if (p < 0) {
+
+  CMARKUP_DOM_NODE *record = &dom->nodes[node];
+  int parent = record->parent;
+
+  if (parent < 0) {
     return 0;
   }
-  if (x->prev >= 0) {
-    d->nodes[x->prev].next = x->next;
-  } else {
-    d->nodes[p].first = x->next;
+
+  if (record->prev >= 0) {
+    dom->nodes[record->prev].next = record->next;
   }
-  if (x->next >= 0) {
-    d->nodes[x->next].prev = x->prev;
-  } else {
-    d->nodes[p].last = x->prev;
+
+  else {
+    dom->nodes[parent].first = record->next;
   }
-  x->parent = x->prev = x->next = -1;
-  if (x->type == CMARKUP_DOM_ELEM) {
-    count(d, p);
+
+  if (record->next >= 0) {
+    dom->nodes[record->next].prev = record->prev;
   }
-  d->changed = 1;
-  d->version++;
+
+  else {
+    dom->nodes[parent].last = record->prev;
+  }
+
+  record->parent = record->prev = record->next = -1;
+  if (record->type == CMARKUP_DOM_ELEM) {
+    count(dom, parent);
+  }
+
+  dom->changed = 1;
+  dom->version++;
   return 0;
 }
 
-int cmarkup_dom_insert(CMARKUP_DOM *d, int node, int parent, int before) {
-  if (!alive(d, node) || node == 0 || !alive(d, parent) ||
-      d->nodes[parent].type == CMARKUP_DOM_TEXT ||
-      cmarkup_dom_void(d, parent) ||
-      (before >= 0 && (!alive(d, before) || d->nodes[before].parent != parent ||
-                       before == node))) {
+int cmarkup_dom_insert(CMARKUP_DOM *dom, int node, int parent, int before) {
+  if (!alive(dom, node) || node == 0 || !alive(dom, parent) ||
+      dom->nodes[parent].type == CMARKUP_DOM_TEXT ||
+      cmarkup_dom_void(dom, parent) ||
+      (before >= 0 &&
+       (!alive(dom, before) || dom->nodes[before].parent != parent ||
+        before == node))) {
     return -1;
   }
+
   /* not into itself, nor deeper than a parse goes */
   int depth = 0;
-  for (int a = parent; a >= 0; a = d->nodes[a].parent) {
-    if (a == node || ++depth > DOM_MAX_DEPTH) {
+  for (int above = parent; above >= 0; above = dom->nodes[above].parent) {
+    if (above == node || ++depth > DOM_MAX_DEPTH) {
       return -1;
     }
   }
-  if (depth + height(d, node) >= DOM_MAX_DEPTH) {
+
+  if (depth + height(dom, node) >= DOM_MAX_DEPTH) {
     return -1;
   }
-  cmarkup_dom_detach(d, node);
-  CMARKUP_DOM_NODE *x = &d->nodes[node], *p = &d->nodes[parent];
-  x->parent = parent;
-  x->next = before;
-  x->prev = before >= 0 ? d->nodes[before].prev : p->last;
-  if (x->prev >= 0) {
-    d->nodes[x->prev].next = node;
-  } else {
-    p->first = node;
+
+  cmarkup_dom_detach(dom, node);
+  CMARKUP_DOM_NODE *record = &dom->nodes[node];
+  CMARKUP_DOM_NODE *parent_record = &dom->nodes[parent];
+
+  record->parent = parent;
+  record->next = before;
+  record->prev = before >= 0 ? dom->nodes[before].prev : parent_record->last;
+
+  if (record->prev >= 0) {
+    dom->nodes[record->prev].next = node;
   }
+
+  else {
+    parent_record->first = node;
+  }
+
   if (before >= 0) {
-    d->nodes[before].prev = node;
-  } else {
-    p->last = node;
+    dom->nodes[before].prev = node;
   }
-  if (x->type == CMARKUP_DOM_ELEM) {
-    count(d, parent);
+
+  else {
+    parent_record->last = node;
   }
-  d->changed = 1;
-  d->version++;
+
+  if (record->type == CMARKUP_DOM_ELEM) {
+    count(dom, parent);
+  }
+
+  dom->changed = 1;
+  dom->version++;
   return 0;
 }
 
-int cmarkup_dom_remove(CMARKUP_DOM *d, int node) {
-  if (cmarkup_dom_detach(d, node) != 0) {
+int cmarkup_dom_remove(CMARKUP_DOM *dom, int node) {
+  if (cmarkup_dom_detach(dom, node) != 0) {
     return -1;
   }
+
   /* each node in it onto the free list, its generation on: leaves
    * first, each one its parent's first child by then */
-  int n = node;
+  int at = node;
   for (;;) {
-    while (d->nodes[n].first >= 0) {
-      n = d->nodes[n].first;
+    while (dom->nodes[at].first >= 0) {
+      at = dom->nodes[at].first;
     }
-    int up = d->nodes[n].parent, next = d->nodes[n].next;
-    CMARKUP_DOM_NODE *x = &d->nodes[n];
-    uint32_t gen = x->gen + 1;
-    *x = (CMARKUP_DOM_NODE){.type = CMARKUP_DOM_FREE,
-                            .gen = gen,
-                            .parent = -1,
-                            .first = -1,
-                            .last = -1,
-                            .prev = -1,
-                            .next = d->free};
-    d->free = n;
-    if (d->target == n) {
-      d->target = 0;
+
+    int parent = dom->nodes[at].parent;
+    int next = dom->nodes[at].next;
+    CMARKUP_DOM_NODE *record = &dom->nodes[at];
+    uint32_t gen = record->gen + 1;
+
+    *record = (CMARKUP_DOM_NODE){.type = CMARKUP_DOM_FREE,
+                                 .gen = gen,
+                                 .parent = -1,
+                                 .first = -1,
+                                 .last = -1,
+                                 .prev = -1,
+                                 .next = dom->free};
+    dom->free = at;
+
+    if (dom->target == at) {
+      dom->target = 0;
     }
-    if (d->hover == n) {
-      d->hover = 0;
+
+    if (dom->hover == at) {
+      dom->hover = 0;
     }
-    if (d->focus == n) {
-      d->focus = 0;
+
+    if (dom->focus == at) {
+      dom->focus = 0;
     }
-    if (n == node) {
+
+    if (at == node) {
       break;
     }
-    d->nodes[up].first = next;
-    n = next >= 0 ? next : up;
+
+    dom->nodes[parent].first = next;
+    at = next >= 0 ? next : parent;
   }
+
   return 0;
 }
 
-int cmarkup_dom_set_text(CMARKUP_DOM *d, int node, const char *text) {
-  if (!alive(d, node) || d->nodes[node].type == CMARKUP_DOM_DOC) {
+int cmarkup_dom_set_text(CMARKUP_DOM *dom, int node, const char *text) {
+  if (!alive(dom, node) || dom->nodes[node].type == CMARKUP_DOM_DOC) {
     return -1;
   }
-  CMARKUP_DOM_NODE *x = &d->nodes[node];
-  if (x->type == CMARKUP_DOM_TEXT) {
-    int p = x->parent;
-    uint32_t n;
-    uint32_t at = text_put(d, text, p >= 0 && d->nodes[p].raw, &n);
+
+  CMARKUP_DOM_NODE *record = &dom->nodes[node];
+  if (record->type == CMARKUP_DOM_TEXT) {
+    int parent = record->parent;
+    uint32_t len;
+    uint32_t at =
+        text_put(dom, text, parent >= 0 && dom->nodes[parent].raw, &len);
+
     if (!at && *text) {
       return -1;
     }
-    x = &d->nodes[node];
-    x->own = 1;
-    x->off = at;
-    x->len = n;
-    d->changed = 1;
-    d->version++;
+
+    record = &dom->nodes[node];
+    record->own = 1;
+    record->off = at;
+    record->len = len;
+    dom->changed = 1;
+    dom->version++;
+
     return 0;
   }
-  if (cmarkup_dom_void(d, node)) {
+
+  if (cmarkup_dom_void(dom, node)) {
     return -1;
   }
-  int t = *text ? text_new(d, text, x->raw) : -1;
-  if (*text && t < 0) {
+
+  int text_node = *text ? text_new(dom, text, record->raw) : -1;
+  if (*text && text_node < 0) {
     return -1;
   }
-  while (d->nodes[node].first >= 0) {
-    cmarkup_dom_remove(d, d->nodes[node].first);
+
+  while (dom->nodes[node].first >= 0) {
+    cmarkup_dom_remove(dom, dom->nodes[node].first);
   }
-  d->changed = 1;
-  d->version++;
-  return t >= 0 ? cmarkup_dom_insert(d, t, node, -1) : 0;
+
+  dom->changed = 1;
+  dom->version++;
+  return text_node >= 0 ? cmarkup_dom_insert(dom, text_node, node, -1) : 0;
 }
 
-void cmarkup_dom_text_content(const CMARKUP_DOM *d, int node, CTUI_BUF *b) {
-  ctui_buf_add(b, "", 0);
-  for (int n = node; n >= 0; n = cmarkup_dom_next(d, n, node, 0)) {
-    if (d->nodes[n].type != CMARKUP_DOM_TEXT) {
-      if (n == node && d->nodes[n].first < 0) {
+void cmarkup_dom_text_content(const CMARKUP_DOM *dom, int node, CTUI_BUF *buf) {
+  ctui_buf_add(buf, "", 0);
+  for (int at = node; at >= 0; at = cmarkup_dom_next(dom, at, node, 0)) {
+    if (dom->nodes[at].type != CMARKUP_DOM_TEXT) {
+      if (at == node && dom->nodes[at].first < 0) {
         break;
       }
+
       continue;
     }
+
     size_t len;
-    const char *t = cmarkup_dom_chars(d, n, &len);
-    int raw = d->nodes[n].parent >= 0 && d->nodes[d->nodes[n].parent].raw;
+    const char *text = cmarkup_dom_chars(dom, at, &len);
+    int raw =
+        dom->nodes[at].parent >= 0 && dom->nodes[dom->nodes[at].parent].raw;
+
     for (size_t i = 0; i < len;) {
-      char ent[8];
-      size_t k = !raw && t[i] == '&' ? cmarkup_entity(t + i, len - i, ent) : 0;
-      if (k) {
-        ctui_buf_add(b, ent, strlen(ent));
-        i += k;
-      } else {
-        ctui_buf_add(b, t + i, 1);
+      char entity[8];
+      size_t entity_len = !raw && text[i] == '&'
+                              ? cmarkup_entity(text + i, len - i, entity)
+                              : 0;
+
+      if (entity_len) {
+        ctui_buf_add(buf, entity, strlen(entity));
+        i += entity_len;
+      }
+
+      else {
+        ctui_buf_add(buf, text + i, 1);
         i++;
       }
     }
-    if (n == node) {
+
+    if (at == node) {
       break;
     }
   }
@@ -1210,53 +1507,63 @@ void cmarkup_dom_text_content(const CMARKUP_DOM *d, int node, CTUI_BUF *b) {
 
 /* node of from, its copy's children below it too (depth: how deep the
  * copy is) */
-static int import_at(CMARKUP_DOM *d, const CMARKUP_DOM *from, int node,
+static int import_at(CMARKUP_DOM *dom, const CMARKUP_DOM *from, int node,
                      int depth) {
-  const CMARKUP_DOM_NODE *x = &from->nodes[node];
-  int c = -1;
-  if (x->type == CMARKUP_DOM_TEXT) {
+  const CMARKUP_DOM_NODE *record = &from->nodes[node];
+  int copy = -1;
+
+  if (record->type == CMARKUP_DOM_TEXT) {
     size_t len;
-    const char *t = cmarkup_dom_chars(from, node, &len);
+    const char *text = cmarkup_dom_chars(from, node, &len);
     uint32_t at = 0;
-    if (len < UINT32_MAX && d->pool.len < UINT32_MAX - len - 2) {
-      at = (uint32_t)d->pool.len;
-      ctui_buf_add(&d->pool, t, len);
-      ctui_buf_add(&d->pool, "", 1);
+
+    if (len < UINT32_MAX && dom->pool.len < UINT32_MAX - len - 2) {
+      at = (uint32_t)dom->pool.len;
+      ctui_buf_add(&dom->pool, text, len);
+      ctui_buf_add(&dom->pool, "", 1);
     }
-    c = d->pool.s && (at || !len) ? slot(d, CMARKUP_DOM_TEXT) : -1;
-    if (c >= 0) {
-      d->nodes[c].own = 1;
-      d->nodes[c].off = at;
-      d->nodes[c].len = (uint32_t)len;
+
+    copy = dom->pool.s && (at || !len) ? slot(dom, CMARKUP_DOM_TEXT) : -1;
+    if (copy >= 0) {
+      dom->nodes[copy].own = 1;
+      dom->nodes[copy].off = at;
+      dom->nodes[copy].len = (uint32_t)len;
     }
-    return c;
+
+    return copy;
   }
-  if (x->type != CMARKUP_DOM_ELEM || depth >= DOM_MAX_DEPTH) {
+
+  if (record->type != CMARKUP_DOM_ELEM || depth >= DOM_MAX_DEPTH) {
     return -1;
   }
-  c = cmarkup_dom_create(d, name_of(from, node));
-  if (c < 0) {
+
+  copy = cmarkup_dom_create(dom, name_of(from, node));
+  if (copy < 0) {
     return -1;
   }
-  d->nodes[c].raw = x->raw;
-  for (uint32_t a = x->attr; a < x->attr + x->nattr; a++) {
-    if (cmarkup_dom_set_attr(d, c, from->pool.s + from->attrs[a].name,
-                             from->pool.s + from->attrs[a].value) != 0) {
-      return c;
+
+  dom->nodes[copy].raw = record->raw;
+  for (uint32_t i = record->attr; i < record->attr + record->nattr; i++) {
+    if (cmarkup_dom_set_attr(dom, copy, from->pool.s + from->attrs[i].name,
+                             from->pool.s + from->attrs[i].value) != 0) {
+      return copy;
     }
   }
-  for (int k = x->first; k >= 0; k = from->nodes[k].next) {
-    int kc = import_at(d, from, k, depth + 1);
-    if (kc >= 0 && cmarkup_dom_insert(d, kc, c, -1) != 0) {
-      cmarkup_dom_remove(d, kc);
+
+  for (int kid = record->first; kid >= 0; kid = from->nodes[kid].next) {
+    int kid_copy = import_at(dom, from, kid, depth + 1);
+    if (kid_copy >= 0 && cmarkup_dom_insert(dom, kid_copy, copy, -1) != 0) {
+      cmarkup_dom_remove(dom, kid_copy);
     }
   }
-  return c;
+
+  return copy;
 }
 
-int cmarkup_dom_import(CMARKUP_DOM *d, const CMARKUP_DOM *from, int node) {
+int cmarkup_dom_import(CMARKUP_DOM *dom, const CMARKUP_DOM *from, int node) {
   if (node <= 0 || node >= from->nnodes) {
     return -1;
   }
-  return import_at(d, from, node, 0);
+
+  return import_at(dom, from, node, 0);
 }

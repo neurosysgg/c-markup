@@ -25,8 +25,8 @@
  * numbers cyan, comments green. An href= / src= value, a stylesheet's
  * url() and @import are links (Firefox's view-source follows them). */
 
-static int is_blank(char c) {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+static int is_blank(char ch) {
+  return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f';
 }
 
 enum {
@@ -40,8 +40,8 @@ enum {
   NUMBER = CMARKUP_CSS_HUE_CYAN,
 };
 
-static void paint(unsigned char *hue, size_t from, size_t to, int h) {
-  memset(hue + from, h, to - from);
+static void paint(unsigned char *hue, size_t from, size_t to, int color) {
+  memset(hue + from, color, to - from);
 }
 
 /* what the colouring writes: each byte's hue, its link (-1 none; NULL
@@ -53,39 +53,44 @@ typedef struct {
   CMARKUP_MARKUP *m;
 } SRC;
 
-/* s[from..to) a link to url[0..n) */
-static void link_to(const SRC *x, size_t from, size_t to, const char *url,
-                    size_t n) {
-  while (n && is_blank(*url)) {
+/* the source's bytes [from..to) a link to url[0..len) */
+static void link_to(const SRC *source, size_t from, size_t to, const char *url,
+                    size_t len) {
+  while (len && is_blank(*url)) {
     url++;
-    n--;
+    len--;
   }
-  while (n && is_blank(url[n - 1])) {
-    n--;
+
+  while (len && is_blank(url[len - 1])) {
+    len--;
   }
+
   /* a NUL in it: no address */
-  if (!x->link || !n || from >= to || memchr(url, '\0', n)) {
+  if (!source->link || !len || from >= to || memchr(url, '\0', len)) {
     return;
   }
-  int l = cmarkup_link(x->m, url, n);
-  for (size_t i = from; l >= 0 && i < to; i++) {
-    x->link[i] = l;
+
+  int link = cmarkup_link(source->m, url, len);
+  for (size_t i = from; link >= 0 && i < to; i++) {
+    source->link[i] = link;
   }
 }
 
 /* --- CSS --- */
 
-/* the comments in s[from..to) (what the lexer skipped between tokens) */
-static void css_gap(const char *s, unsigned char *hue, size_t from, size_t to) {
+/* the comments in text[from..to) (what the lexer skipped between tokens) */
+static void css_gap(const char *text, unsigned char *hue, size_t from,
+                    size_t to) {
   for (size_t i = from; i + 1 < to; i++) {
-    if (s[i] == '/' && s[i + 1] == '*') {
-      size_t e = i + 2;
-      while (e + 1 < to && !(s[e] == '*' && s[e + 1] == '/')) {
-        e++;
+    if (text[i] == '/' && text[i + 1] == '*') {
+      size_t end = i + 2;
+      while (end + 1 < to && !(text[end] == '*' && text[end + 1] == '/')) {
+        end++;
       }
-      e = e + 1 < to ? e + 2 : to;
-      paint(hue, i, e, COMMENT);
-      i = e - 1;
+
+      end = end + 1 < to ? end + 2 : to;
+      paint(hue, i, end, COMMENT);
+      i = end - 1;
     }
   }
 }
@@ -96,13 +101,13 @@ enum { RULES, DECLS };
 
 #define CSS_DEPTH 32
 
-/* s[from..to) as a stylesheet (decls: as a block's declarations, a
+/* text[from..to) as a stylesheet (decls: as a block's declarations, a
  * style= attribute's): its bytes' hues, its url()s and @imports links */
-static void css_hues(const SRC *x, size_t from, size_t to, int decls) {
-  const char *s = x->s;
-  unsigned char *hue = x->hue;
-  CSS_LEX lx = {.s = s + from, .n = to - from};
-  CSS_TOK t;
+static void css_hues(const SRC *source, size_t from, size_t to, int decls) {
+  const char *text = source->s;
+  unsigned char *hue = source->hue;
+  CSS_LEX lex = {.s = text + from, .n = to - from};
+  CSS_TOK token;
   int stack[CSS_DEPTH] = {decls ? DECLS : RULES};
   int depth = 0;
   int at = 0;       /* in an at-rule's prelude */
@@ -110,40 +115,50 @@ static void css_hues(const SRC *x, size_t from, size_t to, int decls) {
   int import = 0;   /* that prelude is an @import's */
   int value = 0;    /* in a declaration, past its ':' */
   int url_fn = 0;   /* the last token was "url(" */
-  size_t last = 0;  /* where the last token ended (lx's offsets) */
-  while (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
-    css_gap(s, hue, from + last, from + t.start);
-    last = t.end;
-    size_t a = from + t.start, b = from + t.end;
+  size_t last = 0;  /* where the last token ended (lex's offsets) */
+
+  while (cmarkup_css_lex(&lex, &token) != CSS_EOF) {
+    css_gap(text, hue, from + last, from + token.start);
+    last = token.end;
+    size_t begin = from + token.start;
+    size_t end = from + token.end;
     int in_decls = stack[depth] == DECLS;
-    int h = 0;
+    int color = 0;
+
     /* url(x), url("x"), @import "x": the address a link */
-    if (t.type == CSS_URL || (t.type == CSS_STRING && (url_fn || import))) {
+    if (token.type == CSS_URL ||
+        (token.type == CSS_STRING && (url_fn || import))) {
       /* inside the quotes, or "url(" ... ")" */
-      size_t ia = a + (t.type == CSS_STRING ? 1 : 4), ib = b;
-      ib -= ib > ia && (s[ib - 1] == ')' || s[ib - 1] == s[a]);
-      link_to(x, ia, ib, t.v, strlen(t.v));
+      size_t url_begin = begin + (token.type == CSS_STRING ? 1 : 4);
+      size_t url_end = end;
+
+      url_end -= url_end > url_begin &&
+                 (text[url_end - 1] == ')' || text[url_end - 1] == text[begin]);
+      link_to(source, url_begin, url_end, token.v, strlen(token.v));
     }
-    url_fn = t.type == CSS_FUNCTION ? !strcasecmp(t.v, "url")
-             : t.type == CSS_WS     ? url_fn
-                                    : 0;
-    switch (t.type) {
+
+    url_fn = token.type == CSS_FUNCTION ? !strcasecmp(token.v, "url")
+             : token.type == CSS_WS     ? url_fn
+                                        : 0;
+    switch (token.type) {
     case CSS_WS:
       break;
     case CSS_AT:
       at = 1;
-      import = !strcasecmp(t.v, "import");
-      at_block = !strcasecmp(t.v, "media") || !strcasecmp(t.v, "supports") ||
-                 !strcasecmp(t.v, "layer") || !strcasecmp(t.v, "container") ||
-                 !strcasecmp(t.v, "document") || !strcasecmp(t.v, "scope") ||
-                 !strcasecmp(t.v, "starting-style") ||
-                 strstr(t.v, "keyframes") != NULL; /* -webkit- too */
-      h = AT;
+      import = !strcasecmp(token.v, "import");
+      at_block =
+          !strcasecmp(token.v, "media") || !strcasecmp(token.v, "supports") ||
+          !strcasecmp(token.v, "layer") || !strcasecmp(token.v, "container") ||
+          !strcasecmp(token.v, "document") || !strcasecmp(token.v, "scope") ||
+          !strcasecmp(token.v, "starting-style") ||
+          strstr(token.v, "keyframes") != NULL; /* -webkit- too */
+      color = AT;
       break;
     case CSS_LBRACE:
       if (depth + 1 < CSS_DEPTH) {
         depth++;
       }
+
       /* a rule's block (a nested one's too) holds declarations */
       stack[depth] = at && at_block ? RULES : DECLS;
       at = value = import = 0;
@@ -160,52 +175,65 @@ static void css_hues(const SRC *x, size_t from, size_t to, int decls) {
         value = 1;
         break;
       }
-      h = at ? 0 : in_decls ? VALUE : TAG;
+
+      color = at ? 0 : in_decls ? VALUE : TAG;
       break;
     case CSS_NUMBER:
     case CSS_PERCENT:
     case CSS_DIMENSION:
-      h = at || in_decls ? NUMBER : TAG;
+      color = at || in_decls ? NUMBER : TAG;
       break;
     case CSS_HASH:
-      h = in_decls && !at ? NUMBER : TAG;
+      color = in_decls && !at ? NUMBER : TAG;
       break;
     case CSS_DELIM:
-      h = t.delim == '!' && in_decls ? AT : at ? 0 : in_decls ? VALUE : TAG;
+      color = token.delim == '!' && in_decls ? AT
+              : at                           ? 0
+              : in_decls                     ? VALUE
+                                             : TAG;
       break;
     case CSS_CDO:
-      h = COMMENT;
+      color = COMMENT;
       break;
     default:
       if (at) {
-        h = t.type == CSS_STRING || t.type == CSS_URL ? VALUE : 0;
-      } else if (!in_decls) {
-        h = TAG; /* a selector */
-      } else if (t.type == CSS_IDENT && !strcasecmp(t.v, "important") &&
-                 a > from && s[a - 1] == '!') {
-        h = AT;
-      } else {
-        h = value ? VALUE : NAME;
+        color = token.type == CSS_STRING || token.type == CSS_URL ? VALUE : 0;
       }
+
+      else if (!in_decls) {
+        color = TAG; /* a selector */
+      }
+
+      else if (token.type == CSS_IDENT && !strcasecmp(token.v, "important") &&
+               begin > from && text[begin - 1] == '!') {
+        color = AT;
+      }
+
+      else {
+        color = value ? VALUE : NAME;
+      }
+
       break;
     }
-    if (h) {
-      paint(hue, a, b, h);
+
+    if (color) {
+      paint(hue, begin, end, color);
     }
   }
-  css_gap(s, hue, from + last, to);
+
+  css_gap(text, hue, from + last, to);
 }
 
 /* --- JavaScript --- */
 
-static int js_word(char c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-         (c >= '0' && c <= '9') || c == '_' || c == '$' ||
-         (unsigned char)c >= 0x80;
+static int js_word(char ch) {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+         (ch >= '0' && ch <= '9') || ch == '_' || ch == '$' ||
+         (unsigned char)ch >= 0x80;
 }
 
-static int js_keyword(const char *w, size_t n) {
-  static const char *const kw[] = {
+static int js_keyword(const char *word, size_t len) {
+  static const char *const keywords[] = {
       "async",     "await",    "break",    "case",    "catch",      "class",
       "const",     "continue", "debugger", "default", "delete",     "do",
       "else",      "export",   "extends",  "false",   "finally",    "for",
@@ -213,305 +241,401 @@ static int js_keyword(const char *w, size_t n) {
       "new",       "null",     "of",       "return",  "static",     "super",
       "switch",    "this",     "throw",    "true",    "try",        "typeof",
       "undefined", "var",      "void",     "while",   "with",       "yield"};
-  for (size_t i = 0; i < sizeof kw / sizeof *kw; i++) {
-    if (strlen(kw[i]) == n && !memcmp(kw[i], w, n)) {
+  for (size_t i = 0; i < sizeof keywords / sizeof *keywords; i++) {
+    if (strlen(keywords[i]) == len && !memcmp(keywords[i], word, len)) {
       return 1;
     }
   }
+
   return 0;
 }
 
-/* s[from..to) as JavaScript (or JSON): its bytes' hues. A '/' starts a
+/* text[from..to) as JavaScript (or JSON): its bytes' hues. A '/' starts a
  * regular expression where a value is due (after an operator, an opening
  * bracket, a keyword like return, or at the start), else it divides */
-static void js_hues(const SRC *x, size_t from, size_t to) {
-  const char *s = x->s;
-  unsigned char *hue = x->hue;
+static void js_hues(const SRC *source, size_t from, size_t to) {
+  const char *text = source->s;
+  unsigned char *hue = source->hue;
   int value_due = 1;
+
   for (size_t i = from; i < to;) {
-    char c = s[i];
-    if (is_blank(c)) {
+    char ch = text[i];
+    if (is_blank(ch)) {
       i++;
       continue;
     }
-    size_t e = i + 1;
-    if (c == '/' && e < to && s[e] == '/') {
-      while (e < to && s[e] != '\n') {
-        e++;
+
+    size_t end = i + 1;
+    if (ch == '/' && end < to && text[end] == '/') {
+      while (end < to && text[end] != '\n') {
+        end++;
       }
-      paint(hue, i, e, COMMENT);
-    } else if (c == '/' && e < to && s[e] == '*') {
-      e++;
-      while (e + 1 < to && !(s[e] == '*' && s[e + 1] == '/')) {
-        e++;
-      }
-      e = e + 1 < to ? e + 2 : to;
-      paint(hue, i, e, COMMENT);
-    } else if (c == '"' || c == '\'' || c == '`' || (c == '/' && value_due)) {
-      /* a string, a template, a regular expression ([/] in a class) */
-      int klass = 0;
-      while (e < to && (s[e] != c || klass) && (c == '`' || s[e] != '\n')) {
-        klass = c == '/' && (s[e] == '[' ? 1 : s[e] == ']' ? 0 : klass);
-        e += s[e] == '\\' && e + 1 < to ? 2 : 1;
-      }
-      e += e < to && s[e] == c;
-      while (c == '/' && e < to && js_word(s[e])) {
-        e++; /* its flags */
-      }
-      paint(hue, i, e, VALUE);
-      value_due = 0;
-    } else if ((c >= '0' && c <= '9') ||
-               (c == '.' && e < to && s[e] >= '0' && s[e] <= '9')) {
-      while (e < to && (js_word(s[e]) || s[e] == '.')) {
-        e++;
-      }
-      paint(hue, i, e, NUMBER);
-      value_due = 0;
-    } else if (js_word(c)) {
-      while (e < to && js_word(s[e])) {
-        e++;
-      }
-      int kw = (i == from || s[i - 1] != '.') && js_keyword(s + i, e - i);
-      if (kw) {
-        paint(hue, i, e, TAG);
-      }
-      /* "return /x/" divides nothing; "this / 2" does */
-      value_due =
-          kw && strncmp(s + i, "this", e - i) &&
-          strncmp(s + i, "super", e - i) && strncmp(s + i, "true", e - i) &&
-          strncmp(s + i, "false", e - i) && strncmp(s + i, "null", e - i) &&
-          strncmp(s + i, "undefined", e - i);
-    } else {
-      value_due = c != ')' && c != ']' && c != '}';
+
+      paint(hue, i, end, COMMENT);
     }
-    i = e;
+
+    else if (ch == '/' && end < to && text[end] == '*') {
+      end++;
+      while (end + 1 < to && !(text[end] == '*' && text[end + 1] == '/')) {
+        end++;
+      }
+
+      end = end + 1 < to ? end + 2 : to;
+      paint(hue, i, end, COMMENT);
+    }
+
+    else if (ch == '"' || ch == '\'' || ch == '`' || (ch == '/' && value_due)) {
+      /* a string, a template, a regular expression ([/] in a class) */
+      int in_class = 0;
+      while (end < to && (text[end] != ch || in_class) &&
+             (ch == '`' || text[end] != '\n')) {
+        in_class = ch == '/' && (text[end] == '['   ? 1
+                                 : text[end] == ']' ? 0
+                                                    : in_class);
+        end += text[end] == '\\' && end + 1 < to ? 2 : 1;
+      }
+
+      end += end < to && text[end] == ch;
+      while (ch == '/' && end < to && js_word(text[end])) {
+        end++; /* its flags */
+      }
+
+      paint(hue, i, end, VALUE);
+      value_due = 0;
+    }
+
+    else if ((ch >= '0' && ch <= '9') ||
+             (ch == '.' && end < to && text[end] >= '0' && text[end] <= '9')) {
+      while (end < to && (js_word(text[end]) || text[end] == '.')) {
+        end++;
+      }
+
+      paint(hue, i, end, NUMBER);
+      value_due = 0;
+    }
+
+    else if (js_word(ch)) {
+      while (end < to && js_word(text[end])) {
+        end++;
+      }
+
+      int is_keyword =
+          (i == from || text[i - 1] != '.') && js_keyword(text + i, end - i);
+      if (is_keyword) {
+        paint(hue, i, end, TAG);
+      }
+
+      /* "return /x/" divides nothing; "this / 2" does */
+      value_due = is_keyword && strncmp(text + i, "this", end - i) &&
+                  strncmp(text + i, "super", end - i) &&
+                  strncmp(text + i, "true", end - i) &&
+                  strncmp(text + i, "false", end - i) &&
+                  strncmp(text + i, "null", end - i) &&
+                  strncmp(text + i, "undefined", end - i);
+    }
+
+    else {
+      value_due = ch != ')' && ch != ']' && ch != '}';
+    }
+
+    i = end;
   }
 }
 
 /* --- HTML --- */
 
 /* text: its entities */
-static void text_hues(const SRC *x, size_t from, size_t to) {
-  const char *s = x->s;
+static void text_hues(const SRC *source, size_t from, size_t to) {
+  const char *text = source->s;
   for (size_t i = from; i < to; i++) {
-    char ent[8];
-    size_t k = s[i] == '&' ? cmarkup_entity(s + i, to - i, ent) : 0;
-    if (k) {
-      paint(x->hue, i, i + k, ENTITY);
-      i += k - 1;
+    char entity[8];
+    size_t entity_len =
+        text[i] == '&' ? cmarkup_entity(text + i, to - i, entity) : 0;
+
+    if (entity_len) {
+      paint(source->hue, i, i + entity_len, ENTITY);
+      i += entity_len - 1;
     }
   }
 }
 
-/* a start or end tag at s[i] ('<') up to its '>' (or to): where it ends.
+/* a start or end tag at text[i] ('<') up to its '>' (or to): where it ends.
  * An href= / src= value is a link, a style= value declarations */
-static size_t tag_hues(const SRC *x, size_t i, size_t to) {
-  const char *s = x->s;
-  unsigned char *hue = x->hue;
-  size_t k = i + 1 + (i + 1 < to && s[i + 1] == '/');
-  while (k < to && !is_blank(s[k]) && s[k] != '>' && s[k] != '/') {
-    k++;
+static size_t tag_hues(const SRC *source, size_t i, size_t to) {
+  const char *text = source->s;
+  unsigned char *hue = source->hue;
+  size_t at = i + 1 + (i + 1 < to && text[i + 1] == '/');
+
+  while (at < to && !is_blank(text[at]) && text[at] != '>' && text[at] != '/') {
+    at++;
   }
-  paint(hue, i, k, TAG);
-  while (k < to && s[k] != '>') {
-    if (is_blank(s[k])) {
-      k++;
+
+  paint(hue, i, at, TAG);
+  while (at < to && text[at] != '>') {
+    if (is_blank(text[at])) {
+      at++;
       continue;
     }
-    if (s[k] == '/') {
-      hue[k++] = TAG;
+
+    if (text[at] == '/') {
+      hue[at++] = TAG;
       continue;
     }
-    size_t a = k;
-    while (k < to && s[k] != '=' && s[k] != '>' && !is_blank(s[k]) &&
-           !(s[k] == '/' && k + 1 < to && s[k + 1] == '>')) {
-      k++;
+
+    size_t name_begin = at;
+    while (at < to && text[at] != '=' && text[at] != '>' &&
+           !is_blank(text[at]) &&
+           !(text[at] == '/' && at + 1 < to && text[at + 1] == '>')) {
+      at++;
     }
-    size_t an = k - a;
-    paint(hue, a, k == a ? ++k : k, NAME);
-    size_t e = k;
-    while (e < to && is_blank(s[e])) {
-      e++;
+
+    size_t name_len = at - name_begin;
+    paint(hue, name_begin, at == name_begin ? ++at : at, NAME);
+    size_t end = at;
+
+    while (end < to && is_blank(text[end])) {
+      end++;
     }
-    if (e >= to || s[e] != '=') {
+
+    if (end >= to || text[end] != '=') {
       continue;
     }
-    e++;
-    while (e < to && is_blank(s[e])) {
-      e++;
+
+    end++;
+    while (end < to && is_blank(text[end])) {
+      end++;
     }
-    size_t v = e, va, vb; /* the value, inside its quotes */
-    if (e < to && (s[e] == '"' || s[e] == '\'')) {
-      char q = s[e++];
-      va = e;
-      while (e < to && s[e] != q) {
-        e++;
+
+    /* the value, inside its quotes */
+    size_t value_at = end;
+    size_t value_begin;
+    size_t value_end;
+
+    if (end < to && (text[end] == '"' || text[end] == '\'')) {
+      char quote = text[end++];
+      value_begin = end;
+
+      while (end < to && text[end] != quote) {
+        end++;
       }
-      vb = e;
-      e += e < to;
-    } else {
-      va = e;
-      while (e < to && !is_blank(s[e]) && s[e] != '>') {
-        e++;
+
+      value_end = end;
+      end += end < to;
+    }
+
+    else {
+      value_begin = end;
+      while (end < to && !is_blank(text[end]) && text[end] != '>') {
+        end++;
       }
-      vb = e;
+
+      value_end = end;
     }
-    paint(hue, v, e, VALUE);
-    if ((an == 4 && !strncasecmp(s + a, "href", 4)) ||
-        (an == 3 && !strncasecmp(s + a, "src", 3))) {
-      link_to(x, va, vb, s + va, vb - va);
-    } else if (an == 5 && !strncasecmp(s + a, "style", 5)) {
-      css_hues(x, va, vb, 1);
+
+    paint(hue, value_at, end, VALUE);
+    if ((name_len == 4 && !strncasecmp(text + name_begin, "href", 4)) ||
+        (name_len == 3 && !strncasecmp(text + name_begin, "src", 3))) {
+      link_to(source, value_begin, value_end, text + value_begin,
+              value_end - value_begin);
     }
-    k = e;
+
+    else if (name_len == 5 && !strncasecmp(text + name_begin, "style", 5)) {
+      css_hues(source, value_begin, value_end, 1);
+    }
+
+    at = end;
   }
-  if (k < to) {
-    hue[k++] = TAG;
+
+  if (at < to) {
+    hue[at++] = TAG;
   }
-  return k;
+
+  return at;
 }
 
-/* markup between text nodes, s[from..to): tags, comments, doctypes */
-static void markup_hues(const SRC *x, size_t from, size_t to) {
-  const char *s = x->s;
+/* markup between text nodes, text[from..to): tags, comments, doctypes */
+static void markup_hues(const SRC *source, size_t from, size_t to) {
+  const char *text = source->s;
   size_t i = from;
+
   while (i < to) {
-    if (s[i] != '<') {
+    if (text[i] != '<') {
       i++;
-    } else if (i + 3 < to && !memcmp(s + i, "<!--", 4)) {
-      const char *e = NULL;
-      for (size_t k = i + 4; k + 2 < to && !e; k++) {
-        e = memcmp(s + k, "-->", 3) ? NULL : s + k;
+    }
+
+    else if (i + 3 < to && !memcmp(text + i, "<!--", 4)) {
+      const char *comment_end = NULL;
+      for (size_t k = i + 4; k + 2 < to && !comment_end; k++) {
+        comment_end = memcmp(text + k, "-->", 3) ? NULL : text + k;
       }
-      size_t end = e ? (size_t)(e - s) + 3 : to;
-      paint(x->hue, i, end, COMMENT);
+
+      size_t end = comment_end ? (size_t)(comment_end - text) + 3 : to;
+      paint(source->hue, i, end, COMMENT);
       i = end;
-    } else if (i + 1 < to && (s[i + 1] == '!' || s[i + 1] == '?')) {
-      const char *e = memchr(s + i, '>', to - i);
-      size_t end = e ? (size_t)(e - s) + 1 : to;
-      paint(x->hue, i, end, DECL);
+    }
+
+    else if (i + 1 < to && (text[i + 1] == '!' || text[i + 1] == '?')) {
+      const char *decl_end = memchr(text + i, '>', to - i);
+      size_t end = decl_end ? (size_t)(decl_end - text) + 1 : to;
+
+      paint(source->hue, i, end, DECL);
       i = end;
-    } else {
-      i = tag_hues(x, i, to);
+    }
+
+    else {
+      i = tag_hues(source, i, to);
     }
   }
 }
 
 /* a <script>'s type= is JavaScript or JSON (none is) */
-static int script_js(const CMARKUP_DOM *d, int e) {
-  const char *t = cmarkup_dom_attr(d, e, "type");
-  return !t || !t[0] || strstr(t, "javascript") || strstr(t, "ecmascript") ||
-         strstr(t, "json") || !strcasecmp(t, "module");
+static int script_js(const CMARKUP_DOM *dom, int elem) {
+  const char *type = cmarkup_dom_attr(dom, elem, "type");
+  return !type || !type[0] || strstr(type, "javascript") ||
+         strstr(type, "ecmascript") || strstr(type, "json") ||
+         !strcasecmp(type, "module");
 }
 
 /* the source's bytes' hues as HTML; -1 without memory */
-static int html_hues(const SRC *x, size_t n) {
-  const char *s = x->s;
-  CMARKUP_DOM *d = cmarkup_dom_parse(s, n);
-  if (d == NULL) {
+static int html_hues(const SRC *source, size_t len) {
+  const char *text = source->s;
+  CMARKUP_DOM *dom = cmarkup_dom_parse(text, len);
+
+  if (dom == NULL) {
     return -1;
   }
+
   size_t at = 0; /* the markup not coloured yet starts here */
-  for (int i = 1; i < d->nnodes; i++) {
-    const CMARKUP_DOM_NODE *t = &d->nodes[i];
-    if (t->type != CMARKUP_DOM_TEXT || t->off < at) {
+  for (int i = 1; i < dom->nnodes; i++) {
+    const CMARKUP_DOM_NODE *record = &dom->nodes[i];
+    if (record->type != CMARKUP_DOM_TEXT || record->off < at) {
       continue;
     }
-    markup_hues(x, at, t->off);
-    const char *in = t->parent > 0 ? cmarkup_dom_name(d, t->parent) : "";
-    if (!strcmp(in, "style")) {
-      css_hues(x, t->off, t->off + t->len, 0);
-    } else if (!strcmp(in, "script") && script_js(d, t->parent)) {
-      js_hues(x, t->off, t->off + t->len);
-    } else if (!d->nodes[t->parent].raw) {
-      text_hues(x, t->off, t->off + t->len);
+
+    markup_hues(source, at, record->off);
+    const char *inside =
+        record->parent > 0 ? cmarkup_dom_name(dom, record->parent) : "";
+
+    if (!strcmp(inside, "style")) {
+      css_hues(source, record->off, record->off + record->len, 0);
     }
-    at = t->off + t->len;
+
+    else if (!strcmp(inside, "script") && script_js(dom, record->parent)) {
+      js_hues(source, record->off, record->off + record->len);
+    }
+
+    else if (!dom->nodes[record->parent].raw) {
+      text_hues(source, record->off, record->off + record->len);
+    }
+
+    at = record->off + record->len;
   }
-  markup_hues(x, at, n);
-  cmarkup_dom_free(d);
+
+  markup_hues(source, at, len);
+  cmarkup_dom_free(dom);
   return 0;
 }
 
 /* --- the document --- */
 
 /* the code node's link ranges: [from, to) of its text a link */
-static void range_add(MU_NODE *code, uint32_t from, uint32_t to, int32_t l) {
-  MU_LINKED r = {.from = from, .to = to, .link = l};
-  ctui_buf_add(&code->linked, (const char *)&r, sizeof r);
+static void range_add(MU_NODE *code, uint32_t from, uint32_t to, int32_t link) {
+  MU_LINKED range = {.from = from, .to = to, .link = link};
+  ctui_buf_add(&code->linked, (const char *)&range, sizeof range);
 }
 
 CMARKUP_MARKUP *cmarkup_source(const char *text, size_t len, int lang) {
-  CMARKUP_MARKUP *m = cmarkup_new();
-  MU_NODE *code = m ? cmarkup_node(m->root, MU_CODE) : NULL;
+  CMARKUP_MARKUP *markup = cmarkup_new();
+  MU_NODE *code = markup ? cmarkup_node(markup->root, MU_CODE) : NULL;
   unsigned char *hue = lang ? calloc(len + 1, 1) : NULL;
   int32_t *link = lang ? malloc((len + 1) * sizeof *link) : NULL;
-  SRC x = {.s = text, .hue = hue, .link = link, .m = m};
+  SRC source = {.s = text, .hue = hue, .link = link, .m = markup};
+
   if (code == NULL || (lang && (hue == NULL || link == NULL))) {
     free(hue);
     free(link);
-    cmarkup_free(m);
+    cmarkup_free(markup);
+
     return NULL;
   }
+
   for (size_t i = 0; link && i <= len; i++) {
     link[i] = -1;
   }
-  if (lang == CMARKUP_SOURCE_HTML && html_hues(&x, len) != 0) {
+
+  if (lang == CMARKUP_SOURCE_HTML && html_hues(&source, len) != 0) {
     free(hue);
     free(link);
-    cmarkup_free(m);
+    cmarkup_free(markup);
+
     return NULL;
   }
+
   if (lang == CMARKUP_SOURCE_CSS) {
-    css_hues(&x, 0, len, 0);
+    css_hues(&source, 0, len, 0);
   }
+
   code->bare = 1;
   /* the bytes as lines: CRs before a line break dropped, tabs to the next
    * eighth column, each byte's hue and link going with it */
   ctui_buf_add(&code->text, "", 0);
+
   if (hue) {
     ctui_buf_add(&code->hues, "", 0);
   }
+
   int col = 0;
   int32_t cur = -1; /* the link the text written last is in */
   uint32_t cur_at = 0;
+
   for (size_t i = 0; i < len; i++) {
-    char c = text[i];
-    char h = hue ? (char)hue[i] : 0;
-    if (c == '\r' && i + 1 < len && text[i + 1] == '\n') {
+    char ch = text[i];
+    char hue_byte = hue ? (char)hue[i] : 0;
+
+    if (ch == '\r' && i + 1 < len && text[i + 1] == '\n') {
       continue;
     }
-    int32_t l = link ? link[i] : -1;
-    if (l != cur) {
+
+    int32_t byte_link = link ? link[i] : -1;
+    if (byte_link != cur) {
       if (cur >= 0) {
         range_add(code, cur_at, (uint32_t)code->text.len, cur);
       }
-      cur = l;
+
+      cur = byte_link;
       cur_at = (uint32_t)code->text.len;
     }
-    int n = 1;
-    if (c == '\t') {
-      n = 8 - col % 8;
-      c = ' ';
+
+    int repeat = 1;
+    if (ch == '\t') {
+      repeat = 8 - col % 8;
+      ch = ' ';
     }
-    for (int k = 0; k < n; k++) {
-      ctui_buf_add(&code->text, &c, 1);
+
+    for (int k = 0; k < repeat; k++) {
+      ctui_buf_add(&code->text, &ch, 1);
       if (hue) {
-        ctui_buf_add(&code->hues, &h, 1);
+        ctui_buf_add(&code->hues, &hue_byte, 1);
       }
     }
-    col = c == '\n' ? 0 : ((unsigned char)c & 0xc0) == 0x80 ? col : col + n;
+
+    col = ch == '\n'                           ? 0
+          : ((unsigned char)ch & 0xc0) == 0x80 ? col
+                                               : col + repeat;
   }
+
   if (cur >= 0) {
     range_add(code, cur_at, (uint32_t)code->text.len, cur);
   }
+
   free(hue);
   free(link);
   code->open = 0;
-  m->root->open = 0;
+  markup->root->open = 0;
   cmarkup_logf(CMARKUP_LOG_DEBUG, "source: %zu bytes (%s)", len,
                lang == CMARKUP_SOURCE_HTML  ? "html"
                : lang == CMARKUP_SOURCE_CSS ? "css"
                                             : "text");
-  return m;
+
+  return markup;
 }

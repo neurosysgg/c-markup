@@ -28,17 +28,17 @@
 typedef struct CMARKUP_CSS_SEL CMARKUP_CSS_SEL;
 
 /* a selector list parsed; NULL with why in err (cap bytes) */
-CMARKUP_CSS_SEL *cmarkup_css_sel_parse(const char *s, char *err, size_t cap);
+CMARKUP_CSS_SEL *cmarkup_css_sel_parse(const char *text, char *err, size_t cap);
 void cmarkup_css_sel_free(CMARKUP_CSS_SEL *sel);
 
 /* 1 if element node matches one of the list's selectors */
-int cmarkup_css_sel_match(const CMARKUP_CSS_SEL *sel, const CMARKUP_DOM *d,
+int cmarkup_css_sel_match(const CMARKUP_CSS_SEL *sel, const CMARKUP_DOM *dom,
                           int node);
 /* every element in root's subtree (root itself too) sel matches, in
  * document order, into *out (malloc'd; NULL when none): their count, -1
  * without memory. :scope is root there (an element's querySelectorAll:
  * ":scope > tbody > tr"), the document's root in a sheet */
-int cmarkup_css_select(const CMARKUP_CSS_SEL *sel, const CMARKUP_DOM *d,
+int cmarkup_css_select(const CMARKUP_CSS_SEL *sel, const CMARKUP_DOM *dom,
                        int root, int **out);
 
 /* --- stylesheets --- */
@@ -55,31 +55,31 @@ typedef struct {
 
 typedef struct CMARKUP_CSS_SHEET CMARKUP_CSS_SHEET;
 
-/* s[0..n) parsed (css-syntax-3's error recovery: what can't be read is
+/* text[0..len) parsed (css-syntax-3's error recovery: what can't be read is
  * skipped a declaration or a rule at a time), @media / @supports / @layer
  * evaluated against media (NULL: 640 x 400, light), CSS nesting unfolded;
  * other at-rules skipped. NULL only without memory. */
-CMARKUP_CSS_SHEET *cmarkup_css_sheet_parse(const char *s, size_t n,
+CMARKUP_CSS_SHEET *cmarkup_css_sheet_parse(const char *text, size_t len,
                                            const CMARKUP_CSS_MEDIA *media);
 /* the same for a user's sheet shown on the page at url: its
  * @-moz-document / @document blocks kept where they hold for url (below);
  * a page's own sheets (sheet_parse()) leave them out, as Firefox does */
-CMARKUP_CSS_SHEET *cmarkup_css_sheet_parse_doc(const char *s, size_t n,
+CMARKUP_CSS_SHEET *cmarkup_css_sheet_parse_doc(const char *text, size_t len,
                                                const CMARKUP_CSS_MEDIA *media,
                                                const char *url);
-/* 1 if @-moz-document's condition s[0..n) (after the name, before the
+/* 1 if @-moz-document's condition text[0..len) (after the name, before the
  * '{') holds for url: one of its url("whole URL"), url-prefix("start"),
  * domain("host or a parent of it"), regexp("a JavaScript regexp the whole
  * URL matches": what POSIX ERE can't say never matches), comma separated;
  * NULL url: 0 (css_doc.c) */
-int cmarkup_css_document_match(const char *s, size_t n, const char *url);
-void cmarkup_css_sheet_free(CMARKUP_CSS_SHEET *sh);
+int cmarkup_css_document_match(const char *text, size_t len, const char *url);
+void cmarkup_css_sheet_free(CMARKUP_CSS_SHEET *sheet);
 /* 1 if a media query list (<style media>'s, @media's, matchMedia()'s)
- * holds for m */
-int cmarkup_css_media_match(const char *s, size_t n,
-                            const CMARKUP_CSS_MEDIA *m);
+ * holds for media */
+int cmarkup_css_media_match(const char *text, size_t len,
+                            const CMARKUP_CSS_MEDIA *media);
 /* its rules (a selector list counts once per selector) */
-int cmarkup_css_sheet_rules(const CMARKUP_CSS_SHEET *sh);
+int cmarkup_css_sheet_rules(const CMARKUP_CSS_SHEET *sheet);
 
 /* --- computed styles: what the terminal honours (notes/web-subset.md,
  * "has to be honoured" and "cheap and visible") --- */
@@ -329,7 +329,7 @@ typedef struct {
 } CMARKUP_CSS_GRID;
 
 /* a grid line's or area's name as kept (FNV-1a; never 0) */
-uint32_t cmarkup_css_name_hash(const char *s);
+uint32_t cmarkup_css_name_hash(const char *text);
 
 /* a width: cells, or a percentage of the containing block's and off
  * cells more (calc(100% - 2rem): 100, -4); -1 none */
@@ -425,30 +425,32 @@ enum {
  * look: display, bold, italic, ... per element), sheets (the page's, in
  * order) and each element's style attribute: 0, or -1 without memory
  * (out empty) */
-int cmarkup_css_cascade(const CMARKUP_DOM *d, CMARKUP_CSS_SHEET *const *sheets,
-                        int nsheets, const CMARKUP_CSS_MEDIA *media,
+int cmarkup_css_cascade(const CMARKUP_DOM *dom,
+                        CMARKUP_CSS_SHEET *const *sheets, int nsheets,
+                        const CMARKUP_CSS_MEDIA *media,
                         CMARKUP_CSS_STYLES *out);
-void cmarkup_css_styles_free(CMARKUP_CSS_STYLES *st);
+void cmarkup_css_styles_free(CMARKUP_CSS_STYLES *styles);
 /* why node (an element) looks as it does, as text appended to out: its
  * style attribute, the rules of sheets matching it from the strongest
  * down (selector, where the sheet came from, its declarations; those
  * that need :hover / :focus marked "on hover"), then
  * what was computed (display, colours, font, margins and padding); 0,
  * -1 for a node that isn't an element or without memory */
-int cmarkup_css_explain(const CMARKUP_DOM *d, CMARKUP_CSS_SHEET *const *sheets,
-                        int nsheets, const CMARKUP_CSS_MEDIA *media, int node,
+int cmarkup_css_explain(const CMARKUP_DOM *dom,
+                        CMARKUP_CSS_SHEET *const *sheets, int nsheets,
+                        const CMARKUP_CSS_MEDIA *media, int node,
                         CTUI_BUF *out);
 
 /* --- colours (color.c) --- */
 
-/* a CSS colour in v -- a name, #rgb[a] / #rrggbb[aa], rgb[a](), hsl[a](),
+/* a CSS colour in value -- a name, #rgb[a] / #rrggbb[aa], rgb[a](), hsl[a](),
  * hwb(), oklab(), oklch(), light-dark() (by dark), transparent,
  * currentcolor (cur), Canvas / CanvasText; HTML's hex without '#' too
  * (bgcolor="FFFFFF") -- into *rgb (0xRRGGBB) and *alpha (0-255): 1, or 0
- * if v isn't one read. any: the first colour among other words (the
- * background shorthand's, a gradient's first), else v has to start with
+ * if value isn't one read. any: the first colour among other words (the
+ * background shorthand's, a gradient's first), else value has to start with
  * it. */
-int cmarkup_css_color(const char *v, int any, uint32_t cur, int dark,
+int cmarkup_css_color(const char *value, int any, uint32_t cur, int dark,
                       uint32_t *rgb, int *alpha);
 /* over (alpha 0-255) blended onto under */
 uint32_t cmarkup_css_blend(uint32_t over, int alpha, uint32_t under);
@@ -461,9 +463,9 @@ int cmarkup_css_hue(uint32_t rgb, uint32_t bg, uint32_t body);
  * dark ones too), or a hue's tint (a colour, pale ones too) */
 int cmarkup_css_panel(uint32_t rgb, uint32_t paper);
 
-/* the page's own sheet: every <style> in d (media="..." honoured) as one;
+/* the page's own sheet: every <style> in dom (media="..." honoured) as one;
  * NULL if it has none (or without memory) */
-CMARKUP_CSS_SHEET *cmarkup_css_page_sheet(const CMARKUP_DOM *d,
+CMARKUP_CSS_SHEET *cmarkup_css_page_sheet(const CMARKUP_DOM *dom,
                                           const CMARKUP_CSS_MEDIA *media);
 
 /* the sheets a page links to (<link rel=stylesheet href>) and those they
@@ -476,11 +478,11 @@ typedef struct {
   const char *(*get)(void *ctx, const char *from, const char *href, size_t *len,
                      const char **url);
   void *ctx;
-  /* the user's sheet for the tree d (element hiding: rules with
+  /* the user's sheet for the tree dom (element hiding: rules with
    * display: none !important), after the page's -- the user's origin,
    * its !important over theirs --: its text (len bytes; lasting until
    * cmarkup_css_page_sheets() returns), NULL none. NULL: no such sheet */
-  const char *(*hide)(void *ctx, const CMARKUP_DOM *d, size_t *len);
+  const char *(*hide)(void *ctx, const CMARKUP_DOM *dom, size_t *len);
   /* the user's own sheets, i from 0: the text (len bytes; lasting until
    * cmarkup_css_page_sheets() returns), the name F12's Styles gives it in
    * *name, the page's address its @-moz-document is judged on in *page;
@@ -496,11 +498,11 @@ typedef struct {
  * a cycle cut), media="..." honoured, rel="alternate stylesheet" and disabled
  * ones not. Their count into *out (malloc'd; NULL when none), -1 without memory
  */
-int cmarkup_css_page_sheets(const CMARKUP_DOM *d,
+int cmarkup_css_page_sheets(const CMARKUP_DOM *dom,
                             const CMARKUP_CSS_MEDIA *media,
                             const CMARKUP_CSS_LINKED *linked,
                             CMARKUP_CSS_SHEET ***out);
 /* sheets[0..n) and the array freed */
-void cmarkup_css_sheets_free(CMARKUP_CSS_SHEET **sheets, int n);
+void cmarkup_css_sheets_free(CMARKUP_CSS_SHEET **sheets, int nsheets);
 
 #endif

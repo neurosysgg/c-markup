@@ -7,107 +7,140 @@
 #include <stdlib.h>
 #include <string.h>
 
-CMARKUP_DOM *cmarkup_dom_edit(CMARKUP_MARKUP *m) { return m ? m->dom : NULL; }
+CMARKUP_DOM *cmarkup_dom_edit(CMARKUP_MARKUP *markup) {
+  return markup ? markup->dom : NULL;
+}
 
-void cmarkup_hit_index(CMARKUP_MARKUP *m) {
-  const CMARKUP_DOM *d = m->dom;
-  free(m->span_el);
-  m->span_el = NULL;
-  if (!d || !m->dom_span || m->nspans <= 0 ||
-      !(m->span_el = malloc(sizeof *m->span_el * (size_t)m->nspans))) {
+void cmarkup_hit_index(CMARKUP_MARKUP *markup) {
+  const CMARKUP_DOM *dom = markup->dom;
+  free(markup->span_el);
+  markup->span_el = NULL;
+
+  if (!dom || !markup->dom_span || markup->nspans <= 0 ||
+      !(markup->span_el =
+            malloc(sizeof *markup->span_el * (size_t)markup->nspans))) {
     return;
   }
-  for (int i = 0; i < m->nspans; i++) {
-    m->span_el[i] = -1;
+
+  for (int i = 0; i < markup->nspans; i++) {
+    markup->span_el[i] = -1;
   }
+
   /* in document order an element inside comes after the one round it:
    * the innermost one's is what stays */
-  for (int e = cmarkup_dom_next(d, 0, 0, 0); e >= 0;
-       e = cmarkup_dom_next(d, e, 0, 0)) {
-    int32_t from = m->dom_span[e * 2], to = m->dom_span[e * 2 + 1];
-    if (d->nodes[e].type != CMARKUP_DOM_ELEM || from < 0) {
+  for (int elem = cmarkup_dom_next(dom, 0, 0, 0); elem >= 0;
+       elem = cmarkup_dom_next(dom, elem, 0, 0)) {
+    int32_t from = markup->dom_span[elem * 2];
+    int32_t to = markup->dom_span[elem * 2 + 1];
+
+    if (dom->nodes[elem].type != CMARKUP_DOM_ELEM || from < 0) {
       continue;
     }
-    for (int32_t k = from; k < to && k < m->nspans; k++) {
-      m->span_el[k] = e;
+
+    for (int32_t k = from; k < to && k < markup->nspans; k++) {
+      markup->span_el[k] = elem;
     }
   }
 }
 
-/* the innermost element whose spans hold span s, -1 none */
-static int holding(const CMARKUP_MARKUP *m, int32_t s) {
-  return m->span_el && s >= 0 && s < m->nspans ? m->span_el[s] : -1;
+/* the innermost element whose spans hold span, -1 none */
+static int holding(const CMARKUP_MARKUP *markup, int32_t span) {
+  return markup->span_el && span >= 0 && span < markup->nspans
+             ? markup->span_el[span]
+             : -1;
 }
 
-static int width_n(const char *s, size_t n) {
-  int w = 0;
+static int width_n(const char *text, size_t len) {
+  int width = 0;
   size_t i = 0;
-  while (i < n) {
-    int cw;
-    size_t k = ctui_utf8_cluster(s + i, n - i, NULL, &cw);
-    if (k == 0) {
+
+  while (i < len) {
+    int cluster_w;
+    size_t cluster_len = ctui_utf8_cluster(text + i, len - i, NULL, &cluster_w);
+
+    if (cluster_len == 0) {
       break;
     }
-    w += cw;
-    i += k;
+
+    width += cluster_w;
+    i += cluster_len;
   }
-  return w;
+
+  return width;
 }
 
-int cmarkup_node_at(const CMARKUP_MARKUP *m, const CMARKUP_LINES *l, int li,
-                    int col) {
-  if (!m || !m->dom || !m->dom_span || li < 0 || li >= l->nlines) {
+int cmarkup_node_at(const CMARKUP_MARKUP *markup, const CMARKUP_LINES *lines,
+                    int li, int col) {
+  if (!markup || !markup->dom || !markup->dom_span || li < 0 ||
+      li >= lines->nlines) {
     return -1;
   }
-  const CMARKUP_LINE *line = &l->lines[li];
-  int at = 0, hit = -1, near = -1, gap = 0;
+
+  const CMARKUP_LINE *line = &lines->lines[li];
+  int at = 0;
+  int hit = -1;
+  int near = -1;
+  int gap = 0;
+
   for (uint32_t r = line->run; r < line->run + line->nrun; r++) {
-    const CMARKUP_RUN *x = &l->runs[r];
-    int w = width_n(l->text + x->off, x->len);
-    if (x->span >= 0) {
-      if (col >= at && col < at + w) {
-        hit = x->span;
+    const CMARKUP_RUN *run = &lines->runs[r];
+    int width = width_n(lines->text + run->off, run->len);
+
+    if (run->span >= 0) {
+      if (col >= at && col < at + width) {
+        hit = run->span;
         break;
       }
-      int dist = col < at ? at - col : col - (at + w) + 1;
+
+      int dist = col < at ? at - col : col - (at + width) + 1;
       if (near < 0 || dist < gap) {
-        near = x->span;
+        near = run->span;
         gap = dist;
       }
     }
-    at += w;
+
+    at += width;
   }
-  int32_t s = hit >= 0 ? hit : near;
-  return s >= 0 ? holding(m, s) : -1;
+
+  int32_t span = hit >= 0 ? hit : near;
+  return span >= 0 ? holding(markup, span) : -1;
 }
 
-int cmarkup_link_node(const CMARKUP_MARKUP *m, const CMARKUP_LINES *l,
+int cmarkup_link_node(const CMARKUP_MARKUP *markup, const CMARKUP_LINES *lines,
                       int link) {
-  if (!m || !m->dom || !m->dom_span || link < 0 || link >= l->nlinks) {
+  if (!markup || !markup->dom || !markup->dom_span || link < 0 ||
+      link >= lines->nlinks) {
     return -1;
   }
-  int c = cmarkup_control(m, link);
-  if (c > 0) {
-    return c;
+
+  int control = cmarkup_control(markup, link);
+  if (control > 0) {
+    return control;
   }
-  int li = l->link_line[link];
-  if (li < 0 || li >= l->nlines) {
+
+  int li = lines->link_line[link];
+  if (li < 0 || li >= lines->nlines) {
     return -1;
   }
-  const CMARKUP_LINE *line = &l->lines[li];
+
+  const CMARKUP_LINE *line = &lines->lines[li];
   for (uint32_t r = line->run; r < line->run + line->nrun; r++) {
-    const CMARKUP_RUN *x = &l->runs[r];
-    if (x->link != link || x->span < 0) {
+    const CMARKUP_RUN *run = &lines->runs[r];
+    if (run->link != link || run->span < 0) {
       continue;
     }
-    int e = holding(m, x->span);
-    for (int a = e; a > 0; a = cmarkup_dom_parent_elem(m->dom, a)) {
-      const char *nm = cmarkup_dom_name(m->dom, a);
-      if (!strcmp(nm, "a") || !strcmp(nm, "area")) {
-        return a;
+
+    int elem = holding(markup, run->span);
+    for (int above = elem; above > 0;
+         above = cmarkup_dom_parent_elem(markup->dom, above)) {
+      const char *name = cmarkup_dom_name(markup->dom, above);
+      if (!strcmp(name, "a") || !strcmp(name, "area")) {
+        return above;
       }
     }
-    return e;
+
+    return elem;
   }
+
   return -1;
 }

@@ -75,43 +75,48 @@ typedef struct {
   int loose;
 } MATCH;
 
-static int sel_match(const MATCH *mx, const CMARKUP_CSS_SEL *sel,
-                     const CMARKUP_DOM *d, int node);
+static int sel_match(const MATCH *match, const CMARKUP_CSS_SEL *sel,
+                     const CMARKUP_DOM *dom, int node);
 
-static int sel_uses(const CMARKUP_CSS_SEL *sel, int pc, int pc2);
+static int sel_uses(const CMARKUP_CSS_SEL *sel, int pc, int other_pc);
 
 static int live_bit(int pc);
-static int live_simple(const SEL_SIMPLE *sp);
+static int live_simple(const SEL_SIMPLE *simple);
 
-/* x has pseudo-class pc or pc2 somewhere (in :is(), :not(), ... too) */
-static int uses(const SEL_COMPLEX *x, int pc, int pc2) {
-  for (int c = 0; c < x->nc; c++) {
-    for (int k = 0; k < x->c[c].ns; k++) {
-      const SEL_SIMPLE *sp = &x->c[c].s[k];
-      if ((sp->kind == SEL_PSEUDO && (sp->pc == pc || sp->pc == pc2)) ||
-          (sp->sub && sel_uses(sp->sub, pc, pc2))) {
+/* complex has pseudo-class pc or other_pc somewhere (in :is(), :not(), ...
+ * too) */
+static int uses(const SEL_COMPLEX *complex, int pc, int other_pc) {
+  for (int c = 0; c < complex->nc; c++) {
+    for (int k = 0; k < complex->c[c].ns; k++) {
+      const SEL_SIMPLE *simple = &complex->c[c].s[k];
+      if ((simple->kind == SEL_PSEUDO &&
+           (simple->pc == pc || simple->pc == other_pc)) ||
+          (simple->sub && sel_uses(simple->sub, pc, other_pc))) {
         return 1;
       }
     }
   }
+
   return 0;
 }
 
-static int sel_uses(const CMARKUP_CSS_SEL *sel, int pc, int pc2) {
+static int sel_uses(const CMARKUP_CSS_SEL *sel, int pc, int other_pc) {
   for (int i = 0; i < sel->n; i++) {
-    if (uses(&sel->x[i], pc, pc2)) {
+    if (uses(&sel->x[i], pc, other_pc)) {
       return 1;
     }
   }
+
   return 0;
 }
 
-int cmarkup_css_complex_hover(const SEL_COMPLEX *x) {
-  return uses(x, PC_HOVER, PC_FOCUS) || uses(x, PC_FOCUS_WITHIN, PC_FOCUS);
+int cmarkup_css_complex_hover(const SEL_COMPLEX *complex) {
+  return uses(complex, PC_HOVER, PC_FOCUS) ||
+         uses(complex, PC_FOCUS_WITHIN, PC_FOCUS);
 }
 
-int cmarkup_css_complex_target(const SEL_COMPLEX *x) {
-  return uses(x, PC_TARGET, PC_TARGET_WITHIN);
+int cmarkup_css_complex_target(const SEL_COMPLEX *complex) {
+  return uses(complex, PC_TARGET, PC_TARGET_WITHIN);
 }
 
 static const struct {
@@ -201,7 +206,7 @@ static const struct {
 
 /* --- as text (the dev console's) --- */
 
-static void sel_text(const CMARKUP_CSS_SEL *sel, CTUI_BUF *b);
+static void sel_text(const CMARKUP_CSS_SEL *sel, CTUI_BUF *buf);
 
 static const char *pc_name(int pc) {
   for (size_t i = 0; i < sizeof plain / sizeof *plain; i++) {
@@ -209,124 +214,149 @@ static const char *pc_name(int pc) {
       return plain[i].name;
     }
   }
+
   for (size_t i = 0; i < sizeof funcs / sizeof *funcs; i++) {
     if (funcs[i].pc == pc) {
       return funcs[i].name;
     }
   }
+
   return "never";
 }
 
-static void simple_text(const SEL_SIMPLE *sp, CTUI_BUF *b) {
+static void simple_text(const SEL_SIMPLE *simple, CTUI_BUF *buf) {
   static const char *const ops[] = {"", "=", "~=", "|=", "^=", "$=", "*="};
   char num[48];
-  switch (sp->kind) {
+
+  switch (simple->kind) {
   case SEL_ID:
-    ctui_buf_add(b, "#", 1);
-    ctui_buf_add(b, sp->name, strlen(sp->name));
+    ctui_buf_add(buf, "#", 1);
+    ctui_buf_add(buf, simple->name, strlen(simple->name));
     return;
   case SEL_CLASS:
-    ctui_buf_add(b, ".", 1);
-    ctui_buf_add(b, sp->name, strlen(sp->name));
+    ctui_buf_add(buf, ".", 1);
+    ctui_buf_add(buf, simple->name, strlen(simple->name));
     return;
   case SEL_ATTR:
-    ctui_buf_add(b, "[", 1);
-    ctui_buf_add(b, sp->name, strlen(sp->name));
-    if (sp->op != SEL_OP_HAS && sp->op < sizeof ops / sizeof *ops) {
-      ctui_buf_add(b, ops[sp->op], strlen(ops[sp->op]));
-      ctui_buf_add(b, "\"", 1);
-      ctui_buf_add(b, sp->value ? sp->value : "",
-                   sp->value ? strlen(sp->value) : 0);
-      ctui_buf_add(b, sp->icase ? "\" i" : "\"", sp->icase ? 3 : 1);
+    ctui_buf_add(buf, "[", 1);
+    ctui_buf_add(buf, simple->name, strlen(simple->name));
+
+    if (simple->op != SEL_OP_HAS && simple->op < sizeof ops / sizeof *ops) {
+      ctui_buf_add(buf, ops[simple->op], strlen(ops[simple->op]));
+      ctui_buf_add(buf, "\"", 1);
+      ctui_buf_add(buf, simple->value ? simple->value : "",
+                   simple->value ? strlen(simple->value) : 0);
+      ctui_buf_add(buf, simple->icase ? "\" i" : "\"", simple->icase ? 3 : 1);
     }
-    ctui_buf_add(b, "]", 1);
+
+    ctui_buf_add(buf, "]", 1);
     return;
   default:
     break;
   }
-  const char *nm = pc_name(sp->pc);
-  ctui_buf_add(b, ":", 1);
-  ctui_buf_add(b, nm, strlen(nm));
-  if (sp->pc >= PC_NTH_CHILD && sp->pc <= PC_NTH_LAST_OF_TYPE) {
-    snprintf(num, sizeof num, "(%dn%+d", sp->a, sp->b);
-    ctui_buf_add(b, num, strlen(num));
-    if (sp->sub) {
-      ctui_buf_add(b, " of ", 4);
-      sel_text(sp->sub, b);
+
+  const char *pseudo_name = pc_name(simple->pc);
+  ctui_buf_add(buf, ":", 1);
+  ctui_buf_add(buf, pseudo_name, strlen(pseudo_name));
+
+  if (simple->pc >= PC_NTH_CHILD && simple->pc <= PC_NTH_LAST_OF_TYPE) {
+    snprintf(num, sizeof num, "(%dn%+d", simple->a, simple->b);
+    ctui_buf_add(buf, num, strlen(num));
+
+    if (simple->sub) {
+      ctui_buf_add(buf, " of ", 4);
+      sel_text(simple->sub, buf);
     }
-    ctui_buf_add(b, ")", 1);
-  } else if (sp->sub) {
-    ctui_buf_add(b, "(", 1);
-    sel_text(sp->sub, b);
-    ctui_buf_add(b, ")", 1);
-  } else if (sp->value) {
-    ctui_buf_add(b, "(", 1);
-    ctui_buf_add(b, sp->value, strlen(sp->value));
-    ctui_buf_add(b, ")", 1);
+
+    ctui_buf_add(buf, ")", 1);
+  }
+
+  else if (simple->sub) {
+    ctui_buf_add(buf, "(", 1);
+    sel_text(simple->sub, buf);
+    ctui_buf_add(buf, ")", 1);
+  }
+
+  else if (simple->value) {
+    ctui_buf_add(buf, "(", 1);
+    ctui_buf_add(buf, simple->value, strlen(simple->value));
+    ctui_buf_add(buf, ")", 1);
   }
 }
 
-void cmarkup_css_complex_text(const SEL_COMPLEX *x, CTUI_BUF *b) {
+void cmarkup_css_complex_text(const SEL_COMPLEX *complex, CTUI_BUF *buf) {
   static const char *const combs[] = {"", " ", " > ", " + ", " ~ "};
-  for (int k = x->nc - 1; k >= 0; k--) {
-    const SEL_COMPOUND *c = &x->c[k];
-    if (c->tag) {
-      ctui_buf_add(b, c->tag, strlen(c->tag));
-    } else if (!c->ns) {
-      ctui_buf_add(b, "*", 1);
+  for (int k = complex->nc - 1; k >= 0; k--) {
+    const SEL_COMPOUND *compound = &complex->c[k];
+    if (compound->tag) {
+      ctui_buf_add(buf, compound->tag, strlen(compound->tag));
     }
-    for (int i = 0; i < c->ns; i++) {
-      simple_text(&c->s[i], b);
+
+    else if (!compound->ns) {
+      ctui_buf_add(buf, "*", 1);
     }
-    if (k > 0 && x->c[k - 1].comb < sizeof combs / sizeof *combs) {
-      const char *cb = combs[x->c[k - 1].comb];
-      ctui_buf_add(b, cb, strlen(cb));
+
+    for (int i = 0; i < compound->ns; i++) {
+      simple_text(&compound->s[i], buf);
+    }
+
+    if (k > 0 && complex->c[k - 1].comb < sizeof combs / sizeof *combs) {
+      const char *comb = combs[complex->c[k - 1].comb];
+      ctui_buf_add(buf, comb, strlen(comb));
     }
   }
-  if (x->pe == PE_BEFORE || x->pe == PE_AFTER || x->pe == PE_MARKER) {
-    const char *pe = x->pe == PE_BEFORE  ? "::before"
-                     : x->pe == PE_AFTER ? "::after"
-                                         : "::marker";
-    ctui_buf_add(b, pe, strlen(pe));
+
+  if (complex->pe == PE_BEFORE || complex->pe == PE_AFTER ||
+      complex->pe == PE_MARKER) {
+    const char *pseudo_elem = complex->pe == PE_BEFORE  ? "::before"
+                              : complex->pe == PE_AFTER ? "::after"
+                                                        : "::marker";
+    ctui_buf_add(buf, pseudo_elem, strlen(pseudo_elem));
   }
-  ctui_buf_add(b, "", 0);
+
+  ctui_buf_add(buf, "", 0);
 }
 
-static void sel_text(const CMARKUP_CSS_SEL *sel, CTUI_BUF *b) {
+static void sel_text(const CMARKUP_CSS_SEL *sel, CTUI_BUF *buf) {
   for (int i = 0; i < sel->n; i++) {
     if (i) {
-      ctui_buf_add(b, ", ", 2);
+      ctui_buf_add(buf, ", ", 2);
     }
-    cmarkup_css_complex_text(&sel->x[i], b);
+
+    cmarkup_css_complex_text(&sel->x[i], buf);
   }
 }
 
 /* --- freeing --- */
 
-static void compound_free(SEL_COMPOUND *c) {
-  for (int i = 0; i < c->ns; i++) {
-    free(c->s[i].name);
-    free(c->s[i].value);
-    cmarkup_css_sel_free(c->s[i].sub);
+static void compound_free(SEL_COMPOUND *compound) {
+  for (int i = 0; i < compound->ns; i++) {
+    free(compound->s[i].name);
+    free(compound->s[i].value);
+    cmarkup_css_sel_free(compound->s[i].sub);
   }
-  free(c->s);
-  free(c->tag);
+
+  free(compound->s);
+  free(compound->tag);
 }
 
-static void complex_free(SEL_COMPLEX *x) {
-  for (int k = 0; k < x->nc; k++) {
-    compound_free(&x->c[k]);
+static void complex_free(SEL_COMPLEX *complex) {
+  for (int k = 0; k < complex->nc; k++) {
+    compound_free(&complex->c[k]);
   }
-  free(x->c);
+
+  free(complex->c);
 }
 
 void cmarkup_css_sel_free(CMARKUP_CSS_SEL *sel) {
   if (sel == NULL) {
     return;
   }
+
   for (int i = 0; i < sel->n; i++) {
     complex_free(&sel->x[i]);
   }
+
   free(sel->x);
   free(sel);
 }
@@ -341,842 +371,1035 @@ typedef struct {
   int failed;
 } P;
 
-static void fail(P *p, const char *fmt, ...) {
-  if (p->failed) {
+static void fail(P *parser, const char *fmt, ...) {
+  if (parser->failed) {
     return;
   }
-  p->failed = 1;
+
+  parser->failed = 1;
   va_list ap;
+
   va_start(ap, fmt);
-  if (p->cap) {
-    vsnprintf(p->err, p->cap, fmt, ap);
+  if (parser->cap) {
+    vsnprintf(parser->err, parser->cap, fmt, ap);
   }
+
   va_end(ap);
 }
 
-static char *lower_dup(const char *s) {
-  char *d = strdup(s);
-  for (char *c = d; c && *c; c++) {
-    *c = (char)tolower((unsigned char)*c);
+static char *lower_dup(const char *text) {
+  char *lower = strdup(text);
+  for (char *cur = lower; cur && *cur; cur++) {
+    *cur = (char)tolower((unsigned char)*cur);
   }
-  return d;
+
+  return lower;
 }
 
-static SEL_SIMPLE *simple_new(P *p, SEL_COMPOUND *c, int kind) {
-  if (c->ns >= MAX_SIMPLES) {
-    fail(p, "too long a compound selector");
+static SEL_SIMPLE *simple_new(P *parser, SEL_COMPOUND *compound, int kind) {
+  if (compound->ns >= MAX_SIMPLES) {
+    fail(parser, "too long a compound selector");
     return NULL;
   }
-  SEL_SIMPLE *s = realloc(c->s, (size_t)(c->ns + 1) * sizeof *s);
-  if (s == NULL) {
-    fail(p, "out of memory");
+
+  SEL_SIMPLE *simple =
+      realloc(compound->s, (size_t)(compound->ns + 1) * sizeof *simple);
+  if (simple == NULL) {
+    fail(parser, "out of memory");
     return NULL;
   }
-  c->s = s;
-  s = &c->s[c->ns++];
-  memset(s, 0, sizeof *s);
-  s->kind = (uint8_t)kind;
-  return s;
+
+  compound->s = simple;
+  simple = &compound->s[compound->ns++];
+  memset(simple, 0, sizeof *simple);
+  simple->kind = (uint8_t)kind;
+
+  return simple;
 }
 
-static int tok(P *p, CSS_TOK *t) { return cmarkup_css_lex(p->lx, t); }
-static int peek(P *p, CSS_TOK *t) { return cmarkup_css_peek(p->lx, t); }
+static int tok(P *parser, CSS_TOK *token) {
+  return cmarkup_css_lex(parser->lx, token);
+}
+static int peek(P *parser, CSS_TOK *token) {
+  return cmarkup_css_peek(parser->lx, token);
+}
 
-static void attribute(P *p, SEL_COMPOUND *c) {
-  CSS_TOK t;
-  cmarkup_css_skip_ws(p->lx);
-  if (tok(p, &t) != CSS_IDENT) {
-    fail(p,
-         t.type == CSS_DELIM && t.delim == '|'
+static void attribute(P *parser, SEL_COMPOUND *compound) {
+  CSS_TOK token;
+  cmarkup_css_skip_ws(parser->lx);
+
+  if (tok(parser, &token) != CSS_IDENT) {
+    fail(parser,
+         token.type == CSS_DELIM && token.delim == '|'
              ? "namespaces aren't supported"
              : "an attribute name expected at %zu",
-         t.start + 1);
+         token.start + 1);
     return;
   }
-  SEL_SIMPLE *s = simple_new(p, c, SEL_ATTR);
-  if (s == NULL) {
+
+  SEL_SIMPLE *simple = simple_new(parser, compound, SEL_ATTR);
+  if (simple == NULL) {
     return;
   }
-  s->name = lower_dup(t.v);
-  cmarkup_css_skip_ws(p->lx);
-  int type = tok(p, &t);
+
+  simple->name = lower_dup(token.v);
+  cmarkup_css_skip_ws(parser->lx);
+  int type = tok(parser, &token);
+
   if (type == CSS_RBRACK) {
-    s->op = SEL_OP_HAS;
+    simple->op = SEL_OP_HAS;
     return;
   }
+
   if (type != CSS_DELIM) {
-    fail(p, "']' or an operator expected at %zu", t.start + 1);
+    fail(parser, "']' or an operator expected at %zu", token.start + 1);
     return;
   }
+
   static const char ops[] = "~|^$*";
-  if (t.delim == '=') {
-    s->op = SEL_OP_EQ;
-  } else if (strchr(ops, t.delim) && t.delim) {
-    s->op = (uint8_t)(SEL_OP_WORD + (strchr(ops, t.delim) - ops));
-    if (tok(p, &t) != CSS_DELIM || t.delim != '=') {
-      fail(p, "'=' expected at %zu", t.start + 1);
+  if (token.delim == '=') {
+    simple->op = SEL_OP_EQ;
+  }
+
+  else if (strchr(ops, token.delim) && token.delim) {
+    simple->op = (uint8_t)(SEL_OP_WORD + (strchr(ops, token.delim) - ops));
+    if (tok(parser, &token) != CSS_DELIM || token.delim != '=') {
+      fail(parser, "'=' expected at %zu", token.start + 1);
       return;
     }
-  } else {
-    fail(p, "an unknown operator at %zu", t.start + 1);
+  }
+
+  else {
+    fail(parser, "an unknown operator at %zu", token.start + 1);
     return;
   }
-  cmarkup_css_skip_ws(p->lx);
-  type = tok(p, &t);
+
+  cmarkup_css_skip_ws(parser->lx);
+  type = tok(parser, &token);
+
   if (type == CSS_IDENT || type == CSS_STRING) {
-    s->value = strdup(t.v);
-  } else if (type == CSS_NUMBER || type == CSS_DIMENSION || type == CSS_HASH) {
+    simple->value = strdup(token.v);
+  }
+
+  else if (type == CSS_NUMBER || type == CSS_DIMENSION || type == CSS_HASH) {
     /* [x=1], [x=#a]: not CSS, but written; the text as it is */
-    s->value = strndup(p->lx->s + t.start, t.end - t.start);
-  } else {
-    fail(p, "a value expected at %zu", t.start + 1);
+    simple->value =
+        strndup(parser->lx->s + token.start, token.end - token.start);
+  }
+
+  else {
+    fail(parser, "a value expected at %zu", token.start + 1);
     return;
   }
-  cmarkup_css_skip_ws(p->lx);
-  type = tok(p, &t);
-  if (type == CSS_IDENT && (!strcasecmp(t.v, "i") || !strcasecmp(t.v, "s"))) {
-    s->icase = tolower((unsigned char)t.v[0]) == 'i';
-    cmarkup_css_skip_ws(p->lx);
-    type = tok(p, &t);
+
+  cmarkup_css_skip_ws(parser->lx);
+  type = tok(parser, &token);
+
+  if (type == CSS_IDENT &&
+      (!strcasecmp(token.v, "i") || !strcasecmp(token.v, "s"))) {
+    simple->icase = tolower((unsigned char)token.v[0]) == 'i';
+    cmarkup_css_skip_ws(parser->lx);
+    type = tok(parser, &token);
   }
+
   if (type != CSS_RBRACK) {
-    fail(p, "']' expected at %zu", t.start + 1);
+    fail(parser, "']' expected at %zu", token.start + 1);
   }
 }
 
-static void skip_ws_raw(const CSS_LEX *lx, size_t *i) {
-  while (*i < lx->n && (lx->s[*i] == ' ' || lx->s[*i] == '\t' ||
-                        lx->s[*i] == '\n' || lx->s[*i] == '\r')) {
+static void skip_ws_raw(const CSS_LEX *lex, size_t *i) {
+  while (*i < lex->n && (lex->s[*i] == ' ' || lex->s[*i] == '\t' ||
+                         lex->s[*i] == '\n' || lex->s[*i] == '\r')) {
     (*i)++;
   }
 }
 
-static int digits(const CSS_LEX *lx, size_t *i, int *v) {
+static int digits(const CSS_LEX *lex, size_t *i, int *out) {
   size_t start = *i;
-  long x = 0;
-  while (*i < lx->n && isdigit((unsigned char)lx->s[*i])) {
-    if (x < 1000000) {
-      x = x * 10 + (lx->s[*i] - '0');
+  long value = 0;
+
+  while (*i < lex->n && isdigit((unsigned char)lex->s[*i])) {
+    if (value < 1000000) {
+      value = value * 10 + (lex->s[*i] - '0');
     }
+
     (*i)++;
   }
-  *v = (int)x;
+
+  *out = (int)value;
   return *i > start;
 }
 
 /* an+b ("odd", "even", "3", "-n+2", "2n + 1") read from the text itself:
  * css-syntax's tokens split it every which way */
-static void nth(P *p, SEL_SIMPLE *s) {
-  CSS_LEX *lx = p->lx;
-  size_t i = lx->at;
-  skip_ws_raw(lx, &i);
-  if (i + 3 <= lx->n && !strncasecmp(lx->s + i, "odd", 3)) {
-    s->a = 2;
-    s->b = 1;
-    lx->at = i + 3;
+static void nth(P *parser, SEL_SIMPLE *simple) {
+  CSS_LEX *lex = parser->lx;
+  size_t i = lex->at;
+
+  skip_ws_raw(lex, &i);
+  if (i + 3 <= lex->n && !strncasecmp(lex->s + i, "odd", 3)) {
+    simple->a = 2;
+    simple->b = 1;
+    lex->at = i + 3;
+
     return;
   }
-  if (i + 4 <= lx->n && !strncasecmp(lx->s + i, "even", 4)) {
-    s->a = 2;
-    s->b = 0;
-    lx->at = i + 4;
+
+  if (i + 4 <= lex->n && !strncasecmp(lex->s + i, "even", 4)) {
+    simple->a = 2;
+    simple->b = 0;
+    lex->at = i + 4;
+
     return;
   }
-  int sign = 1, v = 0;
-  if (i < lx->n && (lx->s[i] == '+' || lx->s[i] == '-')) {
-    sign = lx->s[i] == '-' ? -1 : 1;
+
+  int sign = 1;
+  int value = 0;
+
+  if (i < lex->n && (lex->s[i] == '+' || lex->s[i] == '-')) {
+    sign = lex->s[i] == '-' ? -1 : 1;
     i++;
   }
-  int has = digits(lx, &i, &v);
-  if (i < lx->n && (lx->s[i] == 'n' || lx->s[i] == 'N')) {
-    s->a = sign * (has ? v : 1);
+
+  int has_digits = digits(lex, &i, &value);
+  if (i < lex->n && (lex->s[i] == 'n' || lex->s[i] == 'N')) {
+    simple->a = sign * (has_digits ? value : 1);
     i++;
-    size_t k = i;
-    skip_ws_raw(lx, &k);
-    if (k < lx->n && (lx->s[k] == '+' || lx->s[k] == '-')) {
-      int bs = lx->s[k] == '-' ? -1 : 1;
-      k++;
-      skip_ws_raw(lx, &k);
-      if (!digits(lx, &k, &v)) {
-        fail(p, "a number expected at %zu", k + 1);
+    size_t at = i;
+
+    skip_ws_raw(lex, &at);
+    if (at < lex->n && (lex->s[at] == '+' || lex->s[at] == '-')) {
+      int offset_sign = lex->s[at] == '-' ? -1 : 1;
+      at++;
+      skip_ws_raw(lex, &at);
+
+      if (!digits(lex, &at, &value)) {
+        fail(parser, "a number expected at %zu", at + 1);
         return;
       }
-      s->b = bs * v;
-      i = k;
+
+      simple->b = offset_sign * value;
+      i = at;
     }
-  } else if (has) {
-    s->a = 0;
-    s->b = sign * v;
-  } else {
-    fail(p, "an+b expected at %zu", i + 1);
+  }
+
+  else if (has_digits) {
+    simple->a = 0;
+    simple->b = sign * value;
+  }
+
+  else {
+    fail(parser, "an+b expected at %zu", i + 1);
     return;
   }
-  lx->at = i;
+
+  lex->at = i;
 }
 
-static CMARKUP_CSS_SEL *sub_list(P *p, int relative) {
-  if (p->depth >= MAX_NESTING) {
-    fail(p, "selectors nested too deep");
+static CMARKUP_CSS_SEL *sub_list(P *parser, int relative) {
+  if (parser->depth >= MAX_NESTING) {
+    fail(parser, "selectors nested too deep");
     return NULL;
   }
-  CMARKUP_CSS_SEL *sub = cmarkup_css_sel_read(p->lx, CSS_RPAREN, relative,
-                                              p->depth + 1, p->err, p->cap);
+
+  CMARKUP_CSS_SEL *sub =
+      cmarkup_css_sel_read(parser->lx, CSS_RPAREN, relative, parser->depth + 1,
+                           parser->err, parser->cap);
   if (sub == NULL) {
-    p->failed = 1;
+    parser->failed = 1;
   }
+
   return sub;
 }
 
-static void expect_close(P *p) {
-  CSS_TOK t;
-  cmarkup_css_skip_ws(p->lx);
-  if (tok(p, &t) != CSS_RPAREN) {
-    fail(p, "')' expected at %zu", t.start + 1);
+static void expect_close(P *parser) {
+  CSS_TOK token;
+  cmarkup_css_skip_ws(parser->lx);
+
+  if (tok(parser, &token) != CSS_RPAREN) {
+    fail(parser, "')' expected at %zu", token.start + 1);
   }
 }
 
 /* after ':' (one or two): a pseudo-class or pseudo-element */
-static void pseudo(P *p, SEL_COMPOUND *c, SEL_COMPLEX *x, int element) {
-  CSS_TOK t;
-  int type = tok(p, &t);
+static void pseudo(P *parser, SEL_COMPOUND *compound, SEL_COMPLEX *complex,
+                   int element) {
+  CSS_TOK token;
+  int type = tok(parser, &token);
+
   if (type != CSS_IDENT && type != CSS_FUNCTION) {
-    fail(p, "a pseudo-class name expected at %zu", t.start + 1);
+    fail(parser, "a pseudo-class name expected at %zu", token.start + 1);
     return;
   }
-  char nm[64];
-  snprintf(nm, sizeof nm, "%s", t.v);
-  for (char *k = nm; *k; k++) {
-    *k = (char)tolower((unsigned char)*k);
+
+  char name[64];
+  snprintf(name, sizeof name, "%s", token.v);
+
+  for (char *cur = name; *cur; cur++) {
+    *cur = (char)tolower((unsigned char)*cur);
   }
+
   int legacy = type == CSS_IDENT &&
-               (!strcmp(nm, "before") || !strcmp(nm, "after") ||
-                !strcmp(nm, "first-line") || !strcmp(nm, "first-letter"));
+               (!strcmp(name, "before") || !strcmp(name, "after") ||
+                !strcmp(name, "first-line") || !strcmp(name, "first-letter"));
   if (element || legacy) {
     if (type == CSS_FUNCTION) {
-      cmarkup_css_skip_block(p->lx, CSS_RPAREN);
+      cmarkup_css_skip_block(parser->lx, CSS_RPAREN);
     }
-    x->pe = !strcmp(nm, "before")              ? PE_BEFORE
-            : !strcmp(nm, "after")             ? PE_AFTER
-            : !strcmp(nm, "marker") && element ? PE_MARKER
-                                               : PE_OTHER;
-    x->spec += 1;
+
+    complex->pe = !strcmp(name, "before")              ? PE_BEFORE
+                  : !strcmp(name, "after")             ? PE_AFTER
+                  : !strcmp(name, "marker") && element ? PE_MARKER
+                                                       : PE_OTHER;
+    complex->spec += 1;
     return;
   }
-  if (x->pe) {
-    fail(p, "a pseudo-class after a pseudo-element");
+
+  if (complex->pe) {
+    fail(parser, "a pseudo-class after a pseudo-element");
     return;
   }
-  SEL_SIMPLE *s = simple_new(p, c, SEL_PSEUDO);
-  if (s == NULL) {
+
+  SEL_SIMPLE *simple = simple_new(parser, compound, SEL_PSEUDO);
+  if (simple == NULL) {
     return;
   }
+
   if (type == CSS_IDENT) {
     for (size_t i = 0; i < sizeof plain / sizeof *plain; i++) {
-      if (!strcmp(nm, plain[i].name)) {
-        s->pc = plain[i].pc;
+      if (!strcmp(name, plain[i].name)) {
+        simple->pc = plain[i].pc;
         return;
       }
     }
-    fail(p, "an unknown pseudo-class :%s", nm);
+
+    fail(parser, "an unknown pseudo-class :%s", name);
     return;
   }
-  s->pc = -1;
+
+  simple->pc = -1;
   for (size_t i = 0; i < sizeof funcs / sizeof *funcs; i++) {
-    if (!strcmp(nm, funcs[i].name)) {
-      s->pc = funcs[i].pc;
+    if (!strcmp(name, funcs[i].name)) {
+      simple->pc = funcs[i].pc;
     }
   }
-  switch (s->pc) {
+
+  switch (simple->pc) {
   case PC_NOT:
   case PC_IS:
   case PC_WHERE:
   case PC_HAS:
-    s->sub = sub_list(p, s->pc == PC_HAS);
-    expect_close(p);
+    simple->sub = sub_list(parser, simple->pc == PC_HAS);
+    expect_close(parser);
     return;
   case PC_NTH_CHILD:
   case PC_NTH_LAST_CHILD:
   case PC_NTH_OF_TYPE:
   case PC_NTH_LAST_OF_TYPE:
-    nth(p, s);
-    cmarkup_css_skip_ws(p->lx);
-    if (!p->failed && s->pc <= PC_NTH_LAST_CHILD && peek(p, &t) == CSS_IDENT &&
-        !strcasecmp(t.v, "of")) {
-      tok(p, &t);
-      s->sub = sub_list(p, 0);
+    nth(parser, simple);
+    cmarkup_css_skip_ws(parser->lx);
+
+    if (!parser->failed && simple->pc <= PC_NTH_LAST_CHILD &&
+        peek(parser, &token) == CSS_IDENT && !strcasecmp(token.v, "of")) {
+      tok(parser, &token);
+      simple->sub = sub_list(parser, 0);
     }
-    expect_close(p);
+
+    expect_close(parser);
     return;
   case PC_CONTAINS: {
     /* a string, or the words as written: :contains(2008), :contains(a b) */
-    cmarkup_css_skip_ws(p->lx);
-    if (peek(p, &t) == CSS_STRING) {
-      tok(p, &t);
-      s->value = strdup(t.v);
-      expect_close(p);
+    cmarkup_css_skip_ws(parser->lx);
+    if (peek(parser, &token) == CSS_STRING) {
+      tok(parser, &token);
+      simple->value = strdup(token.v);
+      expect_close(parser);
+
       return;
     }
-    size_t a = p->lx->at;
-    cmarkup_css_skip_block(p->lx, CSS_RPAREN);
-    size_t b = p->lx->at > a ? p->lx->at - 1 : a;
-    int closed = b < p->lx->n && p->lx->s[b] == ')';
-    while (b > a && (p->lx->s[b - 1] == ' ' || p->lx->s[b - 1] == '\t')) {
-      b--;
+
+    size_t begin = parser->lx->at;
+    cmarkup_css_skip_block(parser->lx, CSS_RPAREN);
+    size_t end = parser->lx->at > begin ? parser->lx->at - 1 : begin;
+    int closed = end < parser->lx->n && parser->lx->s[end] == ')';
+
+    while (end > begin &&
+           (parser->lx->s[end - 1] == ' ' || parser->lx->s[end - 1] == '\t')) {
+      end--;
     }
-    if (b == a || !closed) {
-      fail(p, "a word or a string expected at %zu", a + 1);
+
+    if (end == begin || !closed) {
+      fail(parser, "a word or a string expected at %zu", begin + 1);
       return;
     }
-    s->value = strndup(p->lx->s + a, b - a);
+
+    simple->value = strndup(parser->lx->s + begin, end - begin);
     return;
   }
+
   case PC_LANG:
   case PC_ALWAYS:
-    cmarkup_css_skip_ws(p->lx);
-    type = tok(p, &t);
+    cmarkup_css_skip_ws(parser->lx);
+    type = tok(parser, &token);
+
     if (type != CSS_IDENT && type != CSS_STRING) {
-      fail(p, "a word or a string expected at %zu", t.start + 1);
+      fail(parser, "a word or a string expected at %zu", token.start + 1);
       return;
     }
-    s->value = strdup(t.v);
-    if (s->pc == PC_ALWAYS && strcasecmp(t.v, "ltr")) {
-      s->pc = PC_NEVER;
+
+    simple->value = strdup(token.v);
+    if (simple->pc == PC_ALWAYS && strcasecmp(token.v, "ltr")) {
+      simple->pc = PC_NEVER;
     }
-    expect_close(p);
+
+    expect_close(parser);
     return;
   case PC_NEVER:
-    cmarkup_css_skip_block(p->lx, CSS_RPAREN);
+    cmarkup_css_skip_block(parser->lx, CSS_RPAREN);
     return;
   default:
-    fail(p, "an unknown pseudo-class :%s()", nm);
+    fail(parser, "an unknown pseudo-class :%s()", name);
   }
 }
 
-static int starts_compound(int type, const CSS_TOK *t) {
+static int starts_compound(int type, const CSS_TOK *token) {
   return type == CSS_IDENT || type == CSS_HASH || type == CSS_LBRACK ||
          type == CSS_COLON ||
-         (type == CSS_DELIM && (t->delim == '.' || t->delim == '*'));
+         (type == CSS_DELIM && (token->delim == '.' || token->delim == '*'));
 }
 
-/* one compound selector into c; 0 if there was none */
-static int compound(P *p, SEL_COMPOUND *c, SEL_COMPLEX *x) {
-  CSS_TOK t;
+/* one compound selector into compound; 0 if there was none */
+static int compound(P *parser, SEL_COMPOUND *compound, SEL_COMPLEX *complex) {
+  CSS_TOK token;
   int any = 0;
-  int type = peek(p, &t);
-  if (type == CSS_IDENT || (type == CSS_DELIM && t.delim == '*')) {
-    tok(p, &t);
+  int type = peek(parser, &token);
+
+  if (type == CSS_IDENT || (type == CSS_DELIM && token.delim == '*')) {
+    tok(parser, &token);
     if (type == CSS_IDENT) {
-      c->tag = lower_dup(t.v);
-      x->spec += 1;
+      compound->tag = lower_dup(token.v);
+      complex->spec += 1;
     }
+
     any = 1;
-    if (peek(p, &t) == CSS_DELIM && t.delim == '|') {
-      fail(p, "namespaces aren't supported");
+    if (peek(parser, &token) == CSS_DELIM && token.delim == '|') {
+      fail(parser, "namespaces aren't supported");
       return 0;
     }
   }
-  while (!p->failed) {
-    type = peek(p, &t);
+
+  while (!parser->failed) {
+    type = peek(parser, &token);
     if (type == CSS_HASH) {
-      tok(p, &t);
-      SEL_SIMPLE *s = simple_new(p, c, SEL_ID);
-      if (s) {
-        s->name = strdup(t.v);
+      tok(parser, &token);
+      SEL_SIMPLE *simple = simple_new(parser, compound, SEL_ID);
+
+      if (simple) {
+        simple->name = strdup(token.v);
       }
-    } else if (type == CSS_DELIM && t.delim == '.') {
-      tok(p, &t);
-      if (tok(p, &t) != CSS_IDENT) {
-        fail(p, "a class name expected at %zu", t.start + 1);
+    }
+
+    else if (type == CSS_DELIM && token.delim == '.') {
+      tok(parser, &token);
+      if (tok(parser, &token) != CSS_IDENT) {
+        fail(parser, "a class name expected at %zu", token.start + 1);
         return 0;
       }
-      SEL_SIMPLE *s = simple_new(p, c, SEL_CLASS);
-      if (s) {
-        s->name = strdup(t.v);
+
+      SEL_SIMPLE *simple = simple_new(parser, compound, SEL_CLASS);
+      if (simple) {
+        simple->name = strdup(token.v);
       }
-    } else if (type == CSS_LBRACK) {
-      tok(p, &t);
-      attribute(p, c);
-    } else if (type == CSS_COLON) {
-      tok(p, &t);
-      int element = peek(p, &t) == CSS_COLON;
+    }
+
+    else if (type == CSS_LBRACK) {
+      tok(parser, &token);
+      attribute(parser, compound);
+    }
+
+    else if (type == CSS_COLON) {
+      tok(parser, &token);
+      int element = peek(parser, &token) == CSS_COLON;
+
       if (element) {
-        tok(p, &t);
+        tok(parser, &token);
       }
-      pseudo(p, c, x, element);
-    } else {
+
+      pseudo(parser, compound, complex, element);
+    }
+
+    else {
       break;
     }
+
     any = 1;
   }
-  return any && !p->failed;
+
+  return any && !parser->failed;
 }
 
-static uint32_t sub_spec(const CMARKUP_CSS_SEL *s) {
+static uint32_t sub_spec(const CMARKUP_CSS_SEL *sel) {
   uint32_t best = 0;
-  for (int i = 0; s && i < s->n; i++) {
-    best = s->x[i].spec > best ? s->x[i].spec : best;
+  for (int i = 0; sel && i < sel->n; i++) {
+    best = sel->x[i].spec > best ? sel->x[i].spec : best;
   }
+
   return best;
 }
 
 /* specificity of the compounds' simple selectors (types and
  * pseudo-elements counted as they're read) */
-static void spec(SEL_COMPLEX *x) {
-  uint32_t ids = 0, cls = 0;
-  for (int k = 0; k < x->nc; k++) {
-    const SEL_COMPOUND *c = &x->c[k];
-    for (int i = 0; i < c->ns; i++) {
-      const SEL_SIMPLE *s = &c->s[i];
-      if (s->kind == SEL_ID) {
+static void spec(SEL_COMPLEX *complex) {
+  uint32_t ids = 0;
+  uint32_t classes = 0;
+
+  for (int k = 0; k < complex->nc; k++) {
+    const SEL_COMPOUND *compound = &complex->c[k];
+    for (int i = 0; i < compound->ns; i++) {
+      const SEL_SIMPLE *simple = &compound->s[i];
+      if (simple->kind == SEL_ID) {
         ids++;
-      } else if (s->kind != SEL_PSEUDO || s->pc == PC_NEVER ||
-                 (s->pc != PC_NOT && s->pc != PC_IS && s->pc != PC_WHERE &&
-                  s->pc != PC_HAS)) {
-        cls++;
       }
-      if (s->kind == SEL_PSEUDO && s->pc != PC_WHERE && s->sub) {
-        uint32_t sp = sub_spec(s->sub);
-        ids += sp >> 20;
-        cls += (sp >> 10) & 1023;
-        x->spec += sp & 1023;
+
+      else if (simple->kind != SEL_PSEUDO || simple->pc == PC_NEVER ||
+               (simple->pc != PC_NOT && simple->pc != PC_IS &&
+                simple->pc != PC_WHERE && simple->pc != PC_HAS)) {
+        classes++;
+      }
+
+      if (simple->kind == SEL_PSEUDO && simple->pc != PC_WHERE && simple->sub) {
+        uint32_t nested = sub_spec(simple->sub);
+        ids += nested >> 20;
+        classes += (nested >> 10) & 1023;
+        complex->spec += nested & 1023;
       }
     }
   }
+
   ids = ids > 1023 ? 1023 : ids;
-  cls = cls > 1023 ? 1023 : cls;
-  uint32_t types = x->spec > 1023 ? 1023 : x->spec;
-  x->spec = ids << 20 | cls << 10 | types;
+  classes = classes > 1023 ? 1023 : classes;
+  uint32_t types = complex->spec > 1023 ? 1023 : complex->spec;
+
+  complex->spec = ids << 20 | classes << 10 | types;
 }
 
-static int complex(P *p, SEL_COMPLEX *x, int stop, int relative) {
-  SEL_COMPOUND cs[MAX_COMPOUNDS];
-  int n = 0;
-  CSS_TOK t;
-  cmarkup_css_skip_ws(p->lx);
-  memset(x, 0, sizeof *x);
-  memset(cs, 0, sizeof cs);
+static int complex(P *parser, SEL_COMPLEX *complex, int stop, int relative) {
+  SEL_COMPOUND compounds[MAX_COMPOUNDS];
+  int ncompounds = 0;
+  CSS_TOK token;
+
+  cmarkup_css_skip_ws(parser->lx);
+  memset(complex, 0, sizeof *complex);
+  memset(compounds, 0, sizeof compounds);
+
   if (relative) {
-    x->rel = COMB_DESC;
-    if (peek(p, &t) == CSS_DELIM &&
-        (t.delim == '>' || t.delim == '+' || t.delim == '~')) {
-      tok(p, &t);
-      x->rel = t.delim == '>'   ? COMB_CHILD
-               : t.delim == '+' ? COMB_NEXT
-                                : COMB_LATER;
-      cmarkup_css_skip_ws(p->lx);
+    complex->rel = COMB_DESC;
+    if (peek(parser, &token) == CSS_DELIM &&
+        (token.delim == '>' || token.delim == '+' || token.delim == '~')) {
+      tok(parser, &token);
+      complex->rel = token.delim == '>'   ? COMB_CHILD
+                     : token.delim == '+' ? COMB_NEXT
+                                          : COMB_LATER;
+      cmarkup_css_skip_ws(parser->lx);
     }
   }
+
   int comb = COMB_NONE;
   for (;;) {
-    if (n == MAX_COMPOUNDS) {
-      fail(p, "too long a selector");
+    if (ncompounds == MAX_COMPOUNDS) {
+      fail(parser, "too long a selector");
       break;
     }
-    if (x->pe) {
-      fail(p, "a pseudo-element can only be last");
+
+    if (complex->pe) {
+      fail(parser, "a pseudo-element can only be last");
       break;
     }
-    if (!compound(p, &cs[n], x)) {
-      n++;
-      if (!p->failed) {
-        peek(p, &t);
-        fail(p,
-             t.type == CSS_EOF ? "a selector expected at the end"
-                               : "a selector expected at %zu",
-             t.start + 1);
+
+    if (!compound(parser, &compounds[ncompounds], complex)) {
+      ncompounds++;
+      if (!parser->failed) {
+        peek(parser, &token);
+        fail(parser,
+             token.type == CSS_EOF ? "a selector expected at the end"
+                                   : "a selector expected at %zu",
+             token.start + 1);
       }
+
       break;
     }
-    cs[n++].comb = (uint8_t)comb;
-    int ws = 0;
-    while (peek(p, &t) == CSS_WS) {
-      tok(p, &t);
-      ws = 1;
+
+    compounds[ncompounds++].comb = (uint8_t)comb;
+    int spaced = 0;
+
+    while (peek(parser, &token) == CSS_WS) {
+      tok(parser, &token);
+      spaced = 1;
     }
-    int type = peek(p, &t);
+
+    int type = peek(parser, &token);
     if (type == CSS_DELIM &&
-        (t.delim == '>' || t.delim == '+' || t.delim == '~')) {
-      tok(p, &t);
-      comb = t.delim == '>'   ? COMB_CHILD
-             : t.delim == '+' ? COMB_NEXT
-                              : COMB_LATER;
-      cmarkup_css_skip_ws(p->lx);
-    } else if (ws && starts_compound(type, &t)) {
+        (token.delim == '>' || token.delim == '+' || token.delim == '~')) {
+      tok(parser, &token);
+      comb = token.delim == '>'   ? COMB_CHILD
+             : token.delim == '+' ? COMB_NEXT
+                                  : COMB_LATER;
+      cmarkup_css_skip_ws(parser->lx);
+    }
+
+    else if (spaced && starts_compound(type, &token)) {
       comb = COMB_DESC;
-    } else if (type == CSS_COMMA || type == stop || type == CSS_EOF) {
+    }
+
+    else if (type == CSS_COMMA || type == stop || type == CSS_EOF) {
       break;
-    } else {
-      fail(p, "unexpected '%.*s' at %zu", (int)(t.end - t.start),
-           p->lx->s + t.start, t.start + 1);
+    }
+
+    else {
+      fail(parser, "unexpected '%.*s' at %zu", (int)(token.end - token.start),
+           parser->lx->s + token.start, token.start + 1);
       break;
     }
   }
+
   /* right to left: each keeps the combinator to the one on its left */
-  x->c = calloc((size_t)(n ? n : 1), sizeof *x->c);
-  if (x->c == NULL) {
-    for (int k = 0; k < n; k++) {
-      compound_free(&cs[k]);
+  complex->c =
+      calloc((size_t)(ncompounds ? ncompounds : 1), sizeof *complex->c);
+  if (complex->c == NULL) {
+    for (int k = 0; k < ncompounds; k++) {
+      compound_free(&compounds[k]);
     }
-    fail(p, "out of memory");
+
+    fail(parser, "out of memory");
     return 0;
   }
-  x->nc = n;
-  for (int k = 0; k < n; k++) {
-    x->c[k] = cs[n - 1 - k];
-    x->c[k].comb = k + 1 < n ? cs[n - 1 - k].comb : COMB_NONE;
+
+  complex->nc = ncompounds;
+  for (int k = 0; k < ncompounds; k++) {
+    complex->c[k] = compounds[ncompounds - 1 - k];
+    complex->c[k].comb =
+        k + 1 < ncompounds ? compounds[ncompounds - 1 - k].comb : COMB_NONE;
   }
-  if (p->failed) {
+
+  if (parser->failed) {
     return 0;
   }
-  spec(x);
+
+  spec(complex);
   return 1;
 }
 
-CMARKUP_CSS_SEL *cmarkup_css_sel_read(CSS_LEX *lx, int stop, int relative,
+CMARKUP_CSS_SEL *cmarkup_css_sel_read(CSS_LEX *lex, int stop, int relative,
                                       int depth, char *err, size_t cap) {
-  P p = {.lx = lx, .err = err, .cap = cap, .depth = depth};
+  P parser = {.lx = lex, .err = err, .cap = cap, .depth = depth};
   CMARKUP_CSS_SEL *sel = calloc(1, sizeof *sel);
+
   if (sel == NULL) {
-    fail(&p, "out of memory");
+    fail(&parser, "out of memory");
     return NULL;
   }
-  CSS_TOK t;
+
+  CSS_TOK token;
   for (;;) {
-    SEL_COMPLEX *x = realloc(sel->x, (size_t)(sel->n + 1) * sizeof *x);
-    if (x == NULL) {
-      fail(&p, "out of memory");
+    SEL_COMPLEX *grown = realloc(sel->x, (size_t)(sel->n + 1) * sizeof *grown);
+    if (grown == NULL) {
+      fail(&parser, "out of memory");
       break;
     }
-    sel->x = x;
-    int ok = complex(&p, &sel->x[sel->n], stop, relative);
+
+    sel->x = grown;
+    int ok = complex(&parser, &sel->x[sel->n], stop, relative);
+
     sel->n++;
     if (!ok) {
       break;
     }
-    cmarkup_css_skip_ws(lx);
-    if (peek(&p, &t) != CSS_COMMA) {
+
+    cmarkup_css_skip_ws(lex);
+    if (peek(&parser, &token) != CSS_COMMA) {
       break;
     }
-    tok(&p, &t);
+
+    tok(&parser, &token);
   }
-  if (p.failed) {
+
+  if (parser.failed) {
     cmarkup_css_sel_free(sel);
     return NULL;
   }
+
   return sel;
 }
 
-CMARKUP_CSS_SEL *cmarkup_css_sel_parse(const char *s, char *err, size_t cap) {
-  CSS_LEX lx = {.s = s, .n = strlen(s)};
+CMARKUP_CSS_SEL *cmarkup_css_sel_parse(const char *text, char *err,
+                                       size_t cap) {
+  CSS_LEX lex = {.s = text, .n = strlen(text)};
   if (cap) {
     err[0] = '\0';
   }
-  CMARKUP_CSS_SEL *sel = cmarkup_css_sel_read(&lx, CSS_EOF, 0, 0, err, cap);
+
+  CMARKUP_CSS_SEL *sel = cmarkup_css_sel_read(&lex, CSS_EOF, 0, 0, err, cap);
   if (sel == NULL) {
     return NULL;
   }
-  CSS_TOK t;
-  cmarkup_css_skip_ws(&lx);
-  if (cmarkup_css_lex(&lx, &t) != CSS_EOF) {
+
+  CSS_TOK token;
+  cmarkup_css_skip_ws(&lex);
+
+  if (cmarkup_css_lex(&lex, &token) != CSS_EOF) {
     if (cap) {
-      snprintf(err, cap, "unexpected '%.*s' at %zu", (int)(t.end - t.start),
-               s + t.start, t.start + 1);
+      snprintf(err, cap, "unexpected '%.*s' at %zu",
+               (int)(token.end - token.start), text + token.start,
+               token.start + 1);
     }
+
     cmarkup_css_sel_free(sel);
     return NULL;
   }
+
   return sel;
 }
 
 /* --- matching --- */
 
-static int eq(const char *a, const char *b, int icase) {
-  return icase ? !strcasecmp(a, b) : !strcmp(a, b);
+static int eq(const char *text, const char *wanted, int icase) {
+  return icase ? !strcasecmp(text, wanted) : !strcmp(text, wanted);
 }
 
-static int has_word(const char *v, const char *w, int icase) {
-  size_t wl = strlen(w);
-  if (wl == 0 || strpbrk(w, " \t\n\r\f")) {
+static int has_word(const char *cur, const char *word, int icase) {
+  size_t word_len = strlen(word);
+  if (word_len == 0 || strpbrk(word, " \t\n\r\f")) {
     return 0;
   }
-  while (*v) {
-    while (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r' || *v == '\f') {
-      v++;
+
+  while (*cur) {
+    while (*cur == ' ' || *cur == '\t' || *cur == '\n' || *cur == '\r' ||
+           *cur == '\f') {
+      cur++;
     }
-    const char *e = v;
-    while (*e && *e != ' ' && *e != '\t' && *e != '\n' && *e != '\r' &&
-           *e != '\f') {
-      e++;
+
+    const char *end = cur;
+    while (*end && *end != ' ' && *end != '\t' && *end != '\n' &&
+           *end != '\r' && *end != '\f') {
+      end++;
     }
-    if ((size_t)(e - v) == wl &&
-        (icase ? !strncasecmp(v, w, wl) : !memcmp(v, w, wl))) {
+
+    if ((size_t)(end - cur) == word_len &&
+        (icase ? !strncasecmp(cur, word, word_len)
+               : !memcmp(cur, word, word_len))) {
       return 1;
     }
-    v = e;
+
+    cur = end;
   }
+
   return 0;
 }
 
 /* a case-insensitive (ASCII) substring */
-static int contains(const char *h, const char *n) {
-  size_t nl = strlen(n);
-  if (nl == 0) {
+static int contains(const char *cur, const char *needle) {
+  size_t needle_len = strlen(needle);
+  if (needle_len == 0) {
     return 1;
   }
-  for (; *h; h++) {
-    if (!strncasecmp(h, n, nl)) {
+
+  for (; *cur; cur++) {
+    if (!strncasecmp(cur, needle, needle_len)) {
       return 1;
     }
   }
+
   return 0;
 }
 
-static int attr_match(const SEL_SIMPLE *s, const CMARKUP_DOM *d, int node) {
-  const char *v = cmarkup_dom_attr(d, node, s->name);
-  if (v == NULL) {
+static int attr_match(const SEL_SIMPLE *simple, const CMARKUP_DOM *dom,
+                      int node) {
+  const char *value = cmarkup_dom_attr(dom, node, simple->name);
+  if (value == NULL) {
     return 0;
   }
-  const char *w = s->value;
-  if (w == NULL) {
-    return s->op == SEL_OP_HAS;
+
+  const char *wanted = simple->value;
+  if (wanted == NULL) {
+    return simple->op == SEL_OP_HAS;
   }
-  size_t vl = strlen(v), wl = strlen(w);
-  int ic = s->icase;
-  switch (s->op) {
+
+  size_t value_len = strlen(value);
+  size_t wanted_len = strlen(wanted);
+  int icase = simple->icase;
+
+  switch (simple->op) {
   case SEL_OP_HAS:
     return 1;
   case SEL_OP_EQ:
-    return eq(v, w, ic);
+    return eq(value, wanted, icase);
   case SEL_OP_WORD:
-    return has_word(v, w, ic);
+    return has_word(value, wanted, icase);
   case SEL_OP_DASH:
-    return eq(v, w, ic) || (vl > wl && v[wl] == '-' &&
-                            (ic ? !strncasecmp(v, w, wl) : !memcmp(v, w, wl)));
+    return eq(value, wanted, icase) ||
+           (value_len > wanted_len && value[wanted_len] == '-' &&
+            (icase ? !strncasecmp(value, wanted, wanted_len)
+                   : !memcmp(value, wanted, wanted_len)));
   case SEL_OP_PREFIX:
-    return wl && vl >= wl && (ic ? !strncasecmp(v, w, wl) : !memcmp(v, w, wl));
+    return wanted_len && value_len >= wanted_len &&
+           (icase ? !strncasecmp(value, wanted, wanted_len)
+                  : !memcmp(value, wanted, wanted_len));
   case SEL_OP_SUFFIX:
-    return wl && vl >= wl &&
-           (ic ? !strncasecmp(v + vl - wl, w, wl)
-               : !memcmp(v + vl - wl, w, wl));
+    return wanted_len && value_len >= wanted_len &&
+           (icase
+                ? !strncasecmp(value + value_len - wanted_len, wanted,
+                               wanted_len)
+                : !memcmp(value + value_len - wanted_len, wanted, wanted_len));
   case SEL_OP_SUB:
-    if (!wl) {
+    if (!wanted_len) {
       return 0;
     }
-    for (size_t i = 0; i + wl <= vl; i++) {
-      if (ic ? !strncasecmp(v + i, w, wl) : !memcmp(v + i, w, wl)) {
+
+    for (size_t i = 0; i + wanted_len <= value_len; i++) {
+      if (icase ? !strncasecmp(value + i, wanted, wanted_len)
+                : !memcmp(value + i, wanted, wanted_len)) {
         return 1;
       }
     }
+
     return 0;
   default:
     return 0;
   }
 }
 
-static int nth_ok(int a, int b, int pos) {
-  if (a == 0) {
-    return pos == b;
+static int nth_ok(int step, int offset, int place) {
+  if (step == 0) {
+    return place == offset;
   }
-  long diff = (long)pos - b;
-  return diff % a == 0 && diff / a >= 0;
+
+  long diff = (long)place - offset;
+  return diff % step == 0 && diff / step >= 0;
 }
 
 /* the element's place among its siblings (1-based): all of them, those of
- * its type, or those S matches (it must itself); from the end if last */
-static int position(const MATCH *mx, const CMARKUP_DOM *d, int node, int type,
-                    const CMARKUP_CSS_SEL *of, int last) {
-  const char *nm = cmarkup_dom_name(d, node);
-  int pos = 1;
-  for (int s = last ? cmarkup_dom_next_elem(d, node)
-                    : cmarkup_dom_prev_elem(d, node);
-       s >= 0;
-       s = last ? cmarkup_dom_next_elem(d, s) : cmarkup_dom_prev_elem(d, s)) {
-    if ((!type || !strcmp(cmarkup_dom_name(d, s), nm)) &&
-        (!of || sel_match(mx, of, d, s))) {
-      pos++;
+ * its type, or those among matches (it must itself); from the end if last */
+static int position(const MATCH *match, const CMARKUP_DOM *dom, int node,
+                    int type, const CMARKUP_CSS_SEL *among, int last) {
+  const char *name = cmarkup_dom_name(dom, node);
+  int place = 1;
+
+  for (int sibling = last ? cmarkup_dom_next_elem(dom, node)
+                          : cmarkup_dom_prev_elem(dom, node);
+       sibling >= 0; sibling = last ? cmarkup_dom_next_elem(dom, sibling)
+                                    : cmarkup_dom_prev_elem(dom, sibling)) {
+    if ((!type || !strcmp(cmarkup_dom_name(dom, sibling), name)) &&
+        (!among || sel_match(match, among, dom, sibling))) {
+      place++;
     }
   }
-  return pos;
+
+  return place;
 }
 
-static int is_any(const char *nm, const char *const *list) {
+static int is_any(const char *name, const char *const *list) {
   for (; *list; list++) {
-    if (!strcmp(nm, *list)) {
+    if (!strcmp(name, *list)) {
       return 1;
     }
   }
+
   return 0;
 }
 
-static int has_match(const MATCH *mx, const SEL_SIMPLE *s, const CMARKUP_DOM *d,
-                     int node);
+static int has_match(const MATCH *match, const SEL_SIMPLE *simple,
+                     const CMARKUP_DOM *dom, int node);
 
-static int pseudo_match(const MATCH *mx, const SEL_SIMPLE *s,
-                        const CMARKUP_DOM *d, int node) {
-  const CMARKUP_DOM_NODE *n = &d->nodes[node];
-  const char *nm = cmarkup_dom_name(d, node);
-  int nelems = n->parent >= 0 ? d->nodes[n->parent].nelems : 1;
+static int pseudo_match(const MATCH *match, const SEL_SIMPLE *simple,
+                        const CMARKUP_DOM *dom, int node) {
+  const CMARKUP_DOM_NODE *record = &dom->nodes[node];
+  const char *name = cmarkup_dom_name(dom, node);
+  int nelems = record->parent >= 0 ? dom->nodes[record->parent].nelems : 1;
   static const char *const disableable[] = {"button",   "input",    "select",
                                             "textarea", "optgroup", "option",
                                             "fieldset", NULL};
   static const char *const fields[] = {"input", "select", "textarea", NULL};
-  switch (s->pc) {
+
+  switch (simple->pc) {
   case PC_NEVER:
     return 0;
   case PC_HOVER:
   case PC_FOCUS_WITHIN:
-    if (mx->hover || mx->still) {
-      return mx->hover;
+    if (match->hover || match->still) {
+      return match->hover;
     }
-    for (int e = s->pc == PC_HOVER ? d->hover : d->focus; e > 0;
-         e = d->nodes[e].parent) {
-      if (e == node) {
+
+    for (int at = simple->pc == PC_HOVER ? dom->hover : dom->focus; at > 0;
+         at = dom->nodes[at].parent) {
+      if (at == node) {
         return 1;
       }
     }
+
     return 0;
   case PC_FOCUS:
-    return mx->hover || (!mx->still && d->focus > 0 && node == d->focus);
+    return match->hover ||
+           (!match->still && dom->focus > 0 && node == dom->focus);
   case PC_TARGET:
-    return d->target > 0 && node == d->target;
+    return dom->target > 0 && node == dom->target;
   case PC_TARGET_WITHIN:
-    for (int e = d->target; e > 0; e = d->nodes[e].parent) {
-      if (e == node) {
+    for (int at = dom->target; at > 0; at = dom->nodes[at].parent) {
+      if (at == node) {
         return 1;
       }
     }
+
     return 0;
   case PC_ALWAYS:
     return 1;
   case PC_SCOPE:
     /* a sheet's is the root */
-    return mx->scope > 0
-               ? node == mx->scope
-               : n->parent >= 0 && d->nodes[n->parent].type == CMARKUP_DOM_DOC;
+    return match->scope > 0
+               ? node == match->scope
+               : record->parent >= 0 &&
+                     dom->nodes[record->parent].type == CMARKUP_DOM_DOC;
   case PC_ROOT:
-    return n->parent >= 0 && d->nodes[n->parent].type == CMARKUP_DOM_DOC;
+    return record->parent >= 0 &&
+           dom->nodes[record->parent].type == CMARKUP_DOM_DOC;
   case PC_EMPTY:
-    for (int c = n->first; c >= 0; c = d->nodes[c].next) {
-      if (d->nodes[c].type == CMARKUP_DOM_ELEM || d->nodes[c].len) {
+    for (int child = record->first; child >= 0;
+         child = dom->nodes[child].next) {
+      if (dom->nodes[child].type == CMARKUP_DOM_ELEM || dom->nodes[child].len) {
         return 0;
       }
     }
+
     return 1;
   case PC_FIRST_CHILD:
-    return n->nth == 1;
+    return record->nth == 1;
   case PC_LAST_CHILD:
-    return n->nth == nelems;
+    return record->nth == nelems;
   case PC_ONLY_CHILD:
     return nelems == 1;
   case PC_FIRST_OF_TYPE:
-    return position(mx, d, node, 1, NULL, 0) == 1;
+    return position(match, dom, node, 1, NULL, 0) == 1;
   case PC_LAST_OF_TYPE:
-    return position(mx, d, node, 1, NULL, 1) == 1;
+    return position(match, dom, node, 1, NULL, 1) == 1;
   case PC_ONLY_OF_TYPE:
-    return position(mx, d, node, 1, NULL, 0) == 1 &&
-           position(mx, d, node, 1, NULL, 1) == 1;
+    return position(match, dom, node, 1, NULL, 0) == 1 &&
+           position(match, dom, node, 1, NULL, 1) == 1;
   case PC_NTH_CHILD:
   case PC_NTH_LAST_CHILD:
-    if (s->sub && !sel_match(mx, s->sub, d, node)) {
+    if (simple->sub && !sel_match(match, simple->sub, dom, node)) {
       return 0;
     }
-    return nth_ok(
-        s->a, s->b,
-        s->sub ? position(mx, d, node, 0, s->sub, s->pc == PC_NTH_LAST_CHILD)
-        : s->pc == PC_NTH_CHILD ? n->nth
-                                : nelems - n->nth + 1);
+
+    return nth_ok(simple->a, simple->b,
+                  simple->sub ? position(match, dom, node, 0, simple->sub,
+                                         simple->pc == PC_NTH_LAST_CHILD)
+                  : simple->pc == PC_NTH_CHILD ? record->nth
+                                               : nelems - record->nth + 1);
   case PC_NTH_OF_TYPE:
   case PC_NTH_LAST_OF_TYPE:
-    return nth_ok(s->a, s->b,
-                  position(mx, d, node, 1, NULL, s->pc == PC_NTH_LAST_OF_TYPE));
+    return nth_ok(
+        simple->a, simple->b,
+        position(match, dom, node, 1, NULL, simple->pc == PC_NTH_LAST_OF_TYPE));
   case PC_NOT:
-    return !sel_match(mx, s->sub, d, node);
+    return !sel_match(match, simple->sub, dom, node);
   case PC_IS:
   case PC_WHERE:
-    return sel_match(mx, s->sub, d, node);
+    return sel_match(match, simple->sub, dom, node);
   case PC_HAS:
-    return has_match(mx, s, d, node);
+    return has_match(match, simple, dom, node);
   case PC_LINK:
-    return (!strcmp(nm, "a") || !strcmp(nm, "area")) &&
-           cmarkup_dom_attr(d, node, "href");
+    return (!strcmp(name, "a") || !strcmp(name, "area")) &&
+           cmarkup_dom_attr(dom, node, "href");
   case PC_CHECKED:
-    return (!strcmp(nm, "input") && cmarkup_dom_attr(d, node, "checked")) ||
-           (!strcmp(nm, "option") && cmarkup_dom_attr(d, node, "selected"));
+    return (!strcmp(name, "input") && cmarkup_dom_attr(dom, node, "checked")) ||
+           (!strcmp(name, "option") && cmarkup_dom_attr(dom, node, "selected"));
   case PC_DISABLED:
-    return is_any(nm, disableable) && cmarkup_dom_attr(d, node, "disabled");
+    return is_any(name, disableable) && cmarkup_dom_attr(dom, node, "disabled");
   case PC_ENABLED:
-    return is_any(nm, disableable) && !cmarkup_dom_attr(d, node, "disabled");
+    return is_any(name, disableable) &&
+           !cmarkup_dom_attr(dom, node, "disabled");
   case PC_REQUIRED:
-    return is_any(nm, fields) && cmarkup_dom_attr(d, node, "required");
+    return is_any(name, fields) && cmarkup_dom_attr(dom, node, "required");
   case PC_OPTIONAL:
-    return is_any(nm, fields) && !cmarkup_dom_attr(d, node, "required");
+    return is_any(name, fields) && !cmarkup_dom_attr(dom, node, "required");
   case PC_READ_WRITE:
   case PC_READ_ONLY: {
-    int rw = ((!strcmp(nm, "input") || !strcmp(nm, "textarea")) &&
-              !cmarkup_dom_attr(d, node, "readonly") &&
-              !cmarkup_dom_attr(d, node, "disabled")) ||
-             cmarkup_dom_attr(d, node, "contenteditable");
-    return s->pc == PC_READ_WRITE ? rw : !rw;
+    int writable = ((!strcmp(name, "input") || !strcmp(name, "textarea")) &&
+                    !cmarkup_dom_attr(dom, node, "readonly") &&
+                    !cmarkup_dom_attr(dom, node, "disabled")) ||
+                   cmarkup_dom_attr(dom, node, "contenteditable");
+    return simple->pc == PC_READ_WRITE ? writable : !writable;
   }
+
   case PC_LANG:
-    for (int e = node; e >= 0; e = cmarkup_dom_parent_elem(d, e)) {
-      const char *l = cmarkup_dom_attr(d, e, "lang");
-      if (l) {
-        size_t wl = strlen(s->value);
-        return !strncasecmp(l, s->value, wl) && (!l[wl] || l[wl] == '-');
+    for (int at = node; at >= 0; at = cmarkup_dom_parent_elem(dom, at)) {
+      const char *lang = cmarkup_dom_attr(dom, at, "lang");
+      if (lang) {
+        size_t wanted_len = strlen(simple->value);
+        return !strncasecmp(lang, simple->value, wanted_len) &&
+               (!lang[wanted_len] || lang[wanted_len] == '-');
       }
     }
+
     return 0;
   case PC_DEFINED:
-    return strchr(nm, '-') == NULL;
+    return strchr(name, '-') == NULL;
   case PC_OPEN:
-    return (!strcmp(nm, "details") || !strcmp(nm, "dialog")) &&
-           cmarkup_dom_attr(d, node, "open");
+    return (!strcmp(name, "details") || !strcmp(name, "dialog")) &&
+           cmarkup_dom_attr(dom, node, "open");
   case PC_CONTAINS: {
-    CTUI_BUF b = {0};
-    cmarkup_dom_text(d, node, &b, 1 << 16);
-    int yes = b.s && contains(b.s, s->value);
-    free(b.s);
-    return yes;
+    CTUI_BUF buf = {0};
+    cmarkup_dom_text(dom, node, &buf, 1 << 16);
+    int found = buf.s && contains(buf.s, simple->value);
+
+    free(buf.s);
+    return found;
   }
+
   default:
     return 0;
   }
 }
 
-static int compound_match(const MATCH *mx, const SEL_COMPOUND *c,
-                          const CMARKUP_DOM *d, int node) {
-  if (d->nodes[node].type != CMARKUP_DOM_ELEM) {
+static int compound_match(const MATCH *match, const SEL_COMPOUND *compound,
+                          const CMARKUP_DOM *dom, int node) {
+  if (dom->nodes[node].type != CMARKUP_DOM_ELEM) {
     return 0;
   }
-  if (c->tag && strcmp(c->tag, cmarkup_dom_name(d, node))) {
+
+  if (compound->tag && strcmp(compound->tag, cmarkup_dom_name(dom, node))) {
     return 0;
   }
-  for (int i = 0; i < c->ns; i++) {
-    const SEL_SIMPLE *s = &c->s[i];
+
+  for (int i = 0; i < compound->ns; i++) {
+    const SEL_SIMPLE *simple = &compound->s[i];
     int ok;
-    if (mx->loose && live_simple(s)) {
+
+    if (match->loose && live_simple(simple)) {
       continue;
     }
-    switch (s->kind) {
+
+    switch (simple->kind) {
     case SEL_ID: {
-      const char *id = cmarkup_dom_attr(d, node, "id");
-      ok = id && !strcmp(id, s->name);
+      const char *id = cmarkup_dom_attr(dom, node, "id");
+      ok = id && !strcmp(id, simple->name);
       break;
     }
+
     case SEL_CLASS:
-      ok = cmarkup_dom_has_class(d, node, s->name);
+      ok = cmarkup_dom_has_class(dom, node, simple->name);
       break;
     case SEL_ATTR:
-      ok = attr_match(s, d, node);
+      ok = attr_match(simple, dom, node);
       break;
     default:
-      ok = pseudo_match(mx, s, d, node);
+      ok = pseudo_match(match, simple, dom, node);
     }
+
     if (!ok) {
       return 0;
     }
   }
+
   return 1;
 }
 
@@ -1187,81 +1410,91 @@ enum {
   M_NEVER,   /* no other candidate can */
 };
 
-/* node relates to anchor as rel says (a :has() argument's leftmost) */
-static int related(const CMARKUP_DOM *d, int rel, int node, int anchor) {
-  switch (rel) {
+/* node relates to anchor as comb says (a :has() argument's leftmost) */
+static int related(const CMARKUP_DOM *dom, int comb, int node, int anchor) {
+  switch (comb) {
   case COMB_CHILD:
-    return cmarkup_dom_parent_elem(d, node) == anchor;
+    return cmarkup_dom_parent_elem(dom, node) == anchor;
   case COMB_NEXT:
-    return cmarkup_dom_prev_elem(d, node) == anchor;
+    return cmarkup_dom_prev_elem(dom, node) == anchor;
   case COMB_LATER:
-    for (int s = cmarkup_dom_prev_elem(d, node); s >= 0;
-         s = cmarkup_dom_prev_elem(d, s)) {
-      if (s == anchor) {
+    for (int sibling = cmarkup_dom_prev_elem(dom, node); sibling >= 0;
+         sibling = cmarkup_dom_prev_elem(dom, sibling)) {
+      if (sibling == anchor) {
         return 1;
       }
     }
+
     return 0;
   default:
-    for (int p = cmarkup_dom_parent_elem(d, node); p >= 0;
-         p = cmarkup_dom_parent_elem(d, p)) {
-      if (p == anchor) {
+    for (int parent = cmarkup_dom_parent_elem(dom, node); parent >= 0;
+         parent = cmarkup_dom_parent_elem(dom, parent)) {
+      if (parent == anchor) {
         return 1;
       }
     }
+
     return 0;
   }
 }
 
-static int match_at(const MATCH *mx, const SEL_COMPLEX *x, int k,
-                    const CMARKUP_DOM *d, int node, int anchor) {
-  const SEL_COMPOUND *c = &x->c[k];
-  if (!compound_match(mx, c, d, node)) {
+static int match_at(const MATCH *match, const SEL_COMPLEX *complex, int index,
+                    const CMARKUP_DOM *dom, int node, int anchor) {
+  const SEL_COMPOUND *compound = &complex->c[index];
+  if (!compound_match(match, compound, dom, node)) {
     return M_SIBLING;
   }
-  if (k == x->nc - 1) {
-    return anchor < 0 || related(d, x->rel, node, anchor) ? M_YES : M_SIBLING;
+
+  if (index == complex->nc - 1) {
+    return anchor < 0 || related(dom, complex->rel, node, anchor) ? M_YES
+                                                                  : M_SIBLING;
   }
-  int comb = c->comb;
+
+  int comb = compound->comb;
   int sibling = comb == COMB_NEXT || comb == COMB_LATER;
   int none = sibling ? M_DESC : M_NEVER;
-  int e = node;
+  int at = node;
+
   for (;;) {
-    e = sibling ? cmarkup_dom_prev_elem(d, e) : cmarkup_dom_parent_elem(d, e);
-    if (e < 0) {
+    at = sibling ? cmarkup_dom_prev_elem(dom, at)
+                 : cmarkup_dom_parent_elem(dom, at);
+    if (at < 0) {
       return none;
     }
-    int r = match_at(mx, x, k + 1, d, e, anchor);
-    if (r == M_YES || r == M_NEVER || comb == COMB_NEXT) {
-      return r;
+
+    int result = match_at(match, complex, index + 1, dom, at, anchor);
+    if (result == M_YES || result == M_NEVER || comb == COMB_NEXT) {
+      return result;
     }
+
     if (comb == COMB_CHILD) {
       return M_DESC;
     }
-    if (r == M_DESC && comb == COMB_LATER) {
-      return r;
+
+    if (result == M_DESC && comb == COMB_LATER) {
+      return result;
     }
   }
 }
 
-static int complex_match(const MATCH *mx, const SEL_COMPLEX *x,
-                         const CMARKUP_DOM *d, int node) {
-  return x->nc > 0 && match_at(mx, x, 0, d, node, -1) == M_YES;
+static int complex_match(const MATCH *match, const SEL_COMPLEX *complex,
+                         const CMARKUP_DOM *dom, int node) {
+  return complex->nc > 0 && match_at(match, complex, 0, dom, node, -1) == M_YES;
 }
 
-int cmarkup_css_complex_match(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
-                              int node) {
-  return complex_match(&(MATCH){0}, x, d, node);
+int cmarkup_css_complex_match(const SEL_COMPLEX *complex,
+                              const CMARKUP_DOM *dom, int node) {
+  return complex_match(&(MATCH){0}, complex, dom, node);
 }
 
-int cmarkup_css_complex_match_hover(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
-                                    int node) {
-  return complex_match(&(MATCH){.hover = 1}, x, d, node);
+int cmarkup_css_complex_match_hover(const SEL_COMPLEX *complex,
+                                    const CMARKUP_DOM *dom, int node) {
+  return complex_match(&(MATCH){.hover = 1}, complex, dom, node);
 }
 
-int cmarkup_css_complex_match_still(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
-                                    int node) {
-  return complex_match(&(MATCH){.still = 1}, x, d, node);
+int cmarkup_css_complex_match_still(const SEL_COMPLEX *complex,
+                                    const CMARKUP_DOM *dom, int node) {
+  return complex_match(&(MATCH){.still = 1}, complex, dom, node);
 }
 
 /* the CMARKUP_CSS_LIVE_* bit for pc, 0 for any other */
@@ -1272,111 +1505,134 @@ static int live_bit(int pc) {
 }
 
 /* a simple selector needing :hover / :focus(-within), itself or inside */
-static int live_simple(const SEL_SIMPLE *sp) {
-  return sp->kind == SEL_PSEUDO &&
-         (live_bit(sp->pc) ||
-          (sp->sub && (sel_uses(sp->sub, PC_HOVER, PC_FOCUS) ||
-                       sel_uses(sp->sub, PC_FOCUS_WITHIN, PC_FOCUS))));
+static int live_simple(const SEL_SIMPLE *simple) {
+  return simple->kind == SEL_PSEUDO &&
+         (live_bit(simple->pc) ||
+          (simple->sub && (sel_uses(simple->sub, PC_HOVER, PC_FOCUS) ||
+                           sel_uses(simple->sub, PC_FOCUS_WITHIN, PC_FOCUS))));
 }
 
 /* the element whose :hover a selector asks about is one its compound
  * holding the :hover matches -- at any depth: ".menu:hover .x"'s .menu,
  * "a:not(:hover)"'s a, ":has(> li:hover)"'s li. Matched without the
  * simple selectors needing them (loose): what's told is more, never
- * less, than what can change. outer: the compound x's subject is the
- * element of too (x inside its :is(), :not(), ...), NULL none */
-static int live_at(const SEL_COMPLEX *x, const SEL_COMPOUND *outer,
-                   const CMARKUP_DOM *d, int node) {
+ * less, than what can change. outer: the compound complex's subject is the
+ * element of too (complex inside its :is(), :not(), ...), NULL none */
+static int live_at(const SEL_COMPLEX *complex, const SEL_COMPOUND *outer,
+                   const CMARKUP_DOM *dom, int node) {
   const MATCH loose = {.loose = 1};
   int bits = 0;
-  for (int c = 0; c < x->nc; c++) {
-    const SEL_COMPOUND *cc = &x->c[c];
+
+  for (int c = 0; c < complex->nc; c++) {
+    const SEL_COMPOUND *compound = &complex->c[c];
     int want = 0;
-    for (int k = 0; k < cc->ns; k++) {
-      const SEL_SIMPLE *sp = &cc->s[k];
-      want |= sp->kind == SEL_PSEUDO ? live_bit(sp->pc) : 0;
+
+    for (int k = 0; k < compound->ns; k++) {
+      const SEL_SIMPLE *simple = &compound->s[k];
+      want |= simple->kind == SEL_PSEUDO ? live_bit(simple->pc) : 0;
+
       /* :has()'s are other elements than this compound's */
-      for (int i = 0; sp->sub && i < sp->sub->n; i++) {
-        bits |= live_at(&sp->sub->x[i], sp->pc == PC_HAS ? NULL : cc, d, node);
+      for (int i = 0; simple->sub && i < simple->sub->n; i++) {
+        bits |= live_at(&simple->sub->x[i],
+                        simple->pc == PC_HAS ? NULL : compound, dom, node);
       }
     }
-    if ((want & ~bits) && compound_match(&loose, cc, d, node) &&
-        (c > 0 || !outer || compound_match(&loose, outer, d, node))) {
+
+    if ((want & ~bits) && compound_match(&loose, compound, dom, node) &&
+        (c > 0 || !outer || compound_match(&loose, outer, dom, node))) {
       bits |= want;
     }
   }
+
   return bits;
 }
 
-int cmarkup_css_complex_live(const SEL_COMPLEX *x, const CMARKUP_DOM *d,
+int cmarkup_css_complex_live(const SEL_COMPLEX *complex, const CMARKUP_DOM *dom,
                              int node) {
-  return live_at(x, NULL, d, node);
+  return live_at(complex, NULL, dom, node);
 }
 
-static int sel_match(const MATCH *mx, const CMARKUP_CSS_SEL *sel,
-                     const CMARKUP_DOM *d, int node) {
+static int sel_match(const MATCH *match, const CMARKUP_CSS_SEL *sel,
+                     const CMARKUP_DOM *dom, int node) {
   for (int i = 0; sel && i < sel->n; i++) {
-    if (complex_match(mx, &sel->x[i], d, node)) {
+    if (complex_match(match, &sel->x[i], dom, node)) {
       return 1;
     }
   }
+
   return 0;
 }
 
-int cmarkup_css_sel_match(const CMARKUP_CSS_SEL *sel, const CMARKUP_DOM *d,
+int cmarkup_css_sel_match(const CMARKUP_CSS_SEL *sel, const CMARKUP_DOM *dom,
                           int node) {
-  return sel_match(&(MATCH){0}, sel, d, node);
+  return sel_match(&(MATCH){0}, sel, dom, node);
 }
 
-static int has_match(const MATCH *mx, const SEL_SIMPLE *s, const CMARKUP_DOM *d,
-                     int node) {
-  for (int i = 0; i < s->sub->n; i++) {
-    const SEL_COMPLEX *x = &s->sub->x[i];
-    if (x->nc == 0) {
+static int has_match(const MATCH *match, const SEL_SIMPLE *simple,
+                     const CMARKUP_DOM *dom, int node) {
+  for (int i = 0; i < simple->sub->n; i++) {
+    const SEL_COMPLEX *complex = &simple->sub->x[i];
+    if (complex->nc == 0) {
       continue;
     }
+
     /* the candidates: node's descendants, or (+ ~) its later siblings and
      * theirs */
-    int sib = x->rel == COMB_NEXT || x->rel == COMB_LATER;
-    int root = sib ? d->nodes[node].parent : node;
-    int from = sib ? node : d->nodes[node].first;
+    int siblings = complex->rel == COMB_NEXT || complex->rel == COMB_LATER;
+    int root = siblings ? dom->nodes[node].parent : node;
+    int from = siblings ? node : dom->nodes[node].first;
+
     if (from < 0 || root < 0) {
       continue;
     }
-    if (sib) {
-      from = cmarkup_dom_next(d, node, root, 1);
+
+    if (siblings) {
+      from = cmarkup_dom_next(dom, node, root, 1);
     }
-    for (int e = from; e >= 0; e = cmarkup_dom_next(d, e, root, 0)) {
-      if (d->nodes[e].type == CMARKUP_DOM_ELEM &&
-          match_at(mx, x, 0, d, e, node) == M_YES) {
+
+    for (int elem = from; elem >= 0;
+         elem = cmarkup_dom_next(dom, elem, root, 0)) {
+      if (dom->nodes[elem].type == CMARKUP_DOM_ELEM &&
+          match_at(match, complex, 0, dom, elem, node) == M_YES) {
         return 1;
       }
     }
   }
+
   return 0;
 }
 
-int cmarkup_css_select(const CMARKUP_CSS_SEL *sel, const CMARKUP_DOM *d,
+int cmarkup_css_select(const CMARKUP_CSS_SEL *sel, const CMARKUP_DOM *dom,
                        int root, int **out) {
   *out = NULL;
-  int n = 0, cap = 0;
-  MATCH mx = {
-      .scope = root > 0 && d->nodes[root].type == CMARKUP_DOM_ELEM ? root : 0};
-  for (int e = root; e >= 0; e = cmarkup_dom_next(d, e, root, 0)) {
-    if (d->nodes[e].type != CMARKUP_DOM_ELEM || !sel_match(&mx, sel, d, e)) {
+  int count = 0;
+  int cap = 0;
+  MATCH match = {.scope = root > 0 && dom->nodes[root].type == CMARKUP_DOM_ELEM
+                              ? root
+                              : 0};
+
+  for (int elem = root; elem >= 0;
+       elem = cmarkup_dom_next(dom, elem, root, 0)) {
+    if (dom->nodes[elem].type != CMARKUP_DOM_ELEM ||
+        !sel_match(&match, sel, dom, elem)) {
       continue;
     }
-    if (n == cap) {
+
+    if (count == cap) {
       cap = cap ? cap * 2 : 16;
-      int *o = realloc(*out, (size_t)cap * sizeof *o);
-      if (o == NULL) {
+      int *grown = realloc(*out, (size_t)cap * sizeof *grown);
+
+      if (grown == NULL) {
         free(*out);
         *out = NULL;
         return -1;
       }
-      *out = o;
+
+      *out = grown;
     }
-    (*out)[n++] = e;
+
+    (*out)[count++] = elem;
   }
-  return n;
+
+  return count;
 }

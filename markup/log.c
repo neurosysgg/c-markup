@@ -15,8 +15,10 @@ void cmarkup_logf(CMARKUP_LOG_LEVEL level, const char *fmt, ...) {
   if (!g_fn) {
     return;
   }
+
   char line[1024];
   va_list ap;
+
   va_start(ap, fmt);
   vsnprintf(line, sizeof line, fmt, ap);
   va_end(ap);

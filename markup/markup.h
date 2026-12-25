@@ -38,7 +38,7 @@ enum {
   CMARKUP_SOURCE_CSS,
 };
 CMARKUP_MARKUP *cmarkup_source(const char *text, size_t len, int lang);
-void cmarkup_free(CMARKUP_MARKUP *m);
+void cmarkup_free(CMARKUP_MARKUP *markup);
 
 /* the viewport HTML's CSS is told about (@media): a terminal cols x rows
  * big (8 x 16 px a cell; 0 = 80 x 25), its paper dark or not. For the
@@ -48,7 +48,7 @@ void cmarkup_set_viewport(int cols, int rows, int dark);
  * their own size in it -- 320 px wide, 32 columns of 10 px -- while the
  * page's CSS keeps its 8 x 16 px a cell. For the layouts from then on
  * (the whole program's: one terminal) */
-void cmarkup_set_cell(int cw, int ch);
+void cmarkup_set_cell(int cell_w, int cell_h);
 /* the media pages are styled for (what set_viewport() made of it) */
 CMARKUP_CSS_MEDIA cmarkup_media(void);
 
@@ -121,18 +121,18 @@ enum {
   CMARKUP_IFRAME_TEXT,
 };
 
-/* m's pictures in document order (*out the model's): how many */
-int cmarkup_images(const CMARKUP_MARKUP *m, const CMARKUP_IMAGE **out);
-/* iframe i (a picture of m's that is one) shown as its link line from
+/* markup's pictures in document order (*out the model's): how many */
+int cmarkup_images(const CMARKUP_MARKUP *markup, const CMARKUP_IMAGE **out);
+/* iframe i (a picture of markup's that is one) shown as its link line from
  * the next layout on (CMARKUP_IFRAME_TEXT) */
-void cmarkup_iframe_text(CMARKUP_MARKUP *m, int i);
+void cmarkup_iframe_text(CMARKUP_MARKUP *markup, int i);
 /* iframe i as high as its page is long, rows (0: as the page says) --
  * what Wikidot's own script does for an [[html]] block (we lay it out
  * ourselves): for the layouts from now on */
-void cmarkup_iframe_rows(CMARKUP_MARKUP *m, int i, int rows);
+void cmarkup_iframe_rows(CMARKUP_MARKUP *markup, int i, int rows);
 /* picture i's own size, w x h px (0 / negative: it failed), for the
  * layouts from now on */
-void cmarkup_image_size(CMARKUP_MARKUP *m, int i, int w, int h);
+void cmarkup_image_size(CMARKUP_MARKUP *markup, int i, int w, int h);
 
 /* a page's CSS-only menu: a list its CSS hides until the pointer is over
  * (or the focus in) what it's in -- ".nav li:hover > ul" -- dropped down
@@ -150,10 +150,10 @@ typedef struct {
 
 #define CMARKUP_MENU_ITEMS 48
 
-/* m's menus (*out the model's): how many */
-int cmarkup_menus(const CMARKUP_MARKUP *m, const CMARKUP_MENU **out);
+/* markup's menus (*out the model's): how many */
+int cmarkup_menus(const CMARKUP_MARKUP *markup, const CMARKUP_MENU **out);
 /* the menu dropping from link, NULL none */
-const CMARKUP_MENU *cmarkup_menu_of(const CMARKUP_MARKUP *m, int link);
+const CMARKUP_MENU *cmarkup_menu_of(const CMARKUP_MARKUP *markup, int link);
 
 /* A page's form controls, <details> and labels as the user works them
  * (form.c): each one a link (URL "") Tab stops on, which
@@ -199,25 +199,25 @@ typedef struct {
   CMARKUP_DOM_REF hover, focus;
 } CMARKUP_STATE;
 
-/* an edit (CMARKUP_EDIT_*) of node of d (the tree it's for, as
+/* an edit (CMARKUP_EDIT_*) of node of dom (the tree it's for, as
  * now) kept, an earlier one of the same (the attribute, the text) dropped:
- * 0, or -1 without memory, for a node d hasn't */
-int cmarkup_state_edit(CMARKUP_STATE *s, const CMARKUP_DOM *d, int op, int node,
-                       const char *name, const char *value);
+ * 0, or -1 without memory, for a node dom hasn't */
+int cmarkup_state_edit(CMARKUP_STATE *state, const CMARKUP_DOM *dom, int op,
+                       int node, const char *name, const char *value);
 /* node's attribute name set to value (NULL: removed): an ATTR edit */
-int cmarkup_state_set(CMARKUP_STATE *s, const CMARKUP_DOM *d, int node,
+int cmarkup_state_set(CMARKUP_STATE *state, const CMARKUP_DOM *dom, int node,
                       const char *name, const char *value);
-/* every edit gone (s itself kept) */
-void cmarkup_state_clear(CMARKUP_STATE *s);
+/* every edit gone (state itself kept) */
+void cmarkup_state_clear(CMARKUP_STATE *state);
 /* the fragment :target is from (as in a URL: %XX decoded here; NULL or
  * "" none): 1 if that's a change */
-int cmarkup_state_target(CMARKUP_STATE *s, const char *frag);
-/* m's CSS has :target rules (a new fragment restyles it) */
-int cmarkup_uses_target(const CMARKUP_MARKUP *m);
+int cmarkup_state_target(CMARKUP_STATE *state, const char *frag);
+/* markup's CSS has :target rules (a new fragment restyles it) */
+int cmarkup_uses_target(const CMARKUP_MARKUP *markup);
 /* the hover (bit CMARKUP_CSS_LIVE_HOVER) or focus (_FOCUS) moving from
- * element was to now of m's tree (0 or -1: none) can change what m's CSS
+ * element was to now of markup's tree (0 or -1: none) can change what its CSS
  * matches: 1 if so (a restyle shows it), 0 if it can't */
-int cmarkup_live_moved(const CMARKUP_MARKUP *m, int bit, int was, int now);
+int cmarkup_live_moved(const CMARKUP_MARKUP *markup, int bit, int was, int now);
 
 /* cmarkup_page() with state's edits made to its tree; with a
  * state (an empty one too) the controls are links, without (NULL, and
@@ -227,17 +227,17 @@ CMARKUP_MARKUP *cmarkup_page_as(const char *text, size_t len, int reader,
                                 const CMARKUP_CSS_LINKED *linked,
                                 const CMARKUP_STATE *state);
 
-/* m (an HTML document) made again from its own tree as it is now --
+/* markup (an HTML document) made again from its own tree as it is now --
  * state's edits not yet made to it made first (NULL: none) -- its sheets
- * (linked's, as for m) cascaded anew: a restyle with no parse. m's tree
- * moves to the new document (m keeps none: free it); NULL without memory
- * (m as it was), and for a document with no tree */
-CMARKUP_MARKUP *cmarkup_restyle(CMARKUP_MARKUP *m,
+ * (linked's, as for markup) cascaded anew: a restyle with no parse. markup's
+ * tree moves to the new document (markup keeps none: free it); NULL without
+ * memory (markup as it was), and for a document with no tree */
+CMARKUP_MARKUP *cmarkup_restyle(CMARKUP_MARKUP *markup,
                                 const CMARKUP_CSS_LINKED *linked,
                                 const CMARKUP_STATE *state);
 /* the element link stands for when it's a control (an input, a select,
  * a textarea, a button, a <summary>, a label), -1 for a plain link */
-int cmarkup_control(const CMARKUP_MARKUP *m, int link);
+int cmarkup_control(const CMARKUP_MARKUP *markup, int link);
 
 /* what a site widget's activator (a control: web v2's k1, k2) does */
 enum {
@@ -246,22 +246,22 @@ enum {
   CMARKUP_WIDGET_CLOSE, /* folds it again */
   CMARKUP_WIDGET_TAB,   /* shows its tab's panel */
 };
-/* element node of d as a site widget's activator: CMARKUP_WIDGET_* */
-int cmarkup_widget_kind(const CMARKUP_DOM *d, int node);
+/* element node of dom as a site widget's activator: CMARKUP_WIDGET_* */
+int cmarkup_widget_kind(const CMARKUP_DOM *dom, int node);
 
-/* 1 if element node of d is a text field (a text-like input, a
+/* 1 if element node of dom is a text field (a text-like input, a
  * textarea): what's typed into */
-int cmarkup_is_field(const CMARKUP_DOM *d, int node);
+int cmarkup_is_field(const CMARKUP_DOM *dom, int node);
 /* the form control node belongs to (its form=, else the <form> round
- * it) in d, -1 none */
-int cmarkup_form_of(const CMARKUP_DOM *d, int node);
-/* state's edits not yet made to m's tree made now (an event's listeners
+ * it) in dom, -1 none */
+int cmarkup_form_of(const CMARKUP_DOM *dom, int node);
+/* state's edits not yet made to markup's tree made now (an event's listeners
  * read the tree as the user left it); restyle() does it too */
-void cmarkup_state_make(CMARKUP_MARKUP *m, const CMARKUP_STATE *state);
+void cmarkup_state_make(CMARKUP_MARKUP *markup, const CMARKUP_STATE *state);
 
 /* the control label element node is for (its for=, else the first
- * control in it) in d, -1 none */
-int cmarkup_label_for(const CMARKUP_DOM *d, int node);
+ * control in it) in dom, -1 none */
+int cmarkup_label_for(const CMARKUP_DOM *dom, int node);
 
 /* what following a control does (cmarkup_control_do()) */
 enum {
@@ -289,23 +289,24 @@ typedef struct {
   char type[96];
 } CMARKUP_DID;
 
-/* control link followed (a click, Enter) in m, a page parsed with state:
+/* control link followed (a click, Enter) in markup, a page parsed with state:
  * a check box or radio button (or its label) toggled, a <details> opened
  * or closed (its <summary>), a reset button's form back as it came --
  * state changed -- or what the app does next (CMARKUP_DO_*) */
-int cmarkup_control_do(const CMARKUP_MARKUP *m, int link, CMARKUP_STATE *state,
-                       CMARKUP_DID *did);
+int cmarkup_control_do(const CMARKUP_MARKUP *markup, int link,
+                       CMARKUP_STATE *state, CMARKUP_DID *did);
 /* text field node's value now, into out; its label (its placeholder, a
  * <label>'s text, its name) into label */
-void cmarkup_control_value(const CMARKUP_MARKUP *m, int node, CTUI_BUF *out,
-                           CTUI_BUF *label);
+void cmarkup_control_value(const CMARKUP_MARKUP *markup, int node,
+                           CTUI_BUF *out, CTUI_BUF *label);
 /* text field node given text: state changed (CHANGED), or, when its form
  * is sent by Enter in it (a submit button, or it alone to type in), GET
  * / POST as cmarkup_control_do() */
-int cmarkup_control_text(const CMARKUP_MARKUP *m, int node, const char *text,
-                         CMARKUP_STATE *state, CMARKUP_DID *did);
+int cmarkup_control_text(const CMARKUP_MARKUP *markup, int node,
+                         const char *text, CMARKUP_STATE *state,
+                         CMARKUP_DID *did);
 /* select link's option item (its menu's) chosen: CHANGED, or NONE */
-int cmarkup_control_pick(const CMARKUP_MARKUP *m, int link, int item,
+int cmarkup_control_pick(const CMARKUP_MARKUP *markup, int link, int item,
                          CMARKUP_STATE *state);
 
 /* what a run is, for its colours (the view maps each to a cell) */
@@ -491,9 +492,9 @@ typedef struct {
   int nframes;
 } CMARKUP_LINES;
 
-/* m laid out at width columns (at least 1) into out (its old contents
+/* markup laid out at width columns (at least 1) into out (its old contents
  * freed first): 0, or -1 without memory (out empty) */
-int cmarkup_layout(const CMARKUP_MARKUP *m, int width, CMARKUP_LINES *out);
+int cmarkup_layout(const CMARKUP_MARKUP *markup, int width, CMARKUP_LINES *out);
 
 /* how a layout goes (flags) */
 enum {
@@ -510,9 +511,9 @@ enum {
 };
 
 /* cmarkup_layout() with flags (CMARKUP_LAYOUT_*) */
-int cmarkup_layout_as(const CMARKUP_MARKUP *m, int width, int flags,
+int cmarkup_layout_as(const CMARKUP_MARKUP *markup, int width, int flags,
                       CMARKUP_LINES *out);
-void cmarkup_lines_free(CMARKUP_LINES *l);
+void cmarkup_lines_free(CMARKUP_LINES *lines);
 
 /* the lines as plain text, for a reader that isn't a screen (a language
  * model, a dump): each line as laid out, its trailing blanks dropped and
@@ -523,46 +524,47 @@ void cmarkup_lines_free(CMARKUP_LINES *l);
  * listed after the text as "[n] URL", one a line, under "Links:". Lists,
  * quotes and code come as the layout set them. Appended to out: 0, or -1
  * out of memory */
-int cmarkup_plain(const CMARKUP_LINES *l, CTUI_BUF *out);
+int cmarkup_plain(const CMARKUP_LINES *lines, CTUI_BUF *out);
 
 /* the line the anchor id (a URL's fragment, without its '#'; %XX decoded
  * here) starts on, GitHub's "user-content-" prefix tried too; -1 if the
  * document has none */
-int cmarkup_anchor_line(const CMARKUP_LINES *l, const char *id);
+int cmarkup_anchor_line(const CMARKUP_LINES *lines, const char *id);
 
 /* an HTML document's element tree (dom.h: what CSS selectors match,
  * css.h), NULL for markdown and plain text; the document's */
-const CMARKUP_DOM *cmarkup_dom(const CMARKUP_MARKUP *m);
+const CMARKUP_DOM *cmarkup_dom(const CMARKUP_MARKUP *markup);
 /* the role a run's hue (CMARKUP_CSS_HUE_*) is drawn in; TEXT for none */
 int cmarkup_hue_role(int hue);
 /* the model spans [*from, *to) the tree's node shows: 1, or 0 if it shows
  * nothing (hidden, dropped, empty) */
-int cmarkup_node_spans(const CMARKUP_MARKUP *m, int node, int *from, int *to);
-/* the lines node shows in m laid out as l, first to last: 1, or 0 if it
- * shows nothing */
-int cmarkup_node_lines(const CMARKUP_MARKUP *m, const CMARKUP_LINES *l,
+int cmarkup_node_spans(const CMARKUP_MARKUP *markup, int node, int *from,
+                       int *to);
+/* the lines node shows in markup laid out as lines, first to last: 1, or 0 if
+ * it shows nothing */
+int cmarkup_node_lines(const CMARKUP_MARKUP *markup, const CMARKUP_LINES *lines,
                        int node, int *first, int *last);
 
-/* the other way (hit.c): the element shown at line li, column col of m
- * laid out as l -- the innermost one whose text is there (a click's
+/* the other way (hit.c): the element shown at line li, column col of markup
+ * laid out as lines -- the innermost one whose text is there (a click's
  * target); on a cell the layout drew (a bullet, a border, blank) the
  * nearest text's on that line. -1 none (another line, no tree) */
-int cmarkup_node_at(const CMARKUP_MARKUP *m, const CMARKUP_LINES *l, int li,
-                    int col);
+int cmarkup_node_at(const CMARKUP_MARKUP *markup, const CMARKUP_LINES *lines,
+                    int li, int col);
 /* the element link stands for: a control's own, else the <a> (<area>)
  * it was made from (the innermost element of its text without one);
  * -1 none (not shown, no tree) */
-int cmarkup_link_node(const CMARKUP_MARKUP *m, const CMARKUP_LINES *l,
+int cmarkup_link_node(const CMARKUP_MARKUP *markup, const CMARKUP_LINES *lines,
                       int link);
-/* m's tree to change (an event's listeners, which may change it), NULL
- * for markdown and text. What's changed so shows once m is made again
+/* markup's tree to change (an event's listeners, which may change it), NULL
+ * for markdown and text. What's changed so shows once markup is made again
  * (restyle()); unlike a state's edits it isn't made again by a parse. */
-CMARKUP_DOM *cmarkup_dom_edit(CMARKUP_MARKUP *m);
+CMARKUP_DOM *cmarkup_dom_edit(CMARKUP_MARKUP *markup);
 
-/* an entity at s ("&amp;", "&#233;", "&nbsp;", "&#x1F600;"): the bytes
- * it takes, its UTF-8 in out (NUL-terminated); 0 if s isn't one. HTML's
+/* an entity at text ("&amp;", "&#233;", "&nbsp;", "&#x1F600;"): the bytes
+ * it takes, its UTF-8 in out (NUL-terminated); 0 if text isn't one. HTML's
  * names, the ones pages use -- also what the XML from the net (feeds,
  * OPML, OpenSearch) is read with: ctui's json/xml.h's entity hook. */
-size_t cmarkup_entity(const char *s, size_t n, char out[8]);
+size_t cmarkup_entity(const char *text, size_t len, char out[8]);
 
 #endif

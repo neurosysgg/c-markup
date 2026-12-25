@@ -12,108 +12,132 @@
 
 #include "json/buf.h"
 
-static void check(const CMARKUP_LINES *l, int nimages) {
+static void check(const CMARKUP_LINES *lines, int nimages) {
   size_t text = 0;
-  for (size_t r = 0; r < l->nruns; r++) {
-    size_t end = (size_t)l->runs[r].off + l->runs[r].len;
+  for (size_t r = 0; r < lines->nruns; r++) {
+    size_t end = (size_t)lines->runs[r].off + lines->runs[r].len;
     text = end > text ? end : text;
-    FUZZ_CHECK(l->runs[r].link >= -1 && l->runs[r].link < l->nlinks,
-               "a run's link %d of %d", l->runs[r].link, l->nlinks);
-    FUZZ_CHECK(l->runs[r].role < CMARKUP_ROLES, "role %d", l->runs[r].role);
+    FUZZ_CHECK(lines->runs[r].link >= -1 && lines->runs[r].link < lines->nlinks,
+               "a run's link %d of %d", lines->runs[r].link, lines->nlinks);
+    FUZZ_CHECK(lines->runs[r].role < CMARKUP_ROLES, "role %d",
+               lines->runs[r].role);
   }
-  FUZZ_CHECK(l->nruns == 0 || text <= strlen(l->text),
+
+  FUZZ_CHECK(lines->nruns == 0 || text <= strlen(lines->text),
              "a run past the text's end");
   size_t next = 0;
-  for (int i = 0; i < l->nlines; i++) {
-    FUZZ_CHECK(l->lines[i].run == next, "line %d's runs don't follow on", i);
-    const CMARKUP_LINE *ln = &l->lines[i];
-    FUZZ_CHECK(!ln->marquee ||
-                   (ln->marquee <= CMARKUP_MARQUEE_ALTERNATE &&
-                    ln->mq_col >= 0 && ln->mq_w > 0 && ln->mq_len >= 0),
-               "line %d: marquee %d at %d, %d wide, %d long", i, ln->marquee,
-               ln->mq_col, ln->mq_w, ln->mq_len);
-    next += l->lines[i].nrun;
+
+  for (int i = 0; i < lines->nlines; i++) {
+    FUZZ_CHECK(lines->lines[i].run == next, "line %d's runs don't follow on",
+               i);
+    const CMARKUP_LINE *line = &lines->lines[i];
+
+    FUZZ_CHECK(!line->marquee ||
+                   (line->marquee <= CMARKUP_MARQUEE_ALTERNATE &&
+                    line->mq_col >= 0 && line->mq_w > 0 && line->mq_len >= 0),
+               "line %d: marquee %d at %d, %d wide, %d long", i, line->marquee,
+               line->mq_col, line->mq_w, line->mq_len);
+    next += lines->lines[i].nrun;
   }
-  FUZZ_CHECK(next == l->nruns, "runs outside the lines");
-  for (int i = 0; i < l->nlinks; i++) {
-    FUZZ_CHECK(l->links[i] && l->link_line[i] < l->nlines, "link %d's line", i);
+
+  FUZZ_CHECK(next == lines->nruns, "runs outside the lines");
+  for (int i = 0; i < lines->nlinks; i++) {
+    FUZZ_CHECK(lines->links[i] && lines->link_line[i] < lines->nlines,
+               "link %d's line", i);
   }
-  for (int i = 0; i < l->nframes; i++) {
-    const CMARKUP_FRAME *f = &l->frames[i];
-    FUZZ_CHECK(f->first >= 0 && f->first <= f->last && f->last < l->nlines &&
-                   f->col >= 0 && f->cols >= 1 &&
-                   f->col + f->cols <= (l->width > 2 ? l->width : 2) + 2 &&
-                   f->style >= 1 && f->style <= CMARKUP_FRAME_IMAGE &&
-                   (f->style != CMARKUP_FRAME_IMAGE ||
-                    (f->img >= 0 && f->img < nimages)) &&
-                   f->sides <= 0xf && f->px >= 1 && f->px <= 2 &&
-                   (i == 0 || f[-1].first <= f->first),
-               "frame %d: lines %d-%d, cols %d+%d of %d, style %d", i, f->first,
-               f->last, f->col, f->cols, l->width, f->style);
-    FUZZ_CHECK(f->fill < CMARKUP_CSS_PANELS &&
-                   f->ink <= CMARKUP_CSS_HUE_MAGENTA && f->gap >= 0 &&
-                   f->gap_cols >= 0 && f->gap + f->gap_cols <= f->cols,
-               "frame %d: fill %d, ink %d, gap %d+%d of %d", i, f->fill, f->ink,
-               f->gap, f->gap_cols, f->cols);
+
+  for (int i = 0; i < lines->nframes; i++) {
+    const CMARKUP_FRAME *frame = &lines->frames[i];
+    FUZZ_CHECK(frame->first >= 0 && frame->first <= frame->last &&
+                   frame->last < lines->nlines && frame->col >= 0 &&
+                   frame->cols >= 1 &&
+                   frame->col + frame->cols <=
+                       (lines->width > 2 ? lines->width : 2) + 2 &&
+                   frame->style >= 1 && frame->style <= CMARKUP_FRAME_IMAGE &&
+                   (frame->style != CMARKUP_FRAME_IMAGE ||
+                    (frame->img >= 0 && frame->img < nimages)) &&
+                   frame->sides <= 0xf && frame->px >= 1 && frame->px <= 2 &&
+                   (i == 0 || frame[-1].first <= frame->first),
+               "frame %d: lines %d-%d, cols %d+%d of %d, style %d", i,
+               frame->first, frame->last, frame->col, frame->cols, lines->width,
+               frame->style);
+    FUZZ_CHECK(frame->fill < CMARKUP_CSS_PANELS &&
+                   frame->ink <= CMARKUP_CSS_HUE_MAGENTA && frame->gap >= 0 &&
+                   frame->gap_cols >= 0 &&
+                   frame->gap + frame->gap_cols <= frame->cols,
+               "frame %d: fill %d, ink %d, gap %d+%d of %d", i, frame->fill,
+               frame->ink, frame->gap, frame->gap_cols, frame->cols);
   }
-  for (size_t r = 0; r < l->nruns; r++) {
-    FUZZ_CHECK(l->runs[r].bg < CMARKUP_CSS_PANELS, "run %zu's background %d", r,
-               l->runs[r].bg);
+
+  for (size_t r = 0; r < lines->nruns; r++) {
+    FUZZ_CHECK(lines->runs[r].bg < CMARKUP_CSS_PANELS,
+               "run %zu's background %d", r, lines->runs[r].bg);
   }
-  for (int i = 0; i < l->nanchors; i++) {
-    FUZZ_CHECK(l->anchors[i] && l->anchor_line[i] >= -1 &&
-                   l->anchor_line[i] < l->nlines &&
-                   cmarkup_anchor_line(l, l->anchors[i]) >= -1,
+
+  for (int i = 0; i < lines->nanchors; i++) {
+    FUZZ_CHECK(lines->anchors[i] && lines->anchor_line[i] >= -1 &&
+                   lines->anchor_line[i] < lines->nlines &&
+                   cmarkup_anchor_line(lines, lines->anchors[i]) >= -1,
                "anchor %d's line", i);
   }
 }
 
-/* m's controls followed, a field given text, a select's first option
- * picked, into st: then the document parsed again with it */
-static CMARKUP_MARKUP *work(CMARKUP_MARKUP *m, const char *buf, size_t n,
-                            CMARKUP_STATE *st) {
-  CMARKUP_LINES l = {0};
-  if (cmarkup_layout(m, 40, &l) != 0) {
-    return m;
+/* markup's controls followed, a field given text, a select's first option
+ * picked, into state: then the document parsed again with it */
+static CMARKUP_MARKUP *work(CMARKUP_MARKUP *markup, const char *buf, size_t len,
+                            CMARKUP_STATE *state) {
+  CMARKUP_LINES lines = {0};
+  if (cmarkup_layout(markup, 40, &lines) != 0) {
+    return markup;
   }
-  for (int k = 0, done = 0; k < l.nlinks && done < 16; k++) {
-    if (cmarkup_control(m, k) < 0) {
+
+  for (int k = 0, done = 0; k < lines.nlinks && done < 16; k++) {
+    if (cmarkup_control(markup, k) < 0) {
       continue;
     }
+
     done++;
     CMARKUP_DID did = {0};
-    int r = cmarkup_control_do(m, k, st, &did);
-    if (r == CMARKUP_DO_TEXT) {
+    int result = cmarkup_control_do(markup, k, state, &did);
+
+    if (result == CMARKUP_DO_TEXT) {
       free(did.url.s);
       did.url = (CTUI_BUF){0};
-      r = cmarkup_control_text(m, did.node, "a b&c=%", st, &did);
-    } else if (r == CMARKUP_DO_CHOOSE) {
-      r = cmarkup_control_pick(m, k, 0, st);
+      result = cmarkup_control_text(markup, did.node, "a b&c=%", state, &did);
     }
-    FUZZ_CHECK(r >= CMARKUP_DO_NONE && r <= CMARKUP_DO_POST, "a control did %d",
-               r);
-    FUZZ_CHECK((r != CMARKUP_DO_GET && r != CMARKUP_DO_POST) ||
+
+    else if (result == CMARKUP_DO_CHOOSE) {
+      result = cmarkup_control_pick(markup, k, 0, state);
+    }
+
+    FUZZ_CHECK(result >= CMARKUP_DO_NONE && result <= CMARKUP_DO_POST,
+               "a control did %d", result);
+    FUZZ_CHECK((result != CMARKUP_DO_GET && result != CMARKUP_DO_POST) ||
                    (did.url.s && strlen(did.url.s) == did.url.len),
                "a form sent without its URL");
-    FUZZ_CHECK(r != CMARKUP_DO_POST ||
+    FUZZ_CHECK(result != CMARKUP_DO_POST ||
                    (did.type[0] && (!did.body.len || did.body.s)),
                "a POST without its type or body");
     free(did.url.s);
     free(did.body.s);
   }
-  cmarkup_lines_free(&l);
-  CMARKUP_MARKUP *again = cmarkup_page_as(buf, n, 0, NULL, NULL, st);
+
+  cmarkup_lines_free(&lines);
+  CMARKUP_MARKUP *again = cmarkup_page_as(buf, len, 0, NULL, NULL, state);
+
   if (again) {
-    cmarkup_free(m);
+    cmarkup_free(markup);
     return again;
   }
-  return m;
+
+  return markup;
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   if (size == 0) {
     return 0;
   }
+
   int plain = (data[0] & 0x81) == 0x80;
   int page = (data[0] & 0x81) == 0x81;
   int html = !(data[0] & 0x80) && (data[0] & 1);
@@ -122,64 +146,81 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   char *buf = malloc(size);
   memcpy(buf, data + 1, size - 1);
   CMARKUP_PAGE info;
-  CMARKUP_STATE st = {0};
-  CMARKUP_MARKUP *m = plain  ? cmarkup_text(buf, size - 1)
-                      : page ? cmarkup_page(buf, size - 1, 1, &info, NULL)
-                      : html
-                          ? cmarkup_page_as(buf, size - 1, 0, NULL, NULL, &st)
-                          : cmarkup_md(buf, size - 1);
-  if (m && html) {
-    m = work(m, buf, size - 1, &st);
+  CMARKUP_STATE state = {0};
+  CMARKUP_MARKUP *markup =
+      plain  ? cmarkup_text(buf, size - 1)
+      : page ? cmarkup_page(buf, size - 1, 1, &info, NULL)
+      : html ? cmarkup_page_as(buf, size - 1, 0, NULL, NULL, &state)
+             : cmarkup_md(buf, size - 1);
+
+  if (markup && html) {
+    markup = work(markup, buf, size - 1, &state);
   }
+
   if (page) {
     FUZZ_CHECK(memchr(info.title, 0, sizeof info.title) &&
                    memchr(info.base, 0, sizeof info.base) &&
                    memchr(info.refresh, 0, sizeof info.refresh),
                "the page's info unterminated");
   }
-  if (m) {
-    CMARKUP_LINES l = {0};
-    const CMARKUP_IMAGE *im;
-    int ni = cmarkup_images(m, &im);
-    if (cmarkup_layout(m, width, &l) == 0) {
-      check(&l, ni);
+
+  if (markup) {
+    CMARKUP_LINES lines = {0};
+    const CMARKUP_IMAGE *images;
+    int nimages = cmarkup_images(markup, &images);
+
+    if (cmarkup_layout(markup, width, &lines) == 0) {
+      check(&lines, nimages);
       /* as plain text: every link shown numbered and listed once */
-      CTUI_BUF t = {0};
-      FUZZ_CHECK(cmarkup_plain(&l, &t) == 0, "plain text out of memory");
-      FUZZ_CHECK(!t.s || strlen(t.s) == t.len, "plain text with a NUL");
-      free(t.s);
+      CTUI_BUF as_plain = {0};
+
+      FUZZ_CHECK(cmarkup_plain(&lines, &as_plain) == 0,
+                 "plain text out of memory");
+      FUZZ_CHECK(!as_plain.s || strlen(as_plain.s) == as_plain.len,
+                 "plain text with a NUL");
+      free(as_plain.s);
     }
-    if (cmarkup_layout(m, 1, &l) == 0) {
-      check(&l, ni);
+
+    if (cmarkup_layout(markup, 1, &lines) == 0) {
+      check(&lines, nimages);
     }
+
     /* as where controls are drawn: one-line bordered boxes as chips,
      * what spans lines as frames */
-    if (cmarkup_layout_as(m, width, CMARKUP_LAYOUT_CHIPS, &l) == 0) {
-      check(&l, ni);
+    if (cmarkup_layout_as(markup, width, CMARKUP_LAYOUT_CHIPS, &lines) == 0) {
+      check(&lines, nimages);
     }
-    if (cmarkup_layout_as(
-            m, width, CMARKUP_LAYOUT_CHIPS | CMARKUP_LAYOUT_FRAMES, &l) == 0) {
-      check(&l, ni);
+
+    if (cmarkup_layout_as(markup, width,
+                          CMARKUP_LAYOUT_CHIPS | CMARKUP_LAYOUT_FRAMES,
+                          &lines) == 0) {
+      check(&lines, nimages);
     }
+
     /* the pictures' own sizes come (from the input's bytes), some fail */
-    for (int i = 0; i < ni; i++) {
-      unsigned char a = data[(size_t)i % size],
-                    b = data[(size_t)(i * 7) % size];
-      cmarkup_image_size(m, i, a % 5 ? a * 13 : 0, b * 11 + 1);
-      if (b % 3 == 0) {
+    for (int i = 0; i < nimages; i++) {
+      unsigned char wide = data[(size_t)i % size];
+      unsigned char high = data[(size_t)(i * 7) % size];
+
+      cmarkup_image_size(markup, i, wide % 5 ? wide * 13 : 0, high * 11 + 1);
+      if (high % 3 == 0) {
         /* an iframe back to its link line (an empty page came) */
-        cmarkup_iframe_text(m, i);
+        cmarkup_iframe_text(markup, i);
       }
     }
-    if (ni && cmarkup_layout_as(m, width,
-                                CMARKUP_LAYOUT_CHIPS | CMARKUP_LAYOUT_FRAMES,
-                                &l) == 0) {
-      check(&l, ni);
+
+    if (nimages &&
+        cmarkup_layout_as(markup, width,
+                          CMARKUP_LAYOUT_CHIPS | CMARKUP_LAYOUT_FRAMES,
+                          &lines) == 0) {
+      check(&lines, nimages);
     }
-    cmarkup_lines_free(&l);
-    cmarkup_free(m);
+
+    cmarkup_lines_free(&lines);
+    cmarkup_free(markup);
   }
-  cmarkup_state_clear(&st);
+
+  cmarkup_state_clear(&state);
   free(buf);
   return 0;
 }

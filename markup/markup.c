@@ -14,455 +14,548 @@
 #include <strings.h>
 
 CMARKUP_MARKUP *cmarkup_new(void) {
-  CMARKUP_MARKUP *m = calloc(1, sizeof *m);
-  if (m == NULL || (m->root = cmarkup_node(NULL, MU_DOC)) == NULL) {
-    free(m);
+  CMARKUP_MARKUP *markup = calloc(1, sizeof *markup);
+  if (markup == NULL || (markup->root = cmarkup_node(NULL, MU_DOC)) == NULL) {
+    free(markup);
     return NULL;
   }
-  ctui_buf_add(&m->text, "", 0);
-  m->img = -1;
-  return m;
+
+  ctui_buf_add(&markup->text, "", 0);
+  markup->img = -1;
+  return markup;
 }
 
 MU_NODE *cmarkup_node(MU_NODE *parent, int type) {
-  MU_NODE *n = calloc(1, sizeof *n);
-  if (n == NULL) {
+  MU_NODE *node = calloc(1, sizeof *node);
+  if (node == NULL) {
     return NULL;
   }
-  n->type = type;
-  n->parent = parent;
-  n->open = 1;
-  n->task = -1;
-  n->space[0] = n->space[1] = -1;
+
+  node->type = type;
+  node->parent = parent;
+  node->open = 1;
+  node->task = -1;
+  node->space[0] = node->space[1] = -1;
+
   if (parent) {
     if (parent->nkids == parent->cap) {
       int cap = parent->cap ? parent->cap * 2 : 4;
-      MU_NODE **k = realloc(parent->kids, (size_t)cap * sizeof *k);
-      if (k == NULL) {
-        free(n);
+      MU_NODE **grown = realloc(parent->kids, (size_t)cap * sizeof *grown);
+
+      if (grown == NULL) {
+        free(node);
         return NULL;
       }
-      parent->kids = k;
+
+      parent->kids = grown;
       parent->cap = cap;
     }
-    parent->kids[parent->nkids++] = n;
+
+    parent->kids[parent->nkids++] = node;
   }
-  return n;
+
+  return node;
 }
 
-void cmarkup_node_free(MU_NODE *n) {
-  for (int i = 0; i < n->nkids; i++) {
-    cmarkup_node_free(n->kids[i]);
+void cmarkup_node_free(MU_NODE *node) {
+  for (int i = 0; i < node->nkids; i++) {
+    cmarkup_node_free(node->kids[i]);
   }
-  free(n->kids);
-  free(n->text.s);
-  free(n->hues.s);
-  free(n->linked.s);
-  free(n->mtext);
-  free(n);
+
+  free(node->kids);
+  free(node->text.s);
+  free(node->hues.s);
+  free(node->linked.s);
+  free(node->mtext);
+  free(node);
 }
 
-int cmarkup_depth(const MU_NODE *n) {
-  int d = 0;
-  for (; n; n = n->parent) {
-    d++;
+int cmarkup_depth(const MU_NODE *node) {
+  int depth = 0;
+  for (; node; node = node->parent) {
+    depth++;
   }
-  return d;
+
+  return depth;
 }
 
-void cmarkup_free(CMARKUP_MARKUP *m) {
-  if (m == NULL) {
+void cmarkup_free(CMARKUP_MARKUP *markup) {
+  if (markup == NULL) {
     return;
   }
-  cmarkup_node_free(m->root);
-  free(m->text.s);
-  free(m->spans);
-  for (int i = 0; i < m->nlinks; i++) {
-    free(m->links[i]);
-    free(m->link_titles[i]);
-    free(m->link_targets[i]);
+
+  cmarkup_node_free(markup->root);
+  free(markup->text.s);
+  free(markup->spans);
+
+  for (int i = 0; i < markup->nlinks; i++) {
+    free(markup->links[i]);
+    free(markup->link_titles[i]);
+    free(markup->link_targets[i]);
   }
-  free(m->links);
-  free(m->link_titles);
-  free(m->link_targets);
-  for (int i = 0; i < m->nrefs; i++) {
-    free(m->refs[i].label);
-    free(m->refs[i].url);
+
+  free(markup->links);
+  free(markup->link_titles);
+  free(markup->link_targets);
+
+  for (int i = 0; i < markup->nrefs; i++) {
+    free(markup->refs[i].label);
+    free(markup->refs[i].url);
   }
-  free(m->refs);
-  for (int i = 0; i < m->nanchors; i++) {
-    free(m->anchors[i]);
+
+  free(markup->refs);
+  for (int i = 0; i < markup->nanchors; i++) {
+    free(markup->anchors[i]);
   }
-  free(m->anchors);
-  free(m->anchor_span);
-  free(m->anchor_set);
-  cmarkup_dom_free(m->dom);
-  free(m->dom_span);
-  free(m->span_el);
-  free(m->grids);
-  free(m->live);
-  for (int i = 0; i < m->nimages; i++) {
-    free(m->images[i].src);
+
+  free(markup->anchors);
+  free(markup->anchor_span);
+  free(markup->anchor_set);
+  cmarkup_dom_free(markup->dom);
+  free(markup->dom_span);
+  free(markup->span_el);
+  free(markup->grids);
+  free(markup->live);
+
+  for (int i = 0; i < markup->nimages; i++) {
+    free(markup->images[i].src);
   }
-  free(m->ctls);
-  for (int i = 0; i < m->nmenus; i++) {
-    for (int k = 0; k < m->menus[i].nitems; k++) {
-      free(m->menus[i].items[k].label);
-      free(m->menus[i].items[k].href);
+
+  free(markup->ctls);
+  for (int i = 0; i < markup->nmenus; i++) {
+    for (int k = 0; k < markup->menus[i].nitems; k++) {
+      free(markup->menus[i].items[k].label);
+      free(markup->menus[i].items[k].href);
     }
-    free(m->menus[i].items);
+
+    free(markup->menus[i].items);
   }
-  free(m->menus);
-  free(m->images);
-  free(m);
+
+  free(markup->menus);
+  free(markup->images);
+  free(markup);
 }
 
-static char *decoded(const char *s, size_t n);
+static char *decoded(const char *text, size_t len);
 
-int cmarkup_px_attr(const char *s, size_t n, int *pct) {
+int cmarkup_px_attr(const char *text, size_t len, int *pct) {
   *pct = 0;
-  long v = 0;
+  long value = 0;
   size_t i = 0;
-  while (i < n && (s[i] == ' ' || s[i] == '"' || s[i] == '\'')) {
+
+  while (i < len && (text[i] == ' ' || text[i] == '"' || text[i] == '\'')) {
     i++;
   }
-  for (; i < n && s[i] >= '0' && s[i] <= '9' && v < 100000; i++) {
-    v = v * 10 + (s[i] - '0');
+
+  for (; i < len && text[i] >= '0' && text[i] <= '9' && value < 100000; i++) {
+    value = value * 10 + (text[i] - '0');
   }
-  while (i < n && (s[i] == '.' || (s[i] >= '0' && s[i] <= '9'))) {
+
+  while (i < len && (text[i] == '.' || (text[i] >= '0' && text[i] <= '9'))) {
     i++;
   }
-  *pct = i < n && s[i] == '%';
-  return (int)(*pct && v > 100 ? 100 : v);
+
+  *pct = i < len && text[i] == '%';
+  return (int)(*pct && value > 100 ? 100 : value);
 }
 
-int cmarkup_image(CMARKUP_MARKUP *m, const char *src, size_t n) {
-  if (m->nimages >= INT16_MAX) {
+int cmarkup_image(CMARKUP_MARKUP *markup, const char *src, size_t len) {
+  if (markup->nimages >= INT16_MAX) {
     return -1;
   }
-  if (m->nimages == m->images_cap) {
-    int cap = m->images_cap ? m->images_cap * 2 : 8;
-    CMARKUP_IMAGE *im = realloc(m->images, (size_t)cap * sizeof *im);
-    if (im == NULL) {
+
+  if (markup->nimages == markup->images_cap) {
+    int cap = markup->images_cap ? markup->images_cap * 2 : 8;
+    CMARKUP_IMAGE *grown = realloc(markup->images, (size_t)cap * sizeof *grown);
+
+    if (grown == NULL) {
       return -1;
     }
-    m->images = im;
-    m->images_cap = cap;
+
+    markup->images = grown;
+    markup->images_cap = cap;
   }
-  char *s = decoded(src, n);
-  if (s == NULL) {
+
+  char *url = decoded(src, len);
+  if (url == NULL) {
     return -1;
   }
-  m->images[m->nimages] = (CMARKUP_IMAGE){.src = s};
-  return m->nimages++;
+
+  markup->images[markup->nimages] = (CMARKUP_IMAGE){.src = url};
+  return markup->nimages++;
 }
 
-int cmarkup_menus(const CMARKUP_MARKUP *m, const CMARKUP_MENU **out) {
-  *out = m->menus;
-  return m->nmenus;
+int cmarkup_menus(const CMARKUP_MARKUP *markup, const CMARKUP_MENU **out) {
+  *out = markup->menus;
+  return markup->nmenus;
 }
 
-const CMARKUP_MENU *cmarkup_menu_of(const CMARKUP_MARKUP *m, int link) {
-  for (int i = 0; link >= 0 && i < m->nmenus; i++) {
-    if (m->menus[i].link == link) {
-      return &m->menus[i];
+const CMARKUP_MENU *cmarkup_menu_of(const CMARKUP_MARKUP *markup, int link) {
+  for (int i = 0; link >= 0 && i < markup->nmenus; i++) {
+    if (markup->menus[i].link == link) {
+      return &markup->menus[i];
     }
   }
+
   return NULL;
 }
 
-int cmarkup_images(const CMARKUP_MARKUP *m, const CMARKUP_IMAGE **out) {
-  *out = m->images;
-  return m->nimages;
+int cmarkup_images(const CMARKUP_MARKUP *markup, const CMARKUP_IMAGE **out) {
+  *out = markup->images;
+  return markup->nimages;
 }
 
-void cmarkup_iframe_text(CMARKUP_MARKUP *m, int i) {
-  if (i >= 0 && i < m->nimages && m->images[i].iframe) {
-    m->images[i].iframe = CMARKUP_IFRAME_TEXT;
+void cmarkup_iframe_text(CMARKUP_MARKUP *markup, int i) {
+  if (i >= 0 && i < markup->nimages && markup->images[i].iframe) {
+    markup->images[i].iframe = CMARKUP_IFRAME_TEXT;
   }
 }
 
-void cmarkup_iframe_rows(CMARKUP_MARKUP *m, int i, int rows) {
-  if (i >= 0 && i < m->nimages && m->images[i].iframe) {
-    m->images[i].rows = rows > 0 ? rows : 0;
+void cmarkup_iframe_rows(CMARKUP_MARKUP *markup, int i, int rows) {
+  if (i >= 0 && i < markup->nimages && markup->images[i].iframe) {
+    markup->images[i].rows = rows > 0 ? rows : 0;
   }
 }
 
-void cmarkup_image_size(CMARKUP_MARKUP *m, int i, int w, int h) {
-  if (i >= 0 && i < m->nimages) {
-    m->images[i].nw = w > 0 ? w : 0;
-    m->images[i].nh = h > 0 ? h : 0;
-    m->images[i].failed = w <= 0 || h <= 0;
+void cmarkup_image_size(CMARKUP_MARKUP *markup, int i, int w, int h) {
+  if (i >= 0 && i < markup->nimages) {
+    markup->images[i].nw = w > 0 ? w : 0;
+    markup->images[i].nh = h > 0 ? h : 0;
+    markup->images[i].failed = w <= 0 || h <= 0;
   }
 }
 
-static MU_SPAN *span_new(CMARKUP_MARKUP *m) {
-  if (m->nspans == m->spans_cap) {
-    int cap = m->spans_cap ? m->spans_cap * 2 : 64;
-    MU_SPAN *s = realloc(m->spans, (size_t)cap * sizeof *s);
-    if (s == NULL) {
+static MU_SPAN *span_new(CMARKUP_MARKUP *markup) {
+  if (markup->nspans == markup->spans_cap) {
+    int cap = markup->spans_cap ? markup->spans_cap * 2 : 64;
+    MU_SPAN *grown = realloc(markup->spans, (size_t)cap * sizeof *grown);
+
+    if (grown == NULL) {
       return NULL;
     }
-    m->spans = s;
-    m->spans_cap = cap;
+
+    markup->spans = grown;
+    markup->spans_cap = cap;
   }
-  return &m->spans[m->nspans++];
+
+  return &markup->spans[markup->nspans++];
 }
 
-int cmarkup_leaf(CMARKUP_MARKUP *m) {
-  m->leaf = m->nspans;
-  return m->nspans;
+int cmarkup_leaf(CMARKUP_MARKUP *markup) {
+  markup->leaf = markup->nspans;
+  return markup->nspans;
 }
 
-void cmarkup_span(CMARKUP_MARKUP *m, const char *s, size_t n, int role,
-                  int attr, int link) {
-  cmarkup_span_hue(m, s, n, role, attr, link, 0);
+void cmarkup_span(CMARKUP_MARKUP *markup, const char *text, size_t len,
+                  int role, int attr, int link) {
+  cmarkup_span_hue(markup, text, len, role, attr, link, 0);
 }
 
-void cmarkup_span_hue(CMARKUP_MARKUP *m, const char *s, size_t n, int role,
-                      int attr, int link, int hue) {
-  if (n == 0) {
+void cmarkup_span_hue(CMARKUP_MARKUP *markup, const char *text, size_t len,
+                      int role, int attr, int link, int hue) {
+  if (len == 0) {
     return;
   }
-  MU_SPAN *last = m->nspans > m->leaf ? &m->spans[m->nspans - 1] : NULL;
-  int join = last && !last->brk && !m->nojoin && last->role == role &&
+
+  MU_SPAN *last =
+      markup->nspans > markup->leaf ? &markup->spans[markup->nspans - 1] : NULL;
+  int join = last && !last->brk && !markup->nojoin && last->role == role &&
              last->attr == attr && last->link == link && last->hue == hue &&
-             last->ctl == m->ctl && last->ctl_id == m->ctl_id &&
-             last->bg == m->bg && last->img == m->img &&
-             last->off + last->len == m->text.len;
-  m->nojoin = 0;
-  ctui_buf_add(&m->text, s, n);
+             last->ctl == markup->ctl && last->ctl_id == markup->ctl_id &&
+             last->bg == markup->bg && last->img == markup->img &&
+             last->off + last->len == markup->text.len;
+
+  markup->nojoin = 0;
+  ctui_buf_add(&markup->text, text, len);
+
   if (join) {
-    last->len += (uint32_t)n;
+    last->len += (uint32_t)len;
     return;
   }
-  MU_SPAN *sp = span_new(m);
-  if (sp) {
-    *sp = (MU_SPAN){.off = (uint32_t)(m->text.len - n),
-                    .len = (uint32_t)n,
-                    .role = (uint8_t)role,
-                    .attr = (uint16_t)attr,
-                    .link = (int16_t)link,
-                    .hue = (uint8_t)hue,
-                    .ctl = (uint8_t)m->ctl,
-                    .ctl_id = (uint8_t)m->ctl_id,
-                    .bg = (uint8_t)m->bg,
-                    .img = (int16_t)m->img};
+
+  MU_SPAN *span = span_new(markup);
+  if (span) {
+    *span = (MU_SPAN){.off = (uint32_t)(markup->text.len - len),
+                      .len = (uint32_t)len,
+                      .role = (uint8_t)role,
+                      .attr = (uint16_t)attr,
+                      .link = (int16_t)link,
+                      .hue = (uint8_t)hue,
+                      .ctl = (uint8_t)markup->ctl,
+                      .ctl_id = (uint8_t)markup->ctl_id,
+                      .bg = (uint8_t)markup->bg,
+                      .img = (int16_t)markup->img};
   }
 }
 
-void cmarkup_break(CMARKUP_MARKUP *m) {
-  MU_SPAN *sp = span_new(m);
-  if (sp) {
-    *sp = (MU_SPAN){
-        .off = (uint32_t)m->text.len, .link = -1, .brk = 1, .img = -1};
+void cmarkup_break(CMARKUP_MARKUP *markup) {
+  MU_SPAN *span = span_new(markup);
+  if (span) {
+    *span = (MU_SPAN){
+        .off = (uint32_t)markup->text.len, .link = -1, .brk = 1, .img = -1};
   }
 }
 
-int cmarkup_link(CMARKUP_MARKUP *m, const char *s, size_t n) {
-  if (m->nlinks >= INT16_MAX) {
+int cmarkup_link(CMARKUP_MARKUP *markup, const char *text, size_t len) {
+  if (markup->nlinks >= INT16_MAX) {
     return -1;
   }
-  if (m->nlinks == m->links_cap) {
-    int cap = m->links_cap ? m->links_cap * 2 : 16;
-    char **l = realloc(m->links, (size_t)cap * sizeof *l);
-    if (l == NULL) {
+
+  if (markup->nlinks == markup->links_cap) {
+    int cap = markup->links_cap ? markup->links_cap * 2 : 16;
+    char **links = realloc(markup->links, (size_t)cap * sizeof *links);
+
+    if (links == NULL) {
       return -1;
     }
-    m->links = l;
-    char **t = realloc(m->link_titles, (size_t)cap * sizeof *t);
-    if (t == NULL) {
+
+    markup->links = links;
+    char **titles = realloc(markup->link_titles, (size_t)cap * sizeof *titles);
+
+    if (titles == NULL) {
       return -1;
     }
-    m->link_titles = t;
-    char **g = realloc(m->link_targets, (size_t)cap * sizeof *g);
-    if (g == NULL) {
+
+    markup->link_titles = titles;
+    char **targets =
+        realloc(markup->link_targets, (size_t)cap * sizeof *targets);
+
+    if (targets == NULL) {
       return -1;
     }
-    m->link_targets = g;
-    m->links_cap = cap;
+
+    markup->link_targets = targets;
+    markup->links_cap = cap;
   }
-  char *u = decoded(s, n);
-  if (u == NULL) {
+
+  char *url = decoded(text, len);
+  if (url == NULL) {
     return -1;
   }
-  m->links[m->nlinks] = u;
-  m->link_titles[m->nlinks] = NULL;
-  m->link_targets[m->nlinks] = NULL;
-  return m->nlinks++;
+
+  markup->links[markup->nlinks] = url;
+  markup->link_titles[markup->nlinks] = NULL;
+  markup->link_targets[markup->nlinks] = NULL;
+
+  return markup->nlinks++;
 }
 
-void cmarkup_link_target(CMARKUP_MARKUP *m, int link, const char *s, size_t n) {
-  if (link < 0 || link >= m->nlinks || m->link_targets[link] || !n) {
+void cmarkup_link_target(CMARKUP_MARKUP *markup, int link, const char *text,
+                         size_t len) {
+  if (link < 0 || link >= markup->nlinks || markup->link_targets[link] ||
+      !len) {
     return;
   }
-  m->link_targets[link] = decoded(s, n);
+
+  markup->link_targets[link] = decoded(text, len);
 }
 
-void cmarkup_link_title(CMARKUP_MARKUP *m, int link, const char *s, size_t n) {
-  if (link < 0 || link >= m->nlinks || m->link_titles[link]) {
+void cmarkup_link_title(CMARKUP_MARKUP *markup, int link, const char *text,
+                        size_t len) {
+  if (link < 0 || link >= markup->nlinks || markup->link_titles[link]) {
     return;
   }
-  char *t = decoded(s, n);
-  if (t == NULL) {
+
+  char *title = decoded(text, len);
+  if (title == NULL) {
     return;
   }
+
   /* blanks folded, a tooltip's text on one line */
-  size_t o = 0;
-  for (size_t i = 0; t[i]; i++) {
-    int blank = t[i] == ' ' || t[i] == '\t' || t[i] == '\n' || t[i] == '\r';
+  size_t title_len = 0;
+  for (size_t i = 0; title[i]; i++) {
+    int blank = title[i] == ' ' || title[i] == '\t' || title[i] == '\n' ||
+                title[i] == '\r';
     if (!blank) {
-      t[o++] = t[i];
-    } else if (o && t[o - 1] != ' ') {
-      t[o++] = ' ';
+      title[title_len++] = title[i];
+    }
+
+    else if (title_len && title[title_len - 1] != ' ') {
+      title[title_len++] = ' ';
     }
   }
-  while (o && t[o - 1] == ' ') {
-    o--;
+
+  while (title_len && title[title_len - 1] == ' ') {
+    title_len--;
   }
-  t[o] = '\0';
-  if (!o) {
-    free(t);
+
+  title[title_len] = '\0';
+  if (!title_len) {
+    free(title);
     return;
   }
-  m->link_titles[link] = t;
+
+  markup->link_titles[link] = title;
 }
 
-/* s[0..n) with its entities decoded, malloc'd; NULL without memory */
-static char *decoded(const char *s, size_t n) {
-  CTUI_BUF b = {0};
-  ctui_buf_add(&b, "", 0);
-  for (size_t i = 0; i < n;) {
-    char ent[8];
-    size_t k = s[i] == '&' ? cmarkup_entity(s + i, n - i, ent) : 0;
-    if (k) {
-      ctui_buf_add(&b, ent, strlen(ent));
-      i += k;
-    } else {
-      ctui_buf_add(&b, s + i, 1);
+/* text[0..len) with its entities decoded, malloc'd; NULL without memory */
+static char *decoded(const char *text, size_t len) {
+  CTUI_BUF buf = {0};
+  ctui_buf_add(&buf, "", 0);
+
+  for (size_t i = 0; i < len;) {
+    char entity[8];
+    size_t entity_len =
+        text[i] == '&' ? cmarkup_entity(text + i, len - i, entity) : 0;
+
+    if (entity_len) {
+      ctui_buf_add(&buf, entity, strlen(entity));
+      i += entity_len;
+    }
+
+    else {
+      ctui_buf_add(&buf, text + i, 1);
       i++;
     }
   }
-  return b.s;
+
+  return buf.s;
 }
 
-static uint32_t id_hash(const char *s) {
-  uint32_t h = 2166136261u;
-  for (; *s; s++) {
-    h = (h ^ (unsigned char)*s) * 16777619u;
+static uint32_t id_hash(const char *text) {
+  uint32_t hash = 2166136261u;
+  for (; *text; text++) {
+    hash = (hash ^ (unsigned char)*text) * 16777619u;
   }
-  return h;
+
+  return hash;
 }
 
 /* id's slot in the set: where it is, or the free one it would go in */
-static int anchor_slot(const CMARKUP_MARKUP *m, const char *id) {
-  uint32_t mask = (uint32_t)m->anchor_set_cap - 1;
+static int anchor_slot(const CMARKUP_MARKUP *markup, const char *id) {
+  uint32_t mask = (uint32_t)markup->anchor_set_cap - 1;
   for (uint32_t i = id_hash(id) & mask;; i = (i + 1) & mask) {
-    int a = m->anchor_set[i];
-    if (a == 0 || !strcmp(m->anchors[a - 1], id)) {
+    int anchor = markup->anchor_set[i];
+    if (anchor == 0 || !strcmp(markup->anchors[anchor - 1], id)) {
       return (int)i;
     }
   }
 }
 
-static int anchor_has(const CMARKUP_MARKUP *m, const char *id) {
-  return m->anchor_set_cap && m->anchor_set[anchor_slot(m, id)] != 0;
+static int anchor_has(const CMARKUP_MARKUP *markup, const char *id) {
+  return markup->anchor_set_cap &&
+         markup->anchor_set[anchor_slot(markup, id)] != 0;
 }
 
 /* the set grown to hold one more: 0, or -1 without memory */
-static int anchor_set_grow(CMARKUP_MARKUP *m) {
-  if ((m->nanchors + 1) * 2 <= m->anchor_set_cap) {
+static int anchor_set_grow(CMARKUP_MARKUP *markup) {
+  if ((markup->nanchors + 1) * 2 <= markup->anchor_set_cap) {
     return 0;
   }
-  int cap = m->anchor_set_cap ? m->anchor_set_cap * 2 : 64;
+
+  int cap = markup->anchor_set_cap ? markup->anchor_set_cap * 2 : 64;
   int *set = calloc((size_t)cap, sizeof *set);
+
   if (!set) {
     return -1;
   }
-  free(m->anchor_set);
-  m->anchor_set = set;
-  m->anchor_set_cap = cap;
-  for (int a = 0; a < m->nanchors; a++) {
-    m->anchor_set[anchor_slot(m, m->anchors[a])] = a + 1;
+
+  free(markup->anchor_set);
+  markup->anchor_set = set;
+  markup->anchor_set_cap = cap;
+
+  for (int i = 0; i < markup->nanchors; i++) {
+    markup->anchor_set[anchor_slot(markup, markup->anchors[i])] = i + 1;
   }
+
   return 0;
 }
 
-static void anchor_add(CMARKUP_MARKUP *m, char *id, int span) {
-  if (!id || !id[0] || anchor_has(m, id) || anchor_set_grow(m) != 0) {
+static void anchor_add(CMARKUP_MARKUP *markup, char *id, int span) {
+  if (!id || !id[0] || anchor_has(markup, id) || anchor_set_grow(markup) != 0) {
     free(id);
     return;
   }
-  if (m->nanchors == m->anchors_cap) {
-    int cap = m->anchors_cap ? m->anchors_cap * 2 : 16;
-    char **a = realloc(m->anchors, (size_t)cap * sizeof *a);
-    if (a) {
-      m->anchors = a;
+
+  if (markup->nanchors == markup->anchors_cap) {
+    int cap = markup->anchors_cap ? markup->anchors_cap * 2 : 16;
+    char **anchors = realloc(markup->anchors, (size_t)cap * sizeof *anchors);
+
+    if (anchors) {
+      markup->anchors = anchors;
     }
-    int *sp = a ? realloc(m->anchor_span, (size_t)cap * sizeof *sp) : NULL;
-    if (!sp) {
+
+    int *spans = anchors
+                     ? realloc(markup->anchor_span, (size_t)cap * sizeof *spans)
+                     : NULL;
+    if (!spans) {
       free(id);
       return;
     }
-    m->anchor_span = sp;
-    m->anchors_cap = cap;
+
+    markup->anchor_span = spans;
+    markup->anchors_cap = cap;
   }
-  m->anchors[m->nanchors] = id;
-  m->anchor_set[anchor_slot(m, id)] = m->nanchors + 1;
-  m->anchor_span[m->nanchors++] = span;
+
+  markup->anchors[markup->nanchors] = id;
+  markup->anchor_set[anchor_slot(markup, id)] = markup->nanchors + 1;
+  markup->anchor_span[markup->nanchors++] = span;
 }
 
-void cmarkup_anchor(CMARKUP_MARKUP *m, const char *s, size_t n) {
-  while (n > 0 && (*s == ' ' || *s == '\t' || *s == '\n')) {
-    s++;
-    n--;
+void cmarkup_anchor(CMARKUP_MARKUP *markup, const char *text, size_t len) {
+  while (len > 0 && (*text == ' ' || *text == '\t' || *text == '\n')) {
+    text++;
+    len--;
   }
-  while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\n')) {
-    n--;
+
+  while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\t' ||
+                     text[len - 1] == '\n')) {
+    len--;
   }
-  if (n == 0 || n > 512) {
+
+  if (len == 0 || len > 512) {
     return;
   }
-  anchor_add(m, decoded(s, n), m->nspans);
-  m->nojoin = 1;
+
+  anchor_add(markup, decoded(text, len), markup->nspans);
+  markup->nojoin = 1;
 }
 
-void cmarkup_slug(CMARKUP_MARKUP *m, int sp) {
-  CTUI_BUF b = {0};
-  ctui_buf_add(&b, "", 0);
-  for (int i = sp; i < m->nspans && b.len < 400; i++) {
-    const char *t = m->text.s + m->spans[i].off;
-    for (uint32_t k = 0; k < m->spans[i].len; k++) {
-      unsigned char c = (unsigned char)t[k];
-      if (c >= 0x80 || isalnum(c) || c == '-' || c == '_') {
-        char l = (char)(c < 0x80 ? tolower(c) : c);
-        ctui_buf_add(&b, &l, 1);
-      } else if (c == ' ') {
-        ctui_buf_add(&b, "-", 1);
+void cmarkup_slug(CMARKUP_MARKUP *markup, int first_span) {
+  CTUI_BUF buf = {0};
+  ctui_buf_add(&buf, "", 0);
+
+  for (int i = first_span; i < markup->nspans && buf.len < 400; i++) {
+    const char *text = markup->text.s + markup->spans[i].off;
+    for (uint32_t k = 0; k < markup->spans[i].len; k++) {
+      unsigned char ch = (unsigned char)text[k];
+      if (ch >= 0x80 || isalnum(ch) || ch == '-' || ch == '_') {
+        char lower = (char)(ch < 0x80 ? tolower(ch) : ch);
+        ctui_buf_add(&buf, &lower, 1);
+      }
+
+      else if (ch == ' ') {
+        ctui_buf_add(&buf, "-", 1);
       }
     }
   }
-  if (!b.s || !b.s[0]) {
-    free(b.s);
+
+  if (!buf.s || !buf.s[0]) {
+    free(buf.s);
     return;
   }
-  char *id = b.s;
-  for (int k = 1; anchor_has(m, id) && k < 1000; k++) {
-    char *next = malloc(b.len + 8);
+
+  char *id = buf.s;
+  for (int k = 1; anchor_has(markup, id) && k < 1000; k++) {
+    char *next = malloc(buf.len + 8);
     if (!next) {
       free(id);
       return;
     }
-    snprintf(next, b.len + 8, "%s-%d", b.s, k);
-    if (id != b.s) {
+
+    snprintf(next, buf.len + 8, "%s-%d", buf.s, k);
+    if (id != buf.s) {
       free(id);
     }
+
     id = next;
   }
-  if (id != b.s) {
-    free(b.s);
+
+  if (id != buf.s) {
+    free(buf.s);
   }
-  anchor_add(m, id, sp);
+
+  anchor_add(markup, id, first_span);
 }
 
 /* the named entities text actually uses; the rest are numeric or left as
@@ -491,153 +584,193 @@ static const struct {
     {"iexcl", 0xa1},    {"iquest", 0xbf},   {"check", 0x2713},
 };
 
-size_t cmarkup_entity(const char *s, size_t n, char out[8]) {
-  if (n < 3 || s[0] != '&') {
+size_t cmarkup_entity(const char *text, size_t len, char out[8]) {
+  if (len < 3 || text[0] != '&') {
     return 0;
   }
+
   size_t i = 1;
-  uint32_t cp = 0;
-  if (s[1] == '#') {
-    int hex = n > 2 && (s[2] == 'x' || s[2] == 'X');
+  uint32_t codepoint = 0;
+
+  if (text[1] == '#') {
+    int hex = len > 2 && (text[2] == 'x' || text[2] == 'X');
     i = hex ? 3 : 2;
     size_t start = i;
-    while (
-        i < n && i - start < 7 &&
-        (hex ? isxdigit((unsigned char)s[i]) : isdigit((unsigned char)s[i]))) {
-      int d = isdigit((unsigned char)s[i])
-                  ? s[i] - '0'
-                  : (tolower((unsigned char)s[i]) - 'a' + 10);
-      cp = cp * (hex ? 16 : 10) + (uint32_t)d;
+
+    while (i < len && i - start < 7 &&
+           (hex ? isxdigit((unsigned char)text[i])
+                : isdigit((unsigned char)text[i]))) {
+      int digit = isdigit((unsigned char)text[i])
+                      ? text[i] - '0'
+                      : (tolower((unsigned char)text[i]) - 'a' + 10);
+      codepoint = codepoint * (hex ? 16 : 10) + (uint32_t)digit;
       i++;
     }
-    if (i == start || i >= n || s[i] != ';') {
+
+    if (i == start || i >= len || text[i] != ';') {
       return 0;
     }
-    if (cp == 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
-      cp = 0xfffd;
+
+    if (codepoint == 0 || codepoint > 0x10ffff ||
+        (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
+      codepoint = 0xfffd;
     }
-  } else {
-    while (i < n && i < 10 && isalnum((unsigned char)s[i])) {
+  }
+
+  else {
+    while (i < len && i < 10 && isalnum((unsigned char)text[i])) {
       i++;
     }
-    if (i >= n || s[i] != ';') {
+
+    if (i >= len || text[i] != ';') {
       return 0;
     }
-    size_t len = i - 1;
-    for (size_t k = 0; k < sizeof entities / sizeof *entities && !cp; k++) {
-      if (strlen(entities[k].name) == len &&
-          memcmp(entities[k].name, s + 1, len) == 0) {
-        cp = entities[k].cp;
+
+    size_t name_len = i - 1;
+    for (size_t k = 0; k < sizeof entities / sizeof *entities && !codepoint;
+         k++) {
+      if (strlen(entities[k].name) == name_len &&
+          memcmp(entities[k].name, text + 1, name_len) == 0) {
+        codepoint = entities[k].cp;
       }
     }
-    if (!cp) {
+
+    if (!codepoint) {
       return 0;
     }
   }
-  out[ctui_utf8_encode(cp, out)] = '\0';
+
+  out[ctui_utf8_encode(codepoint, out)] = '\0';
   return i + 1;
 }
 
-static int name_char(char c) {
-  return isalnum((unsigned char)c) || c == '-' || c == ':' || c == '_';
+static int name_char(char ch) {
+  return isalnum((unsigned char)ch) || ch == '-' || ch == ':' || ch == '_';
 }
 
-size_t cmarkup_tag(const char *s, size_t n, MU_TAG *t) {
-  memset(t, 0, sizeof *t);
-  if (n < 3 || s[0] != '<') {
+size_t cmarkup_tag(const char *text, size_t len, MU_TAG *tag) {
+  memset(tag, 0, sizeof *tag);
+  if (len < 3 || text[0] != '<') {
     return 0;
   }
-  if (n >= 4 && memcmp(s, "<!--", 4) == 0) {
-    for (size_t i = 4; i + 2 < n; i++) {
-      if (memcmp(s + i, "-->", 3) == 0) {
+
+  if (len >= 4 && memcmp(text, "<!--", 4) == 0) {
+    for (size_t i = 4; i + 2 < len; i++) {
+      if (memcmp(text + i, "-->", 3) == 0) {
         return i + 3;
       }
     }
-    return n; /* an unclosed comment hides the rest, as in a browser */
+
+    return len; /* an unclosed comment hides the rest, as in a browser */
   }
+
   size_t i = 1;
-  if (s[1] == '!' || s[1] == '?') {
-    while (i < n && s[i] != '>') {
+  if (text[1] == '!' || text[1] == '?') {
+    while (i < len && text[i] != '>') {
       i++;
     }
-    return i < n ? i + 1 : 0;
+
+    return i < len ? i + 1 : 0;
   }
-  if (s[1] == '/') {
-    t->close = 1;
+
+  if (text[1] == '/') {
+    tag->close = 1;
     i = 2;
   }
-  if (i >= n || !isalpha((unsigned char)s[i])) {
+
+  if (i >= len || !isalpha((unsigned char)text[i])) {
     return 0;
   }
-  size_t k = 0;
-  for (; i < n && name_char(s[i]); i++) {
-    if (k + 1 < sizeof t->name) {
-      t->name[k++] = (char)tolower((unsigned char)s[i]);
-    } else {
-      t->name[0] = '\0'; /* longer than any tag we know */
-      k = sizeof t->name;
+
+  size_t name_len = 0;
+  for (; i < len && name_char(text[i]); i++) {
+    if (name_len + 1 < sizeof tag->name) {
+      tag->name[name_len++] = (char)tolower((unsigned char)text[i]);
+    }
+
+    else {
+      tag->name[0] = '\0'; /* longer than any tag we know */
+      name_len = sizeof tag->name;
     }
   }
-  if (k < sizeof t->name) {
-    t->name[k] = '\0';
+
+  if (name_len < sizeof tag->name) {
+    tag->name[name_len] = '\0';
   }
-  if (i < n && !(s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '/' ||
-                 s[i] == '>')) {
+
+  if (i < len && !(text[i] == ' ' || text[i] == '\t' || text[i] == '\n' ||
+                   text[i] == '/' || text[i] == '>')) {
     return 0;
   }
+
   /* attributes: name, name=value, name="value", name='value' */
-  while (i < n) {
-    while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n')) {
+  while (i < len) {
+    while (i < len && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n')) {
       i++;
     }
-    if (i < n && s[i] == '>') {
+
+    if (i < len && text[i] == '>') {
       return i + 1;
     }
-    if (i + 1 < n && s[i] == '/' && s[i + 1] == '>') {
-      t->self = 1;
+
+    if (i + 1 < len && text[i] == '/' && text[i + 1] == '>') {
+      tag->self = 1;
       return i + 2;
     }
-    size_t an = i;
-    while (i < n && s[i] != '=' && s[i] != '>' && s[i] != ' ' && s[i] != '\t' &&
-           s[i] != '\n' && !(s[i] == '/' && i + 1 < n && s[i + 1] == '>')) {
+
+    size_t name_at = i;
+    while (i < len && text[i] != '=' && text[i] != '>' && text[i] != ' ' &&
+           text[i] != '\t' && text[i] != '\n' &&
+           !(text[i] == '/' && i + 1 < len && text[i + 1] == '>')) {
       i++;
     }
-    if (i == an) {
+
+    if (i == name_at) {
       i++; /* a stray '/' or '=' */
       continue;
     }
-    size_t alen = i - an;
-    const char *v = NULL;
-    size_t vlen = 0;
-    if (i < n && s[i] == '=') {
+
+    size_t name_size = i - name_at;
+    const char *value = NULL;
+    size_t value_len = 0;
+
+    if (i < len && text[i] == '=') {
       i++;
-      if (i < n && (s[i] == '"' || s[i] == '\'')) {
-        char q = s[i++];
-        v = s + i;
-        while (i < n && s[i] != q) {
+      if (i < len && (text[i] == '"' || text[i] == '\'')) {
+        char quote = text[i++];
+        value = text + i;
+
+        while (i < len && text[i] != quote) {
           i++;
         }
-        if (i >= n) {
+
+        if (i >= len) {
           return 0;
         }
-        vlen = (size_t)(s + i - v);
+
+        value_len = (size_t)(text + i - value);
         i++;
-      } else {
-        v = s + i;
-        while (i < n && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' &&
-               s[i] != '>') {
+      }
+
+      else {
+        value = text + i;
+        while (i < len && text[i] != ' ' && text[i] != '\t' &&
+               text[i] != '\n' && text[i] != '>') {
           i++;
         }
-        vlen = (size_t)(s + i - v);
+
+        value_len = (size_t)(text + i - value);
       }
     }
-    if (v == NULL) {
+
+    if (value == NULL) {
       continue;
     }
 #define MU_ATTR(nm, field)                                                     \
-  if (alen == sizeof nm - 1 && strncasecmp(s + an, nm, alen) == 0) {           \
-    t->field = v;                                                              \
-    t->field##_len = vlen;                                                     \
+  if (name_size == sizeof nm - 1 &&                                            \
+      strncasecmp(text + name_at, nm, name_size) == 0) {                       \
+    tag->field = value;                                                        \
+    tag->field##_len = value_len;                                              \
   }
     MU_ATTR("href", href)
     MU_ATTR("src", src)
@@ -657,6 +790,7 @@ size_t cmarkup_tag(const char *s, size_t n, MU_TAG *t) {
     MU_ATTR("behavior", behavior)
 #undef MU_ATTR
   }
+
   return 0;
 }
 
@@ -678,9 +812,11 @@ int cmarkup_tag_style(const char *name, int *role) {
       return tags[i].attr;
     }
   }
+
   if (strcmp(name, "code") == 0 || strcmp(name, "kbd") == 0 ||
       strcmp(name, "tt") == 0 || strcmp(name, "samp") == 0) {
     *role = CMARKUP_CODE;
   }
+
   return 0;
 }

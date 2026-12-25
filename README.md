@@ -13,13 +13,13 @@ there (ctui-wm's `src/markup/view.c`).
 ```c
 #include "markup/markup.h"
 
-CMARKUP_MARKUP *m = cmarkup_page(html, len, /*reader=*/1, NULL, NULL);
-CMARKUP_LINES l = {0};
-cmarkup_layout(m, 80, &l);
+CMARKUP_MARKUP *markup = cmarkup_page(html, len, /*reader=*/1, NULL, NULL);
+CMARKUP_LINES lines = {0};
+cmarkup_layout(markup, 80, &lines);
 CTUI_BUF text = {0};
-cmarkup_plain(&l, &text); /* headings marked, links numbered and listed */
-cmarkup_lines_free(&l);
-cmarkup_free(m);
+cmarkup_plain(&lines, &text); /* headings marked, links numbered and listed */
+cmarkup_lines_free(&lines);
+cmarkup_free(markup);
 ```
 
 It is written on [ctui](https://github.com/neurosysgg/ctui)'s core (its
@@ -28,6 +28,8 @@ of ctui's terminal comes along. A host compiles `markup/*.c` into itself
 with `-I.` (headers are included as `"markup/X.h"`) and ctui's
 `src/` on its include path, and points the log hook (`markup/log.h`) at
 its own log: unset, the library says nothing.
+
+`NAMES.md` says in plain words what the short names in the code are.
 
 ## Building
 
